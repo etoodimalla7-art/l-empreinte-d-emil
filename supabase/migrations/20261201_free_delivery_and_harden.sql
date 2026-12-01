@@ -103,6 +103,24 @@ CREATE TABLE IF NOT EXISTS public.orders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Additive column guards if public.orders pre-existed with fewer columns
+DO $$
+BEGIN
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS reference TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS quartier TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS normal_delivery_fee INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_fee INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS promo_free_delivery BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS promo_campaign_id TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS gift_fee INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS promo_discount INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS method TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_provider TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_ref TEXT;
+  ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON public.orders (created_at DESC);
 
 -- 5. Audit logs for admin toggles, slot confirmations, releases, tamper attempts
@@ -160,6 +178,7 @@ CREATE OR REPLACE FUNCTION public.reserve_free_delivery_slot(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_campaign public.promo_campaigns%ROWTYPE;
@@ -248,13 +267,25 @@ BEGIN
     v_now, v_expires
   )
   ON CONFLICT (campaign_id, order_id) DO UPDATE
-  SET status = 'reserved',
-      expires_at = v_expires,
-      released_at = NULL,
-      release_reason = NULL,
+  SET id = EXCLUDED.id,
+      idempotency_key = EXCLUDED.idempotency_key,
+      status = 'reserved',
+      customer_name = EXCLUDED.customer_name,
+      customer_phone = EXCLUDED.customer_phone,
+      city = EXCLUDED.city,
+      quartier = EXCLUDED.quartier,
+      address = EXCLUDED.address,
+      subtotal = EXCLUDED.subtotal,
       normal_delivery_fee = EXCLUDED.normal_delivery_fee,
       applied_delivery_fee = 0,
-      total = EXCLUDED.total;
+      gift_fee = EXCLUDED.gift_fee,
+      promo_discount = EXCLUDED.promo_discount,
+      total = EXCLUDED.total,
+      reserved_at = EXCLUDED.reserved_at,
+      expires_at = EXCLUDED.expires_at,
+      released_at = NULL,
+      release_reason = NULL
+  WHERE public.promo_reservations.status <> 'confirmed';
 
   INSERT INTO public.promo_audit_logs (campaign_id, action, actor, details)
   VALUES (
@@ -296,6 +327,7 @@ CREATE OR REPLACE FUNCTION public.confirm_free_delivery_slot(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_campaign public.promo_campaigns%ROWTYPE;
@@ -408,6 +440,13 @@ BEGIN
   );
 END;
 $$;
+
+-- Restrict RPC execution strictly to server-side service_role
+REVOKE ALL ON FUNCTION public.reserve_free_delivery_slot(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.reserve_free_delivery_slot(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) TO service_role;
+
+REVOKE ALL ON FUNCTION public.confirm_free_delivery_slot(TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.confirm_free_delivery_slot(TEXT, TEXT, TEXT, TEXT) TO service_role;
 
 -- ============================================================================
 -- ROLLBACK NOTE (Manual only if reverting promotion schema):

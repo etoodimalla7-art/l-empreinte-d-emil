@@ -6,6 +6,7 @@
 <title>Admin — Concours & Parrainage</title>
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="/api/firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
@@ -58,9 +59,12 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 
 <div class="container">
   <div id="login-view" class="login-box">
-    <h2>Accès Administrateur</h2>
-    <div class="input-group"><label>Mot de passe</label><input type="password" id="pwd" placeholder="••••••••"></div>
-    <button class="btn btn-primary" style="width:100%" onclick="doLogin()">Se connecter</button>
+    <h2 id="login-title">Accès Administrateur</h2>
+    <p id="login-subtitle" style="font-size:12px;color:var(--muted);margin-bottom:14px">Connexion sécurisée au tableau de bord concours.</p>
+    <div id="login-error" class="hidden" style="background:rgba(192,57,43,.15);border:1px solid rgba(192,57,43,.4);color:#f5b7b1;border-radius:6px;padding:8px 10px;font-size:12px;margin-bottom:14px;text-align:left"></div>
+    <div class="input-group"><label id="pwd-label" for="pwd">Mot de passe</label><input type="password" id="pwd" placeholder="••••••••" autocomplete="current-password"></div>
+    <div class="input-group hidden" id="pwd-confirm-group"><label for="pwd-confirm">Confirmer le mot de passe</label><input type="password" id="pwd-confirm" placeholder="Min. 8 caractères" autocomplete="new-password"></div>
+    <button class="btn btn-primary" id="btn-login-submit" style="width:100%" onclick="doLogin()">Se connecter</button>
   </div>
 
   <div id="admin-view" class="hidden">
@@ -139,32 +143,129 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 </div>
 
 <script>
-const FIREBASE_CONFIG = { apiKey: 'AIzaSyA65BPcrGTDxZb-kGzTGcLKnTbZ4jcf-8k', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
-let db = null;
-try { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } catch(e) { console.error(e); }
+const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
+  ? ''
+  : 'https://l-empreinte-d-emil-1.onrender.com';
+function emilApiUrl(path) {
+  const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
+  return (EMIL_API_BASE || '') + p;
+}
+window.EMIL_API_BASE = EMIL_API_BASE;
+window.emilApiUrl = emilApiUrl;
+window.__emilAdminToken = null;
 
-const DEFAULT_PWD = 'emil2026';
-let isLogged = false, lots = [], quiz = [], parts = [], referrals = [];
+const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
+let db = null;
+try { if (FIREBASE_CONFIG.apiKey) { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } } catch(e) { console.error(e); }
+
+let isLogged = false, adminNeedsSetup = false, lots = [], quiz = [], parts = [], referrals = [];
 
 function esc(s) { return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-async function checkPwd(pwd) { if (!db) return pwd === DEFAULT_PWD; try { const snap = await db.ref('concours/adminPassword').once('value'); return pwd === (snap.val() || DEFAULT_PWD); } catch(e) { return pwd === DEFAULT_PWD; } }
+function showLoginError(msg) {
+  const el = document.getElementById('login-error');
+  if (!el) return;
+  if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function applyAuthUiMode(needsSetup) {
+  adminNeedsSetup = Boolean(needsSetup);
+  const title = document.getElementById('login-title');
+  const subtitle = document.getElementById('login-subtitle');
+  const label = document.getElementById('pwd-label');
+  const confirmGroup = document.getElementById('pwd-confirm-group');
+  const btn = document.getElementById('btn-login-submit');
+  if (adminNeedsSetup) {
+    if (title) title.textContent = 'Configuration Administrateur';
+    if (subtitle) subtitle.textContent = 'Définissez le mot de passe administrateur (minimum 8 caractères).';
+    if (label) label.textContent = 'Nouveau mot de passe';
+    if (confirmGroup) confirmGroup.classList.remove('hidden');
+    if (btn) btn.textContent = 'Enregistrer et accéder';
+  } else {
+    if (title) title.textContent = 'Accès Administrateur';
+    if (subtitle) subtitle.textContent = 'Connexion sécurisée au tableau de bord concours.';
+    if (label) label.textContent = 'Mot de passe';
+    if (confirmGroup) confirmGroup.classList.add('hidden');
+    if (btn) btn.textContent = 'Se connecter';
+  }
+}
+
+async function refreshAdminAuthStatus() {
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/auth/status'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) applyAuthUiMode(Boolean(data.needsSetup));
+  } catch (e) {
+    console.warn('[AdminConcours] Statut auth indisponible:', e);
+  }
+}
 
 async function doLogin() {
-  const pwd = document.getElementById('pwd').value;
-  if (await checkPwd(pwd)) {
+  showLoginError('');
+  const pwd = document.getElementById('pwd')?.value || '';
+  const confirmPwd = document.getElementById('pwd-confirm')?.value || '';
+  if (!pwd) return showLoginError('Veuillez saisir le mot de passe administrateur.');
+  if (adminNeedsSetup) {
+    if (pwd.length < 8) return showLoginError('Le mot de passe doit contenir au moins 8 caractères.');
+    if (pwd !== confirmPwd) return showLoginError('Les deux mots de passe ne correspondent pas.');
+  }
+  const btn = document.getElementById('btn-login-submit');
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = adminNeedsSetup ? '/api/admin/auth/setup' : '/api/admin/login';
+    const res = await fetch(emilApiUrl(endpoint), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ password: pwd })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.token) {
+      if (data.code === 'ADMIN_SETUP_REQUIRED') {
+        applyAuthUiMode(true);
+      }
+      throw new Error(data.error || 'Authentification administrateur refusée.');
+    }
+    window.__emilAdminToken = data.token;
     isLogged = true;
+    adminNeedsSetup = false;
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('admin-view').classList.remove('hidden');
     document.getElementById('btn-logout').style.display = 'inline-flex';
-    loadAll(); loadReferrals();
-    if(db){
-      db.ref('concours/participants').on('value', () => loadParticipants());
-      db.ref('referrals').on('value', () => loadReferrals());
+    loadAll();
+    loadRefConfigAndList();
+    if (db) {
+      db.ref('concours/participants').on('value', () => { if (isLogged) loadParticipants(); });
+      db.ref('referrals').on('value', () => { if (isLogged) loadReferrals(); });
     }
-  } else { alert('Mot de passe incorrect'); }
+  } catch (err) {
+    showLoginError(err.message || 'Mot de passe incorrect.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
-function logout() { location.reload(); }
+
+function logout() {
+  window.__emilAdminToken = null;
+  isLogged = false;
+  if (db) {
+    try { db.ref('concours/participants').off(); db.ref('referrals').off(); } catch (_) {}
+  }
+  const pwdEl = document.getElementById('pwd'); if (pwdEl) pwdEl.value = '';
+  const cEl = document.getElementById('pwd-confirm'); if (cEl) cEl.value = '';
+  showLoginError('');
+  document.getElementById('admin-view').classList.add('hidden');
+  document.getElementById('login-view').classList.remove('hidden');
+  document.getElementById('btn-logout').style.display = 'none';
+  refreshAdminAuthStatus();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  refreshAdminAuthStatus();
+  document.getElementById('pwd')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+  document.getElementById('pwd-confirm')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+});
 
 function switchTab(tab, el) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));

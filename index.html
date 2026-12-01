@@ -36,21 +36,32 @@
 <meta name="twitter:image" content="https://i.postimg.cc/HLdg7Tb5/logo.png">
 
 <!-- Firebase SDK -->
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
+<script src="/api/firebase-config.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js" defer></script>
 <!-- Supabase SDK (catalogue hybride, optionnel tant que non configure) -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script><script>
 
 // Configuration Supabase : renseigner ces valeurs sans modifier Firebase.
 const SUPABASE_URL = "https://qlddwmimgmrqnsfqrftd.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsZGR3bWltZ21ycW5zZnFyZnRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NjExNDEsImV4cCI6MjEwNTEzNzE0MX0.wpE5jA-ssMkenHoQDp_eFB3tKFiV8WIv3jqn_USQfZo";
 const ADMIN_EMAIL = "admin@lempreintedemil.com";
 let supabaseClient = null;
-try {
-  if (window.supabase && SUPABASE_URL && SUPABASE_ANON_KEY) {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  }
-} catch (error) { console.warn('[Supabase] Initialisation indisponible :', error); }
-window.supabaseClient = supabaseClient;
+function initSupabaseClient() {
+  if (supabaseClient) return supabaseClient;
+  try {
+    if (window.supabase && SUPABASE_URL && SUPABASE_ANON_KEY) {
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      window.supabaseClient = supabaseClient;
+    }
+  } catch (error) { console.warn('[Supabase] Initialisation indisponible :', error); }
+  return supabaseClient;
+}
+window.initSupabaseClient = initSupabaseClient;
+window.supabaseClient = null;
+initSupabaseClient();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initSupabaseClient, { once: true });
+}
 
 const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
   ? ''
@@ -76,55 +87,24 @@ function esc(str) {
     .replace(/'/g, '&#039;');
 }
 
-/* FINAL FUNCTIONAL FIXES: resilient offline checkout, country switch, detailed fallback and push diagnostics */
+/* Localised payment selector & push diagnostics */
 (function(){
   'use strict';
   const $=(s,r=document)=>(r && typeof r.querySelector === 'function' ? r : document).querySelector(s);
-  const esc2=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const isCameroon=()=>{const raw=(typeof window.getFullPhone==='function'?window.getFullPhone():$('#c-phone')?.value||'').replace(/\s/g,'');return raw.startsWith('+237')||(!raw.startsWith('+')&&raw.startsWith('237'));};
-  function money(n){return typeof window.fmt==='function'?window.fmt(Number(n)||0):(Number(n)||0).toLocaleString('fr-FR')+' FCFA';}
   function ensureCardForm(){
     const phone=$('#c-phone'); if(!phone)return;
     let box=$('#emil-payment-options');
     if(!box){box=document.createElement('div');box.id='emil-payment-options';phone.closest('.form-group')?.after(box);}
     box.innerHTML='<div style="font-size:11px;color:var(--gold);margin-bottom:8px">Paiement localisé — Cameroun (+237)</div><label><input type="radio" name="emil-pay" value="mtn_momo" checked> MTN Mobile Money</label><label style="margin-left:14px"><input type="radio" name="emil-pay" value="orange_money"> Orange Money</label>';
   }
-  function cardData(){ return {}; }
-  function payload(){
-    const name=$('#c-name')?.value.trim()||'',phone=(typeof window.getFullPhone==='function'?window.getFullPhone():$('#c-phone')?.value||'').replace(/\s/g,''),city=$('#c-city')?.value||'',address=$('#c-address')?.value.trim()||'';
-    if(!name||!phone||!address)throw new Error('Veuillez renseigner votre nom, votre téléphone et votre adresse.');
-    const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0};const delivery=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:(Number(($('#co-delivery')?.textContent||'').replace(/\D/g,''))||0);const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0;const method=$('#emil-payment-options input:checked')?.value||'mtn_momo';
-    return {name,phone,city,address,notes:$('#c-msg')?.value.trim()||'',subtotal:Number(totals.subtotal||0),deliveryFee:delivery,total:Number(totals.subtotal||0)+delivery+gift,method,reference:'EMIL-'+Date.now(),promoCode:$('#promo-code')?.value.trim()||undefined,...cardData()};
-  }
-  async function safePayment(){ throw new Error('Le paiement réel doit être initialisé par le backend Notch Pay configuré.'); }
-  function openClientSideNotchPay(data){
-    const client=initNotchPayClient();
-    if(!client||typeof client.createButton!=='function') throw new Error('SDK Notch Pay indisponible. Vérifiez la clé publique et le chargement HTTPS du SDK.');
-    let host=q('#notchpay-client-button'); if(!host){host=document.createElement('div');host.id='notchpay-client-button';host.style.cssText='position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;overflow:hidden;';document.body.appendChild(host);}
-    host.innerHTML='';
-    client.createButton({amount:Math.round(Number(data.total||0)),currency:'XAF',customer:{name:data.name,phone:data.phone},reference:data.reference,container:'#notchpay-client-button',text:'Payer avec Notch Pay'});
-    setTimeout(()=>{const btn=host.querySelector('button,a,[role="button"]');if(btn)btn.click();else throw new Error('Le bouton Notch Pay n’a pas pu être initialisé.');},80);
-  }
-  window.proceedSecurePayment=async function(){
-    try{ensureCardForm();payload();}catch(e){if(window.showToast)window.showToast(e.message,'⚠️');return;}
-    if(window.showToast)window.showToast('Le paiement réel doit être initialisé par le backend Notch Pay configuré.','⚠️');
-  };
-  window.openWhatsAppFallback=function(){
-    let data;try{ensureCardForm();data=payload();}catch(e){if(window.showToast)window.showToast(e.message,'⚠️');return;}
-    const items=typeof cart!=='undefined'&&Array.isArray(cart)?cart:[];let msg='Bonjour L’Empreinte d’Emil, voici ma commande détaillée.\n\n';
-    items.forEach((item,i)=>{const p=typeof getProd==='function'?getProd(item.id):null;const unit=Number(item.price??p?.price??0);const variants=[item.size&&`Taille : ${item.size}`,item.color&&`Couleur : ${item.color}`,item.volume&&`Contenance : ${item.volume}`].filter(Boolean);msg+=`${i+1}. ${p?(typeof prodName==='function'?prodName(p):p.name||'Produit'):'Produit'}\n   Quantité : ${item.qty}\n   Prix unitaire : ${money(unit)}\n`;if(variants.length)msg+=`   Variantes : ${variants.join(' · ')}\n`;msg+=`   Sous-total article : ${money(unit*Number(item.qty||0))}\n\n`;});
-    msg+=`Sous-total produits : ${money(data.subtotal)}\nFrais de livraison : ${money(data.deliveryFee)}\nTotal général : ${money(data.total)}\n\nNom : ${data.name}\nTéléphone : ${data.phone}\nAdresse : ${data.address}, ${data.city}`;if(data.notes)msg+=`\nNotes : ${data.notes}`;
-    const wa=(typeof settings!=='undefined'&&settings.waNumber)||'237694092202';window.open('https://wa.me/'+wa+'?text='+encodeURIComponent(msg),'_blank','noopener');
-  };
-  function smartSchedule(){
-    if(!('Notification'in window)||Notification.permission!=='granted'||window.__emilSmartSchedule)return;window.__emilSmartSchedule=1;const key='emil-smart-push-'+new Date().toISOString().slice(0,10);const sent=JSON.parse(localStorage.getItem(key)||'{}');const texts={morning:['Une nouvelle signature vous attend.','Commencez la journée avec une pièce d’exception.'],noon:['Votre pause mérite une touche d’élégance.','Découvrez la sélection qui fait la différence.'],afternoon:['Un détail peut tout changer.','Les nouveautés Emil sont à découvrir.'],evening:['Ce soir, choisissez votre prochaine signature.','L’élégance vous attend avant la fin de la journée.']};let last=localStorage.getItem('emil-last-push-text')||'';const send=(kind,h)=>{const now=new Date(),target=new Date(now);target.setHours(h,0,0,0);if(target<=now)target.setDate(target.getDate()+1);const id=kind+'-'+h;if(sent[id])return;setTimeout(()=>{let choices=texts[kind].filter(t=>t!==last);const text=choices[Math.floor(Math.random()*choices.length)]||texts[kind][0];last=text;localStorage.setItem('emil-last-push-text',last);new Notification('L’Empreinte d’Emil',{body:text,icon:'https://i.postimg.cc/HLdg7Tb5/logo.png',tag:'emil-'+id});sent[id]=1;localStorage.setItem(key,JSON.stringify(sent));},Math.min(2147483647,Math.max(1000,target-now)));};[['morning',9],['noon',12],['afternoon',15],['evening',18],['evening',21]].forEach(x=>send(x[0],x[1]));setTimeout(()=>{if(!document.hidden)new Notification('L’Empreinte d’Emil',{body:'Vous nous manquez. Revenez découvrir votre sélection.',icon:'https://i.postimg.cc/HLdg7Tb5/logo.png',tag:'emil-idle'});},30*60*1000);}
-  window.emilPushDiagnostics=()=>({permission:'Notification'in window?Notification.permission:'unsupported',scheduled:!!window.__emilSmartSchedule,productImageHook:typeof window.emilNotifyProduct==='function',mode:'autonomous while page is open; true background push requires a deployed service worker and server endpoint'});
-  window.addEventListener('load',()=>setTimeout(()=>{const phone=$('#c-phone'),country=$('#c-phone-country');phone?.addEventListener('input',ensureCardForm);country?.addEventListener('change',ensureCardForm);ensureCardForm();if('Notification'in window&&Notification.permission==='granted')smartSchedule();},950));
+  window.ensureCardForm = ensureCardForm;
+  window.emilPushDiagnostics=()=>({permission:'Notification'in window?Notification.permission:'unsupported',oneSignalSubscribed:Boolean(window.__EMIL_ONESIGNAL_SUBSCRIBED__),subscriptionId:window.__EMIL_ONESIGNAL_SUBSCRIPTION_ID__||null,productImageHook:typeof window.emilNotifyProduct==='function'});
+  window.addEventListener('load',()=>setTimeout(()=>{const phone=$('#c-phone'),country=$('#c-phone-country');phone?.addEventListener('input',ensureCardForm);country?.addEventListener('change',ensureCardForm);ensureCardForm();},950));
 })();
 
 </script>
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-storage-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-storage-compat.js" defer></script>
 <!-- OneSignal is initialized once by the guarded initializer below. -->
 
 <!-- Fonts -->
@@ -156,14 +136,17 @@ function esc(str) {
 	/* LUXE SPLASH SCREEN */
 	#luxe-splash {
 	  position: fixed;
-	  inset: 0;
+	  top: var(--promo-ribbon-h, 30px);
+	  left: 0;
+	  right: 0;
+	  bottom: 0;
 	  background: var(--noir);
 	  z-index: 9999;
 	  display: flex;
 	  flex-direction: column;
 	  align-items: center;
 	  justify-content: center;
-	  transition: opacity 0.8s ease, visibility 0.8s ease;
+	  transition: opacity 0.35s ease, visibility 0.35s ease;
 	}
 	#luxe-splash.fade-out {
 	  opacity: 0;
@@ -171,14 +154,13 @@ function esc(str) {
 	}
 		.splash-content {
 		  text-align: center;
-		  animation: splash-fade-in 1.2s ease-out forwards;
+		  animation: splash-fade-in 0.4s ease-out forwards;
 		}
 		.splash-logo-img {
 		  width: 220px;
 		  height: auto;
 		  margin-bottom: 24px;
   filter: drop-shadow(0 0 15px rgba(201,168,76, 0.3));
-  animation: logo-shimmer 1.4s ease-in-out 2 alternate;
 		}
 		.splash-brand {
 		  font-family: var(--font-display);
@@ -195,12 +177,8 @@ function esc(str) {
 		  text-transform: uppercase;
 		}
 		@keyframes splash-fade-in {
-		  from { opacity: 0; transform: translateY(10px); }
+		  from { opacity: 0; transform: translateY(8px); }
 		  to { opacity: 1; transform: translateY(0); }
-		}
-		@keyframes logo-shimmer {
-		  0% { filter: drop-shadow(0 0 10px rgba(201,168,76, 0.2)); opacity: 0.9; }
-		  100% { filter: drop-shadow(0 0 30px rgba(201,168,76, 0.6)); opacity: 1; }
 		}
 	.splash-loader {
 	  width: 40px;
@@ -212,14 +190,15 @@ function esc(str) {
 	.splash-loader::after {
 	  content: '';
 	  position: absolute;
-	  top: 0; left: -100%;
+	  top: 0; left: 0;
 	  width: 100%; height: 100%;
 	  background: var(--gold);
-  animation: splash-load 1.15s linear infinite;
+	  will-change: transform;
+	  animation: splash-load 0.75s linear infinite;
 	}
 	@keyframes splash-load {
-	  0% { left: -100%; }
-	  100% { left: 100%; }
+	  0% { transform: translate3d(-100%,0,0); }
+	  100% { transform: translate3d(100%,0,0); }
 	}
 
 	*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -276,17 +255,21 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 /* PROMO RIBBON + NAV */
 :root{--promo-ribbon-h:0px}
 body.free-delivery-banner-active{--promo-ribbon-h:30px}
-#free-delivery-banner{display:none;height:30px;background:linear-gradient(90deg,#090909 0%,#14110A 50%,#090909 100%);border-bottom:1px solid rgba(201,168,76,.28);color:var(--gold-light);overflow:hidden;position:relative;align-items:center}
+#free-delivery-banner{display:none;height:30px;background:linear-gradient(90deg,#090909 0%,#14110A 50%,#090909 100%);border-bottom:1px solid rgba(201,168,76,.28);color:var(--gold-light);overflow:hidden;position:relative;align-items:center;contain:layout style paint}
 #free-delivery-banner.is-active{display:flex}
 #free-delivery-banner.is-ended{display:flex;background:#100E0C;border-bottom-color:rgba(201,168,76,.16);color:var(--muted);justify-content:center;padding:0 12px}
 #free-delivery-banner.is-ended .fdb-track{animation:none!important;width:100%;justify-content:center}
 #free-delivery-banner.is-ended .fdb-copy-dup{display:none!important}
 #free-delivery-banner.is-ended .fdb-copy{padding-right:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.fdb-track{display:flex;width:max-content;align-items:center;will-change:transform;animation:emilMarquee 26s linear infinite}
+.fdb-track{display:flex;width:max-content;align-items:center;will-change:transform;backface-visibility:hidden;transform:translate3d(0,0,0);animation:emilMarquee 26s linear infinite}
 #free-delivery-banner:hover .fdb-track,#free-delivery-banner:focus-within .fdb-track{animation-play-state:paused}
 .fdb-copy{display:inline-flex;align-items:center;gap:14px;padding-right:42px;font-family:var(--font-body);font-size:10.5px;font-weight:500;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap;color:var(--gold-light);font-variant-numeric:tabular-nums}
 .fdb-diamond{color:var(--gold);font-size:9px;opacity:.9}
 @keyframes emilMarquee{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(-50%,0,0)}}
+@media(max-width:600px){
+  .fdb-copy{font-size:9.5px;letter-spacing:.12em;gap:10px;padding-right:28px}
+  .fdb-track{animation-duration:22s}
+}
 @media (prefers-reduced-motion:reduce){
   #free-delivery-banner{justify-content:center;padding:0 12px}
   .fdb-track{animation:none!important;width:100%;justify-content:center}
@@ -2331,7 +2314,7 @@ img,svg,video,iframe{max-width:100%}
   });
 </script>
 </head>
-<body>
+<body class="free-delivery-banner-active">
 <!-- LUXE SPLASH SCREEN -->
 <div id="luxe-splash">
   <div class="splash-content">
@@ -2343,14 +2326,12 @@ img,svg,video,iframe{max-width:100%}
 </div>
 
 <script>
-  /* EMIL STARTUP GUARD — the splash can NEVER block the UI */
+  /* EMIL STARTUP GUARD — non-blocking splash + instant promo ribbon visibility */
   (function () {
     'use strict';
-    // The splash is released when the initial UI is ready, but it can never
-    // block the visitor beyond the absolute four-second safety limit.
     const ready = window.__SPLASH_READY_STATE__ = { products:false, images:false, reviews:false, animation:false };
     window.__LUXE_SPLASH_STARTED_AT__ = performance.now();
-    window.__LUXE_SPLASH_ANIMATION_MS__ = 2300;
+    window.__LUXE_SPLASH_ANIMATION_MS__ = 450;
 
     function hardDisableSplash() {
       const splash = document.getElementById('luxe-splash');
@@ -2376,8 +2357,6 @@ img,svg,video,iframe{max-width:100%}
 
     window.__maybeCloseLuxeSplash = function () {
       try {
-        // If there are no product images, products=true + images=true is still
-        // valid. Otherwise we wait until the initial images are decoded.
         if (ready.animation && ready.products && ready.images) {
           window.closeLuxeSplash();
         }
@@ -2391,9 +2370,6 @@ img,svg,video,iframe{max-width:100%}
       window.__maybeCloseLuxeSplash();
     };
 
-    // The visible splash animation is 1.15s x 2 = 2.3s. We do not close it
-    // before that point when the startup data is already ready. If data/images
-    // need longer, the absolute four-second guard releases the interface.
     setTimeout(() => {
       ready.animation = true;
       window.__maybeCloseLuxeSplash();
@@ -2401,9 +2377,8 @@ img,svg,video,iframe{max-width:100%}
 
     /* Absolute emergency fallback: network/images must never block the visitor. */
     window.__SPLASH_TIMEOUT__ = setTimeout(() => {
-      console.warn('[Startup] Absolute 4s splash safety timeout reached; unlocking UI.');
       if (typeof window.closeLuxeSplash === 'function') window.closeLuxeSplash();
-    }, 4000);
+    }, 1500);
 
     /* Optional cache warm-up; never allowed to throw or block parsing. */
     try {
@@ -2495,12 +2470,105 @@ img,svg,video,iframe{max-width:100%}
 </div>
 
 <nav id="navbar">
-  <div id="free-delivery-banner" role="region" aria-label="Offre livraison offerte">
+  <div id="free-delivery-banner" class="is-active" role="region" aria-label="Offre livraison offerte">
     <div class="fdb-track" id="free-delivery-banner-track">
-      <span class="fdb-copy" id="free-delivery-banner-text"></span>
-      <span class="fdb-copy fdb-copy-dup" id="free-delivery-banner-text-dup" aria-hidden="true"></span>
+      <span class="fdb-copy" id="free-delivery-banner-text">LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN</span>
+      <span class="fdb-copy fdb-copy-dup" id="free-delivery-banner-text-dup" aria-hidden="true">LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN</span>
     </div>
   </div>
+  <script>
+    (function () {
+      'use strict';
+      var CACHE_KEY = 'lemil_free_delivery_promo_cache';
+      var DEFAULT_DEADLINE = '2027-01-02T23:59:59+01:00';
+      var banner = document.getElementById('free-delivery-banner');
+      var txtEl = document.getElementById('free-delivery-banner-text');
+      var dupEl = document.getElementById('free-delivery-banner-text-dup');
+
+      function applyEarlyPromoState(s) {
+        if (!banner || !txtEl) return;
+        var deadlineMs = Date.parse((s && s.deadlineAt) || DEFAULT_DEADLINE);
+        if (s && (s.enabled === false || s.status === 'disabled' || s.status === 'expired' || (Number.isFinite(deadlineMs) && Date.now() > deadlineMs))) {
+          banner.classList.remove('is-active', 'is-ended');
+          document.body.classList.remove('free-delivery-banner-active');
+          window.__emilLastBannerRenderKey = 'hidden';
+          return;
+        }
+        var currentLang = 'fr';
+        try { currentLang = JSON.parse(localStorage.getItem('lemil_lang') || '"fr"') || 'fr'; } catch (_) {}
+        if (s && (s.status === 'sold_out' || s.status === 'held_full')) {
+          var maxSlots = Number(s.maxSlots || 10);
+          var endedCopy = currentLang === 'en'
+            ? ('FREE DELIVERY CAMPAIGN ENDED · ALL ' + maxSlots + ' SLOTS CLAIMED · STANDARD DELIVERY RATES APPLY')
+            : ('OFFRE LIVRAISON OFFERTE TERMINÉE · LES ' + maxSlots + ' PLACES ONT ÉTÉ ATTRIBUÉES · TARIFS STANDARDS EN VIGUEUR');
+          var endedKey = 'ended|' + endedCopy;
+          if (window.__emilLastBannerRenderKey !== endedKey) {
+            txtEl.textContent = endedCopy;
+            if (dupEl) dupEl.textContent = '';
+            window.__emilLastBannerRenderKey = endedKey;
+          }
+          banner.classList.remove('is-active');
+          banner.classList.add('is-ended');
+          document.body.classList.add('free-delivery-banner-active');
+          return;
+        }
+        var maxS = Number((s && s.maxSlots) || 10);
+        var rem = s && s.remainingSlots !== undefined
+          ? Math.max(0, Number(s.remainingSlots))
+          : maxS;
+        var activeCopy = currentLang === 'en'
+          ? ('FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ' + maxS + ' CONFIRMED ORDERS · ONLY ' + rem + ' SLOT' + (rem > 1 ? 'S' : '') + ' LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON')
+          : ('LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ' + maxS + ' PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ' + rem + ' PLACE' + (rem > 1 ? 'S' : '') + ' DISPONIBLE' + (rem > 1 ? 'S' : '') + ' JUSQU\'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN');
+        var activeKey = 'active|' + activeCopy;
+        if (window.__emilLastBannerRenderKey !== activeKey) {
+          txtEl.innerHTML = activeCopy;
+          if (dupEl) dupEl.innerHTML = activeCopy;
+          window.__emilLastBannerRenderKey = activeKey;
+        }
+        banner.classList.remove('is-ended');
+        banner.classList.add('is-active');
+        document.body.classList.add('free-delivery-banner-active');
+      }
+
+      try {
+        var rawCache = localStorage.getItem(CACHE_KEY);
+        if (rawCache) {
+          var cached = JSON.parse(rawCache);
+          if (cached && cached.ok) {
+            window.__emilFreeDeliveryPromo = cached;
+            applyEarlyPromoState(cached);
+          }
+        } else if (Date.now() > Date.parse(DEFAULT_DEADLINE)) {
+          banner.classList.remove('is-active');
+          document.body.classList.remove('free-delivery-banner-active');
+        }
+      } catch (_) {}
+
+      if (typeof fetch === 'function' && typeof emilApiUrl === 'function') {
+        window.__emilPromoFetchStartedAt = Date.now();
+        window.__emilEarlyPromoFetch = fetch(emilApiUrl('/api/promo/free-delivery/status'), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        }).then(function (res) {
+          return res.ok ? res.json() : null;
+        }).then(function (data) {
+          if (data && data.ok) {
+            window.__emilFreeDeliveryPromo = data;
+            try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+            if (typeof window.updateFreeDeliveryBanner === 'function') {
+              window.updateFreeDeliveryBanner();
+            } else {
+              applyEarlyPromoState(data);
+            }
+          }
+          return data;
+        }).catch(function () {
+          return window.__emilFreeDeliveryPromo || null;
+        });
+      }
+    })();
+  </script>
   <div class="nav-inner">
     <button class="nav-menu-btn" onclick="openNavDrawer()" id="nav-hamburger" aria-label="Menu">
       <span></span><span></span><span></span>
@@ -4724,22 +4792,7 @@ function sanitizeData() {
 // ============================================================
 // DATA STORE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 
@@ -4749,7 +4802,7 @@ function sanitizeData() {
 // ╚══════════════════════════════════════════════════════════════╝
 const SYNC_CONFIG = {
   enabled: true,
-  apiKey: 'AIzaSyA65BPcrGTDxZb-kGzTGcLKnTbZ4jcf-8k',
+  apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '',
   authDomain: 'lempreinte-d-emil.firebaseapp.com',
   databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app',
   projectId: 'lempreinte-d-emil',
@@ -5049,6 +5102,10 @@ function saveLocal() {
 }
 
 function initFirebase() {
+  if (!SYNC_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
+    SYNC_CONFIG.apiKey = window.__EMIL_FIREBASE_API_KEY__;
+  }
+  if (typeof firebase === 'undefined') return false;
   if (!SYNC_CONFIG.enabled || !SYNC_CONFIG.apiKey || !SYNC_CONFIG.databaseURL) return false;
   if (!/^https:\/\/.+\.(firebaseio\.com|firebasedatabase\.app)(\/.*)?$/i.test(SYNC_CONFIG.databaseURL)) {
     console.error('[Firebase] databaseURL invalide :', SYNC_CONFIG.databaseURL);
@@ -5382,42 +5439,12 @@ const DB = {
 };
   
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // DEFAULTS
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 const DEFAULT_CATS = [];
@@ -5460,42 +5487,12 @@ const DEFAULT_SETTINGS = {
 const DEFAULT_COLORS = { '--gold':'#C9A84C','--gold-light':'#E8C97A','--noir':'#0A0A0A','--dark':'#111111','--dark-2':'#1A1A1A' };
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // STATE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 let lang = DB.get('lang','fr');
@@ -5538,42 +5535,12 @@ function renderSkeletonCards(count = 4) {
   return html;
 }
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // I18N
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 const TR = {
@@ -5728,42 +5695,12 @@ const TR = {
 const t = k => (TR[lang]?.[k]) ?? (TR.fr?.[k] ?? k);
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // HELPERS
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function fmt(value) {
@@ -5796,48 +5733,47 @@ function updateCartCount() {
   document.getElementById('cart-count').textContent = cart.reduce((s,i)=>s+i.qty,0);
 }
 
+function normalizeDeliveryLabel(v) {
+  return String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function getDeliveryFee(city) {
-  const row = deliveryFees.find(r => r.city === city);
-  return row ? row.fee : 2000;
+  const target = normalizeDeliveryLabel(city);
+  const row = (deliveryFees || []).find(r => normalizeDeliveryLabel(r.city) === target);
+  if (row) return Number(row.fee || 0);
+  const fallbackRow = (deliveryFees || []).find(r => normalizeDeliveryLabel(r.city) === 'autre');
+  return fallbackRow ? Number(fallbackRow.fee || 2000) : 2000;
 }
 
-
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
-
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
+async function syncDeliveryPricingFromServer() {
+  try {
+    const res = await fetch(emilApiUrl('/api/delivery-pricing'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) return null;
+    if (Array.isArray(data.deliveryFees) && data.deliveryFees.length && !localStorage.getItem('lemil_deliveryFees')) {
+      deliveryFees = data.deliveryFees;
+    }
+    if (Array.isArray(data.quartiers) && data.quartiers.length && !localStorage.getItem('lemil_quartiers')) {
+      if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
+        DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...data.quartiers);
+      }
+    }
+    if (currentPage === 'delivery' && typeof renderDeliveryPage === 'function') renderDeliveryPage();
+    if (document.getElementById('checkout-modal')?.classList.contains('open') && typeof updateDeliveryFee === 'function') updateDeliveryFee();
+    return data;
+  } catch (_) {
+    return null;
   }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
 }
+window.syncDeliveryPricingFromServer = syncDeliveryPricingFromServer;
+
+
+
 
 // ============================================================
 // NAVIGATION
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function navigate(page, filterType) {
@@ -5867,42 +5803,12 @@ function navigateToCat(catId) {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // LANGUAGE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function toggleLang() {
@@ -5924,42 +5830,12 @@ function applyTR() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // PRODUCT CARD
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function getProductDisplayImage(product) {
@@ -6010,42 +5886,12 @@ function renderProductCard(p, cardIndex = 99) {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // HOME PAGE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function renderHomePage() {
@@ -6089,42 +5935,12 @@ function renderFooter() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // SHOP PAGE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function renderShopPage() {
@@ -6185,19 +6001,17 @@ function filterProducts() {
   if (sort==='price-asc') ps.sort((a,b)=>a.price-b.price);
   else if (sort==='price-desc') ps.sort((a,b)=>b.price-a.price);
   else if (sort==='name') ps.sort((a,b)=>prodName(a).localeCompare(prodName(b)));
-  document.getElementById('shop-grid').innerHTML = ps.length
-    ? ps.map((p,i)=>renderProductCard(p,i)).join('')
-    : `<div style="grid-column:1/-1;text-align:center;padding:56px;color:var(--muted)"><div style="font-size:36px;margin-bottom:10px">🔍</div><div style="font-family:var(--font-display);font-size:18px">${lang==='fr'?'Aucun produit trouvé':'No products found'}</div></div>`;
-  
-  // Pagination logic
   const grid = document.getElementById('shop-grid');
-  if (ps.length > 0) {
+  if (!ps.length) {
+    if (observer) observer.disconnect();
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:56px;color:var(--muted)"><div style="font-size:36px;margin-bottom:10px">🔍</div><div style="font-family:var(--font-display);font-size:18px">${lang==='fr'?'Aucun produit trouvé':'No products found'}</div></div>`;
+  } else {
     shopPage = 1;
     const initialItems = ps.slice(0, ITEMS_PER_PAGE);
     grid.innerHTML = initialItems.map((p,i)=>renderProductCard(p,i)).join('') + '<div id="scroll-sentinel" style="height:10px;grid-column:1/-1"></div>';
     initInfiniteScroll(ps);
   }
-  
+
   document.getElementById('results-count').textContent = ps.length + ' ' + t('results');
 }
 
@@ -6245,42 +6059,12 @@ function loadMoreProducts(allProducts) {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // PRODUCT MODAL
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function openProduct(id) {
@@ -6441,42 +6225,12 @@ function addFromModal(id) {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // CART
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function addToCart(id, qty=1, size=null, color=null, volume=null, price=null) {
@@ -6531,9 +6285,16 @@ window.__emilReservationPromise = null;
 function isFreeDeliveryPromoActive(forCheckout = false) {
   const s = window.__emilFreeDeliveryPromo;
   if (!s || s.enabled === false) return false;
+  if (s.status === 'disabled' || s.status === 'expired' || s.status === 'sold_out') return false;
   const deadlineMs = Date.parse(s.deadlineAt || '2027-01-02T23:59:59+01:00');
   if (Number.isFinite(deadlineMs) && Date.now() > deadlineMs) return false;
-  if (forCheckout && window.__emilActiveReservation && window.__emilActiveReservation.orderId === window.__emilCurrentReservationOrderId && window.__emilActiveReservation.freeDelivery === true && Number(s.confirmedCount || 0) < Number(s.maxSlots || 10)) {
+  if (
+    forCheckout &&
+    window.__emilActiveReservation &&
+    window.__emilActiveReservation.orderId === window.__emilCurrentReservationOrderId &&
+    Boolean(window.__emilActiveReservation.freeDelivery ?? window.__emilActiveReservation.eligible) &&
+    Number(s.confirmedCount || 0) < Number(s.maxSlots || 10)
+  ) {
     return true;
   }
   if (!s.eligibleNow || s.status !== 'active') return false;
@@ -6548,14 +6309,39 @@ function updateFreeDeliveryBanner() {
   const dupEl = document.getElementById('free-delivery-banner-text-dup');
   if (!banner || !txtEl) return;
   const s = window.__emilFreeDeliveryPromo;
+  const currentLang = (typeof lang === 'undefined' || lang === 'fr') ? 'fr' : 'en';
+
+  if (!s) {
+    const deadlineMs = Date.parse('2027-01-02T23:59:59+01:00');
+    if (Date.now() <= deadlineMs) {
+      const defaultCopy = currentLang === 'fr'
+        ? 'LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU\'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN'
+        : 'FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST 10 CONFIRMED ORDERS · UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON';
+      const defaultKey = 'default|' + defaultCopy;
+      if (window.__emilLastBannerRenderKey !== defaultKey) {
+        txtEl.innerHTML = defaultCopy;
+        if (dupEl) dupEl.innerHTML = defaultCopy;
+        window.__emilLastBannerRenderKey = defaultKey;
+      }
+      banner.classList.remove('is-ended');
+      banner.classList.add('is-active');
+      document.body.classList.add('free-delivery-banner-active');
+      return;
+    }
+  }
+
   const active = isFreeDeliveryPromoActive(false);
   if (active && s) {
     const rem = Math.max(0, Number(s.remainingSlots ?? (Number(s.maxSlots || 10) - Number(s.confirmedCount || 0) - Number(s.reservedCount || 0))));
-    const copy = (typeof lang === 'undefined' || lang === 'fr')
+    const copy = currentLang === 'fr'
       ? `LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ${s.maxSlots || 10} PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ${rem} PLACE${rem > 1 ? 'S' : ''} DISPONIBLE${rem > 1 ? 'S' : ''} JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN`
       : `FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ${s.maxSlots || 10} CONFIRMED ORDERS · ONLY ${rem} SLOT${rem > 1 ? 'S' : ''} LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON`;
-    txtEl.innerHTML = copy;
-    if (dupEl) dupEl.innerHTML = copy;
+    const activeKey = 'active|' + copy;
+    if (window.__emilLastBannerRenderKey !== activeKey) {
+      txtEl.innerHTML = copy;
+      if (dupEl) dupEl.innerHTML = copy;
+      window.__emilLastBannerRenderKey = activeKey;
+    }
     banner.classList.remove('is-ended');
     banner.classList.add('is-active');
     document.body.classList.add('free-delivery-banner-active');
@@ -6563,25 +6349,39 @@ function updateFreeDeliveryBanner() {
   }
   if (s && s.enabled !== false && (s.status === 'sold_out' || s.status === 'held_full')) {
     const maxSlots = Number(s.maxSlots || 10);
-    const endedCopy = (typeof lang === 'undefined' || lang === 'fr')
+    const endedCopy = currentLang === 'fr'
       ? `OFFRE LIVRAISON OFFERTE TERMINÉE · LES ${maxSlots} PLACES ONT ÉTÉ ATTRIBUÉES · TARIFS STANDARDS EN VIGUEUR`
       : `FREE DELIVERY CAMPAIGN ENDED · ALL ${maxSlots} SLOTS CLAIMED · STANDARD DELIVERY RATES APPLY`;
-    txtEl.textContent = endedCopy;
-    if (dupEl) dupEl.textContent = '';
+    const endedKey = 'ended|' + endedCopy;
+    if (window.__emilLastBannerRenderKey !== endedKey) {
+      txtEl.textContent = endedCopy;
+      if (dupEl) dupEl.textContent = '';
+      window.__emilLastBannerRenderKey = endedKey;
+    }
     banner.classList.remove('is-active');
     banner.classList.add('is-ended');
     document.body.classList.add('free-delivery-banner-active');
     return;
   }
+  if (window.__emilLastBannerRenderKey !== 'hidden') {
+    txtEl.innerHTML = '';
+    if (dupEl) dupEl.innerHTML = '';
+    window.__emilLastBannerRenderKey = 'hidden';
+  }
   banner.classList.remove('is-active', 'is-ended');
   document.body.classList.remove('free-delivery-banner-active');
-  txtEl.innerHTML = '';
-  if (dupEl) dupEl.innerHTML = '';
 }
 window.updateFreeDeliveryBanner = updateFreeDeliveryBanner;
 
-async function refreshFreeDeliveryPromo() {
+async function refreshFreeDeliveryPromo(force = false) {
   try {
+    if (!force && window.__emilEarlyPromoFetch && (Date.now() - Number(window.__emilPromoFetchStartedAt || 0)) < 2000) {
+      const earlyData = await window.__emilEarlyPromoFetch;
+      if (earlyData && earlyData.ok) {
+        updateFreeDeliveryBanner();
+        return earlyData;
+      }
+    }
     const res = await fetch(emilApiUrl('/api/promo/free-delivery/status'), {
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -6591,9 +6391,13 @@ async function refreshFreeDeliveryPromo() {
     const data = await res.json();
     if (data && data.ok) {
       window.__emilFreeDeliveryPromo = data;
+      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data)); } catch (_) {}
       updateFreeDeliveryBanner();
       if (document.getElementById('cart-drawer')?.classList.contains('open')) renderCart();
-      if (document.getElementById('checkout-modal')?.classList.contains('open')) updateDeliveryFee();
+      if (document.getElementById('checkout-modal')?.classList.contains('open')) {
+        refreshCheckoutDeliveryNote();
+        updateDeliveryFee();
+      }
     }
     return data;
   } catch (e) {
@@ -6723,44 +6527,14 @@ function closeCart() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // DOUALA QUARTIERS — distances from P4-12 (km) → fee in FCFA
 // Base rate: 500 FCFA for closest zones, scales with distance
 // Admin can edit these via the delivery admin panel (stored in localStorage)
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 const DEFAULT_QUARTIERS = [
@@ -6819,42 +6593,12 @@ const ZONE_INFO = {
 };
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // CHECKOUT STATE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 let coDelivery = 500;
@@ -6866,65 +6610,86 @@ function getQuartiers() {
 }
 
 function onCityChange() {
-  const city = document.getElementById('c-city').value;
+  const city = document.getElementById('c-city')?.value || 'Douala';
   const qGroup = document.getElementById('quartier-group');
   if (city === 'Douala') {
-    qGroup.style.display = 'block';
-    populateQuartiersSelect();
+    if (qGroup) qGroup.style.display = 'block';
+    populateQuartiersSelect(true);
   } else {
-    qGroup.style.display = 'none';
+    if (qGroup) qGroup.style.display = 'none';
   }
+  // Immediate synchronous client-side delivery fee & total update (zero network wait)
   updateDeliveryFee();
-  if (document.getElementById('checkout-modal')?.classList.contains('open') && typeof reserveCheckoutPromoSlot === 'function') {
-    reserveCheckoutPromoSlot({ city });
-  }
 }
 
-function populateQuartiersSelect() {
+function populateQuartiersSelect(skipFeeUpdate = false) {
   const sel = document.getElementById('c-quartier');
+  if (!sel) return;
   const quartiers = getQuartiers();
-  // Group by zone
-  const zones = ['A','B','C','D','E'];
-  let html = '';
-  zones.forEach(z => {
-    const qs = quartiers.filter(q=>q.zone===z);
-    if (!qs.length) return;
-    const zLabel = lang==='fr' ? `Zone ${z}` : `Zone ${z}`;
-    html += `<optgroup label="📍 ${esc(zLabel)} — ${qs[0].fee.toLocaleString('fr-FR')} FCFA">`;
-    qs.forEach(q => {
-      html += `<option value="${esc(q.name)}" data-fee="${Number(q.fee||0)}" data-zone="${esc(q.zone)}" data-dist="${Number(q.distKm||0)}">${esc(q.name)} (${Number(q.distKm||0)} km)</option>`;
+  const sig = `${lang}::${quartiers.map(q => `${q.name}|${q.zone}|${q.fee}`).join(';')}`;
+  if (sel.dataset.emilSig !== sig) {
+    const prevValue = sel.value;
+    const zones = ['A','B','C','D','E'];
+    let html = '';
+    zones.forEach(z => {
+      const qs = quartiers.filter(q=>q.zone===z);
+      if (!qs.length) return;
+      const zLabel = `Zone ${z}`;
+      html += `<optgroup label="📍 ${esc(zLabel)} — ${Number(qs[0].fee || 0).toLocaleString('fr-FR')} FCFA">`;
+      qs.forEach(q => {
+        html += `<option value="${esc(q.name)}" data-fee="${Number(q.fee||0)}" data-zone="${esc(q.zone)}" data-dist="${Number(q.distKm||0)}">${esc(q.name)} (${Number(q.distKm||0)} km)</option>`;
+      });
+      html += '</optgroup>';
     });
-    html += '</optgroup>';
-  });
-  sel.innerHTML = html;
-  updateDeliveryFee();
+    sel.innerHTML = html;
+    sel.dataset.emilSig = sig;
+    if (prevValue && Array.from(sel.options).some(o => o.value === prevValue)) {
+      sel.value = prevValue;
+    }
+  }
+  if (!skipFeeUpdate) updateDeliveryFee();
+}
+
+function resolveLocalDeliveryFeeAndZone(city, quartierName) {
+  if (normalizeDeliveryLabel(city) === 'douala') {
+    const qSel = document.getElementById('c-quartier');
+    if (qSel && !quartierName) {
+      const opt = qSel.options[qSel.selectedIndex];
+      if (opt) {
+        return {
+          normalFee: parseInt(opt.getAttribute('data-fee') || '500', 10) || 500,
+          zone: opt.getAttribute('data-zone') || 'A'
+        };
+      }
+    }
+    const quartiers = getQuartiers();
+    const targetQ = normalizeDeliveryLabel(quartierName || qSel?.value || '');
+    const qMatch = targetQ ? quartiers.find(q => normalizeDeliveryLabel(q.name) === targetQ) : quartiers[0];
+    return {
+      normalFee: Number(qMatch?.fee ?? 500),
+      zone: qMatch?.zone || 'A'
+    };
+  }
+  return { normalFee: getDeliveryFee(city), zone: '' };
 }
 
 function updateDeliveryFee() {
   const city = document.getElementById('c-city')?.value || 'Douala';
-  let normalFee = 500;
-  let zone = 'A';
+  const isDouala = normalizeDeliveryLabel(city) === 'douala';
+  const { normalFee, zone } = resolveLocalDeliveryFeeAndZone(city);
+  const freeActive = isFreeDeliveryPromoActive(true);
 
-  if (city === 'Douala') {
-    const qSel = document.getElementById('c-quartier');
-    if (qSel) {
-      const opt = qSel.options[qSel.selectedIndex];
-      normalFee = parseInt(opt?.getAttribute('data-fee') || 500, 10) || 500;
-      zone = opt?.getAttribute('data-zone') || 'A';
-      const zoneInfo = ZONE_INFO[lang]?.[zone] || '';
-      const infoEl = document.getElementById('quartier-info');
-      const freeActive = isFreeDeliveryPromoActive(true);
-      if (infoEl) {
-        infoEl.textContent = freeActive
-          ? `🗺️ ${zoneInfo} · ${lang==='fr'?'Tarif normal':'Regular fee'}: ${normalFee.toLocaleString('fr-FR')} FCFA → ${lang==='fr'?'Livraison offerte (0 FCFA)':'Free delivery (0 FCFA)'}`
-          : `🗺️ ${zoneInfo} · ${lang==='fr'?'Frais':'Fee'}: ${normalFee.toLocaleString('fr-FR')} FCFA`;
-      }
+  if (isDouala) {
+    const zoneInfo = ZONE_INFO[lang]?.[zone] || '';
+    const infoEl = document.getElementById('quartier-info');
+    if (infoEl) {
+      const nextInfo = freeActive
+        ? `🗺️ ${zoneInfo} · ${lang==='fr'?'Tarif normal':'Regular fee'}: ${normalFee.toLocaleString('fr-FR')} FCFA → ${lang==='fr'?'Livraison offerte (0 FCFA)':'Free delivery (0 FCFA)'}`
+        : `🗺️ ${zoneInfo} · ${lang==='fr'?'Frais':'Fee'}: ${normalFee.toLocaleString('fr-FR')} FCFA`;
+      if (infoEl.textContent !== nextInfo) infoEl.textContent = nextInfo;
     }
-  } else {
-    normalFee = getDeliveryFee(city);
   }
 
-  const freeActive = isFreeDeliveryPromoActive(true);
   const activeFee = freeActive ? 0 : normalFee;
   window.__emilCheckoutNormalDelivery = normalFee;
   window.__emilCheckoutDeliveryFee = activeFee;
@@ -6942,28 +6707,37 @@ function updateDeliveryFee() {
   const coDelOrig = document.getElementById('co-delivery-original');
   const coDelNote = document.getElementById('co-delivery-promo-note');
   const coTot = document.getElementById('co-total');
-  if (coSub) coSub.textContent = fmt(subtotal);
-  if (coDel) coDel.textContent = fmt(activeFee);
+  const formattedSub = fmt(subtotal);
+  const formattedDel = fmt(activeFee);
+  const formattedTot = fmt(total);
+  if (coSub && coSub.textContent !== formattedSub) coSub.textContent = formattedSub;
+  if (coDel && coDel.textContent !== formattedDel) coDel.textContent = formattedDel;
   if (coDelOrig) {
-    coDelOrig.textContent = freeActive ? fmt(normalFee) : '';
-    coDelOrig.style.display = freeActive ? 'inline' : 'none';
+    const origText = freeActive ? fmt(normalFee) : '';
+    if (coDelOrig.textContent !== origText) coDelOrig.textContent = origText;
+    const origDisplay = freeActive ? 'inline' : 'none';
+    if (coDelOrig.style.display !== origDisplay) coDelOrig.style.display = origDisplay;
   }
   if (coDelNote) {
     if (freeActive) {
       const rem = Math.max(0, Number(window.__emilFreeDeliveryPromo?.remainingSlots || 0));
-      coDelNote.textContent = lang === 'fr'
+      const noteText = lang === 'fr'
         ? (rem > 0 ? `Livraison offerte — Offre spéciale (${rem} place${rem > 1 ? 's' : ''} restante${rem > 1 ? 's' : ''})` : 'Livraison offerte — Place réservée pour votre commande')
         : (rem > 0 ? `Free delivery — Special offer (${rem} slot${rem > 1 ? 's' : ''} left)` : 'Free delivery — Slot reserved for your order');
-      coDelNote.style.display = 'block';
+      if (coDelNote.textContent !== noteText) coDelNote.textContent = noteText;
+      if (coDelNote.style.display !== 'block') coDelNote.style.display = 'block';
     } else {
-      coDelNote.textContent = '';
-      coDelNote.style.display = 'none';
+      if (coDelNote.textContent !== '') coDelNote.textContent = '';
+      if (coDelNote.style.display !== 'none') coDelNote.style.display = 'none';
     }
   }
-  if (coTot) coTot.textContent = fmt(total);
+  if (coTot && coTot.textContent !== formattedTot) coTot.textContent = formattedTot;
 }
 
+window.__emilReservationSeq = 0;
+
 async function reserveCheckoutPromoSlot(extra = {}) {
+  const reqSeq = ++window.__emilReservationSeq;
   const orderId = window.__emilCurrentReservationOrderId || ('EMIL-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase());
   window.__emilCurrentReservationOrderId = orderId;
   const city = extra.city || document.getElementById('c-city')?.value || 'Douala';
@@ -6993,17 +6767,24 @@ async function reserveCheckoutPromoSlot(extra = {}) {
         })
       });
       const data = await res.json().catch(() => null);
-      if (data && data.ok) {
-        if (data.campaign) window.__emilFreeDeliveryPromo = data.campaign;
+      if (data && data.ok && reqSeq === window.__emilReservationSeq) {
+        if (data.campaign) {
+          window.__emilFreeDeliveryPromo = data.campaign;
+          try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data.campaign)); } catch (_) {}
+        }
+        const isFree = Boolean(data.eligible ?? data.freeDelivery);
+        const normFee = Number(data.normalDeliveryFee ?? 0);
         window.__emilActiveReservation = {
           orderId,
-          freeDelivery: Boolean(data.freeDelivery),
-          deliveryFee: Number(data.deliveryFee ?? 0),
-          normalDeliveryFee: Number(data.normalDeliveryFee ?? 0)
+          freeDelivery: isFree,
+          eligible: isFree,
+          deliveryFee: isFree ? 0 : normFee,
+          appliedDeliveryFee: isFree ? 0 : normFee,
+          normalDeliveryFee: normFee
         };
-        if (typeof data.normalDeliveryFee === 'number') window.__emilCheckoutNormalDelivery = data.normalDeliveryFee;
-        if (typeof data.deliveryFee === 'number') window.__emilCheckoutDeliveryFee = data.deliveryFee;
+        // Recompute fee synchronously for whichever city/quartier the customer currently has selected
         updateFreeDeliveryBanner();
+        refreshCheckoutDeliveryNote();
         updateDeliveryFee();
       }
       return data;
@@ -7034,9 +6815,10 @@ async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
     const data = await res.json().catch(() => null);
     if (data && data.campaign) {
       window.__emilFreeDeliveryPromo = data.campaign;
+      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data.campaign)); } catch (_) {}
       updateFreeDeliveryBanner();
     } else {
-      refreshFreeDeliveryPromo();
+      refreshFreeDeliveryPromo(true);
     }
     return data;
   } catch (_) {
@@ -7044,6 +6826,19 @@ async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
   }
 }
 window.releaseCheckoutPromoSlot = releaseCheckoutPromoSlot;
+
+function refreshCheckoutDeliveryNote() {
+  const noteEl = document.getElementById('delivery-note');
+  if (!noteEl) return;
+  const nextNote = isFreeDeliveryPromoActive(true)
+    ? (lang==='fr'
+      ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
+      : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.')
+    : (lang==='fr'
+      ? '📍 Livraison à Douala dès 500 FCFA selon votre quartier · Autres villes à partir de 1500 FCFA'
+      : '📍 Delivery in Douala from 500 FCFA by neighbourhood · Other cities from 1500 FCFA');
+  if (noteEl.textContent !== nextNote) noteEl.textContent = nextNote;
+}
 
 function openCheckout() {
   if (!cart.length) return;
@@ -7070,13 +6865,7 @@ function openCheckout() {
   });
   document.getElementById('checkout-summary').innerHTML = sum;
 
-  document.getElementById('delivery-note').textContent = isFreeDeliveryPromoActive(true)
-    ? (lang==='fr'
-      ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
-      : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.')
-    : (lang==='fr'
-      ? '📍 Livraison à Douala dès 500 FCFA selon votre quartier · Autres villes à partir de 1500 FCFA'
-      : '📍 Delivery in Douala from 500 FCFA by neighbourhood · Other cities from 1500 FCFA');
+  refreshCheckoutDeliveryNote();
 
   document.getElementById('quartier-label').textContent = lang==='fr'
     ? 'Quartier à Douala *'
@@ -7092,175 +6881,22 @@ function openCheckout() {
 
   // Show quartier selector for Douala (default)
   document.getElementById('quartier-group').style.display = 'block';
-  populateQuartiersSelect();
+  populateQuartiersSelect(true);
 
   updateDeliveryFee();
-  refreshFreeDeliveryPromo().then(async () => {
-    await reserveCheckoutPromoSlot({});
-    const noteEl = document.getElementById('delivery-note');
-    if (noteEl) {
-      noteEl.textContent = isFreeDeliveryPromoActive(true)
-        ? (lang==='fr'
-          ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
-          : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.')
-        : (lang==='fr'
-          ? '📍 Livraison à Douala dès 500 FCFA selon votre quartier · Autres villes à partir de 1500 FCFA'
-          : '📍 Delivery in Douala from 500 FCFA by neighbourhood · Other cities from 1500 FCFA');
-    }
-    updateDeliveryFee();
-  });
   document.getElementById('checkout-modal').classList.add('open');
-}
 
-function legacyWhatsAppFlow() {
-  const name    = document.getElementById('c-name').value.trim();
-  const phone   = document.getElementById('c-phone').value.trim();
-  const city    = document.getElementById('c-city').value;
-  const address = document.getElementById('c-address').value.trim();
-  const notes   = document.getElementById('c-msg').value.trim();
-
-  if (!name||!phone||!address) { showToast(t('checkout_error'),'⚠️'); return; }
-
-  // ── Quartier / location label ──
-  let locationLabel = city;
-  let fee = coDelivery;
-  if (city === 'Douala') {
-    const qSel = document.getElementById('c-quartier');
-    const qName = qSel?.options[qSel.selectedIndex]?.value || '';
-    const zone  = qSel?.options[qSel.selectedIndex]?.getAttribute('data-zone') || '';
-    locationLabel = `Douala · ${qName} (Zone ${zone})`;
-  }
-
-  const { subtotal } = calcCartTotals(city);
-
-  // ── Gift option extra cost ──
-  const giftMsg   = (typeof giftSelected !== 'undefined' && giftSelected)
-    ? (document.getElementById('gift-message')?.value?.trim()||'') : '';
-  const giftPrice = (typeof giftSelected !== 'undefined' && giftSelected && typeof giftSettings !== 'undefined' && giftSettings.price > 0)
-    ? giftSettings.price : 0;
-  const total = subtotal + fee + giftPrice;
-
-  // ── Engravings ──
-  const engravings = (typeof window._engravings !== 'undefined') ? {...window._engravings} : {};
-
-  // ── Build WhatsApp message ──
-  let msg = `${t('wa_hello')}\n\n`;
-	  	  cart.forEach((item,i)=>{
-	    const p = getProd(item.id); if (!p) return;
-	    const variants = [];
-	    if (item.size) variants.push(`${lang==='fr'?'Taille':'Size'}: ${item.size}`);
-	    if (item.color) variants.push(`${lang==='fr'?'Couleur':'Color'}: ${item.color}`);
-	    if (item.volume) variants.push(`${lang==='fr'?'Contenance':'Volume'}: ${item.volume}`);
-	    const variantStr = variants.length > 0 ? ` - ${variants.join(' - ')}` : '';
-
-	    const itemPrice = item.price !== undefined ? item.price : p.price;
-	    msg += `${i+1}. *${prodName(p)}${variantStr}*\n`;
-	    msg += `   ${t('wa_qty')}: ${item.qty} · ${t('wa_price')}: ${fmt(itemPrice * item.qty)}\n`;
-	    if (p.type==='bundle' && p.bundleItems?.length) {
-	      msg += `   📦 ${t('wa_includes')}:\n`;
-	      p.bundleItems.forEach(bi=>msg+=`   • ${bi}\n`);
-	    }
-    // Engraving for this product
-    if (engravings[item.id]?.text) {
-      msg += `   💍 ${lang==='fr'?'Gravure':'Engraving'}: "${engravings[item.id].text}"\n`;
-    }
-    msg += '\n';
-  });
-
-  const totals = calcCartTotals(city);
-  if (totals.promoSavings > 0) {
-    msg += `✨ ${lang==='fr'?'Offre Spéciale appliquée':'Special Offer applied'}: -${fmt(totals.promoSavings)}\n`;
-  }
-  msg += `\n${t('wa_subtotal')}: ${fmt(subtotal)}\n`;
-  msg += `${t('wa_delivery')} (${locationLabel}): ${fmt(fee)}\n`;
-  if (giftPrice > 0) msg += `🎁 ${lang==='fr'?'Emballage cadeau':'Gift wrapping'}: ${fmt(giftPrice)}\n`;
-  msg += `*${t('wa_total')}: ${fmt(total)}*\n\n`;
-  msg += `👤 ${t('wa_name')}: ${name}\n`;
-  msg += `📞 ${t('wa_phone')}: ${phone}\n`;
-  msg += `📍 ${t('wa_address')}: ${address}, ${locationLabel}\n`;
-  if (notes)   msg += `💬 Note: ${notes}\n`;
-  if (giftMsg) msg += `🎁 ${lang==='fr'?'Message cadeau':'Gift message'}: "${giftMsg}"\n`;
-  msg += `\n${t('wa_screenshot')}`;
-
-  // ── Save order ──
-  const orderId = 'ORD' + Date.now();
-  const order = {
-    id: orderId, name, phone,
-    city: locationLabel, address, notes,
-	    items: [...cart],
-	    subtotal, delivery: fee, giftPrice,
-	    promoSavings: totals.promoSavings,
-	    total, date: new Date().toISOString(),
-    giftMessage: giftMsg || null,
-    engravings: Object.keys(engravings).length ? engravings : null
-  };
-  orders.unshift(order);
-  DB.set('orders', orders);
-  lastOrderData = order; window.currentOrder = order;
-
-  // ── Award loyalty points ──
-  if (typeof awardLoyaltyPoints === 'function') {
-    awardLoyaltyPoints(phone, total);
-  }
-
-  // ── Open WhatsApp ──
-  const wa = settings.waNumber || '237694092202';
-  window.open(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`, '_blank');
-
-  // ── Reset state ──
-  cart = [];
-  saveCart();
-  renderCart();
-  clearEngravings();
-  if (typeof giftSelected !== 'undefined') giftSelected = false;
-  const giftChk  = document.getElementById('gift-toggle-check');
-  const giftFlds = document.getElementById('gift-fields');
-  if (giftChk)  giftChk.classList.remove('checked');
-  if (giftFlds) giftFlds.classList.remove('show');
-
-  // ── Close checkout + show receipt modal ──
-  closeModal('checkout-modal');
-  document.getElementById('admin-notif').style.display = 'block';
-  openReceiptModal(order);
+  // Verify promo slot availability asynchronously without blocking local tariff calculations
+  reserveCheckoutPromoSlot({});
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // RECEIPT MODAL — shown after WhatsApp send
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function openReceiptModal(order) {
@@ -7444,42 +7080,12 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // DELIVERY PAGE
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function renderDeliveryPage() {
@@ -7523,42 +7129,12 @@ function renderDeliveryPage() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // ABOUT / CONTACT
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // renderAboutPage handled in new JS block above
@@ -7576,42 +7152,12 @@ function openWhatsAppDirect() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // MODALS
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function closeModal(id) {
@@ -7634,42 +7180,12 @@ document.querySelectorAll('.modal-overlay').forEach(ov=>{
 });
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // SEARCH
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 const el_search_input = document.getElementById('search-input'); if (el_search_input) el_search_input.addEventListener('input', function() {
@@ -7694,48 +7210,61 @@ document.addEventListener('click', e=>{ if (!e.target.closest('.nav-search')) do
 function doSearch() { const q=document.getElementById('search-input').value.trim(); if(q) navigate('shop'); }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // ADMIN
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // openAdmin: secured version defined below (always requires password)
 // loginAdmin replaced with session-secured version above
 
 const el_admin_pwd = document.getElementById('admin-pwd'); if (el_admin_pwd) el_admin_pwd.addEventListener('keydown', e=>{ if(e.key==='Enter') loginAdmin(); });
+
+async function syncAdminOrdersFromServer() {
+  if (!window.__emilAdminToken) return orders;
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/orders'), {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      cache: 'no-store'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !Array.isArray(data.orders)) return orders;
+    const byId = new Map();
+    const current = Array.isArray(orders) ? orders : [];
+    current.forEach(o => {
+      if (o && (o.id || o.reference)) byId.set(String(o.id || o.reference), o);
+    });
+    data.orders.forEach(serverOrder => {
+      if (!serverOrder || !(serverOrder.id || serverOrder.reference)) return;
+      const key = String(serverOrder.id || serverOrder.reference);
+      const prev = byId.get(key) || {};
+      byId.set(key, {
+        ...prev,
+        ...serverOrder,
+        id: serverOrder.id || prev.id || key,
+        reference: serverOrder.reference || serverOrder.id || prev.reference || key,
+        delivery: Number(serverOrder.delivery ?? serverOrder.deliveryFee ?? prev.delivery ?? 0),
+        deliveryFee: Number(serverOrder.deliveryFee ?? serverOrder.delivery ?? prev.deliveryFee ?? 0)
+      });
+    });
+    const merged = [...byId.values()].sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0));
+    orders = merged;
+    window.orders = merged;
+    if (typeof DB !== 'undefined' && DB.set) DB.set('orders', merged);
+    if (typeof renderAdminOrders === 'function') renderAdminOrders();
+    if (typeof renderAdminDashboard === 'function') renderAdminDashboard();
+    if (typeof renderTrackingOrders === 'function') renderTrackingOrders();
+    if (typeof renderLiveAdminOps === 'function') renderLiveAdminOps();
+    return merged;
+  } catch (_) {
+    return orders;
+  }
+}
+window.syncAdminOrdersFromServer = syncAdminOrdersFromServer;
 
 function showAdminPanel() {
   document.getElementById('admin-panel').classList.add('open');
@@ -7750,6 +7279,7 @@ function showAdminPanel() {
   loadAdminSettings();
   loadAdminColors();
   populateProdCatSelect();
+  if (typeof syncAdminOrdersFromServer === 'function') syncAdminOrdersFromServer();
   if (typeof loadAdminPromoDelivery === 'function') loadAdminPromoDelivery();
 }
 
@@ -8367,13 +7897,14 @@ async function loadAdminPromoDelivery() {
     }
     if (kpiGrid) {
       const rem = Math.max(0, Number(c.remainingSlots ?? 0));
+      const rel = Number(c.manualReleasedCount ?? c.releasedCount ?? 0);
       kpiGrid.innerHTML = `
         <div class="promo-kpi-card"><div class="promo-kpi-label">Statut</div><div class="promo-kpi-val" style="font-size:20px">${esc(c.eligibleNow ? 'Actif' : promoStatusLabel(c.status))}</div><div class="promo-kpi-sub">${c.enabled ? 'Campagne ouverte' : 'Suspendue manuellement'}</div></div>
         <div class="promo-kpi-card"><div class="promo-kpi-label">Capacité</div><div class="promo-kpi-val">${Number(c.maxSlots || 10)}</div><div class="promo-kpi-sub">Commandes max</div></div>
         <div class="promo-kpi-card"><div class="promo-kpi-label">Confirmées</div><div class="promo-kpi-val" style="color:#4ADE80">${Number(c.confirmedCount || 0)}</div><div class="promo-kpi-sub">Places consommées</div></div>
         <div class="promo-kpi-card"><div class="promo-kpi-label">En attente</div><div class="promo-kpi-val">${Number(c.reservedCount || 0)}</div><div class="promo-kpi-sub">Réservations actives</div></div>
         <div class="promo-kpi-card"><div class="promo-kpi-label">Places restantes</div><div class="promo-kpi-val">${rem}</div><div class="promo-kpi-sub">Disponibles immédiatement</div></div>
-        <div class="promo-kpi-card"><div class="promo-kpi-label">Échéance</div><div class="promo-kpi-val" style="font-size:20px">02/01/2027</div><div class="promo-kpi-sub">${esc(c.timezone || 'Africa/Douala')}</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Expirées / Libérées</div><div class="promo-kpi-val">${Number(c.expiredCount || 0)} / ${rel}</div><div class="promo-kpi-sub">Expirées · Libérées manuellement</div></div>
       `;
     }
 
@@ -8383,10 +7914,11 @@ async function loadAdminPromoDelivery() {
         const ts = r.confirmedAt || r.expiresAt || r.releasedAt || r.reservedAt || '';
         const dateTxt = ts ? new Date(ts).toLocaleString('fr-FR') : '—';
         const loc = [r.city, r.quartier].filter(Boolean).join(' · ') || '—';
+        const contact = [r.customerPhone, r.address].filter(Boolean).join(' · ');
         const canAct = r.status === 'reserved';
         return `<tr>
           <td style="font-size:11px"><strong>${esc(r.orderId || r.id)}</strong><div style="color:var(--muted)">${esc(r.paymentProvider || '')}</div></td>
-          <td><div>${esc(r.customerName || 'Client')}</div><div style="font-size:11px;color:var(--muted)">${esc(loc)}</div></td>
+          <td><div>${esc(r.customerName || 'Client')}</div><div style="font-size:11px;color:var(--muted)">${esc(loc)}</div>${contact ? `<div style="font-size:10px;color:var(--muted)">${esc(contact)}</div>` : ''}</td>
           <td><span class="promo-status-tag ${promoStatusTagClass(r.status)}">${esc(promoStatusLabel(r.status))}</span></td>
           <td style="color:var(--muted)">${fmt(Number(r.normalDeliveryFee || 0))}</td>
           <td style="color:${Number(r.appliedDeliveryFee || 0) === 0 ? '#4ADE80' : 'var(--gold)'}">${fmt(Number(r.appliedDeliveryFee || 0))}</td>
@@ -8453,7 +7985,7 @@ async function adminConfirmPromoOrder(orderId) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || 'Confirmation impossible');
     showToast('Commande confirmée et place attribuée', '✅');
-    await loadAdminPromoDelivery();
+    await Promise.all([loadAdminPromoDelivery(), syncAdminOrdersFromServer()]);
   } catch (e) {
     showToast(e.message || 'Erreur confirmation', '❌');
   }
@@ -8471,7 +8003,7 @@ async function adminReleasePromoSlot(orderId) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || 'Libération impossible');
     showToast('Place libérée avec succès', '🔓');
-    await loadAdminPromoDelivery();
+    await Promise.all([loadAdminPromoDelivery(), syncAdminOrdersFromServer()]);
   } catch (e) {
     showToast(e.message || 'Erreur libération', '❌');
   }
@@ -8707,42 +8239,12 @@ function clearAllData() {
 
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // REVIEWS SYSTEM
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 
@@ -9110,42 +8612,12 @@ function renderAdminReviews() {
 
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // ABOUT PAGE DATA — admin-editable pillars & why-items
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 const DEFAULT_PILLARS = [
@@ -9764,42 +9236,12 @@ async function rejectReview(id) {
 
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // ADMIN SIDEBAR — collapsible on mobile
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function toggleSidebar() {
@@ -9823,42 +9265,12 @@ function closeSidebar() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // ORDER DETAIL MODAL
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function openOrderDetail(orderId) {
@@ -11586,10 +10998,7 @@ addFromModal = function(id) {
   _origAddFromModal(id);
 };
 
-// Patch legacyWhatsAppFlow to include engravings
-const _origSendWABase = legacyWhatsAppFlow;
-// We override the WA message building to add engraving
-// We add it at the order save level
+// Cart engraving helpers
 function getEngravingForCart() {
   if (!window._engravings) return {};
   return window._engravings;
@@ -12823,20 +12232,7 @@ openCheckout = function() {
   updatePhonePlaceholder();
 };
 
-// Patch legacyWhatsAppFlow to use full phone with country code
-// We modify the phone read to use getFullPhone()
-// The existing legacyWhatsAppFlow already reads c-phone - we add this helper
-// Since legacyWhatsAppFlow is already defined, we patch the phone field on submit
-const _origSendWAPhone = legacyWhatsAppFlow;
-legacyWhatsAppFlow = function() {
-  // Temporarily set the c-phone value to include country code
-  const inp = document.getElementById('c-phone');
-  const originalVal = inp ? inp.value : '';
-  if (inp) inp.value = getFullPhone();
-  _origSendWAPhone();
-  // Restore (cart cleared anyway, but just in case)
-  if (inp) inp.value = originalVal;
-};
+// Full phone formatting handled directly in checkout payloads via getFullPhone()
 
 // ════════════════════════════════════════════════════════════════
 // C. MAP LANGUAGE LABELS
@@ -14230,42 +13626,12 @@ renderAll = function() {
 };
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // APPLY SAVED COLORS
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function applySavedColors() {
@@ -14274,42 +13640,12 @@ function applySavedColors() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // RENDER ALL
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 /* ============================================================
@@ -14583,42 +13919,12 @@ function renderAll() {
 }
 
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 // INIT
 
-function getValidProducts() {
-  return (products || []).filter(p => p !== null && p !== undefined && typeof p === 'object' && p.id && p.catId);
-}
-function getValidCategories() {
-  return (categories || []).filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
-}
 
-
-function sanitizeData() {
-  if (typeof products !== 'undefined' && Array.isArray(products)) {
-    products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
-  }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
-  }
-}
 
 // ============================================================
 function init() {
@@ -14658,12 +13964,16 @@ function init() {
   
   // Rendu final complet
   renderAll();
+  if (typeof syncDeliveryPricingFromServer === 'function') syncDeliveryPricingFromServer();
+  if (typeof refreshFreeDeliveryPromo === 'function') refreshFreeDeliveryPromo();
 
 
   
-  // 3. FIREBASE EN ARRIÈRE-PLAN TOTAL (500ms+)
-  // On utilise requestIdleCallback si disponible, sinon un setTimeout long
+  // 3. FIREBASE EN ARRIÈRE-PLAN TOTAL
   const backgroundSync = () => {
+    if (!SYNC_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
+      SYNC_CONFIG.apiKey = window.__EMIL_FIREBASE_API_KEY__;
+    }
     if (SYNC_CONFIG.enabled && SYNC_CONFIG.apiKey && SYNC_CONFIG.databaseURL) {
       syncPull(true).then(() => {
         isInitialPullComplete = true;
@@ -14806,9 +14116,9 @@ window.addEventListener('load', () => setTimeout(() => {
   // Ne jamais placer la clé secrète Notch Pay dans ce fichier public.
   const NOTCHPAY_CONFIG = {
     publicKey: 'pk.mEJ1rarnXWP5BVboyqpRemTfQTGZ9rclgne0TMMLtxX7ceD6CednKJyAT7aF3WdZ0kQJduVO7FushlyYHLXbCHDigPmxRipkYd7NANFYxH8fJo6ELwWuSPc5pwx6z',              // ex. pk_test.... (clé publique uniquement)
-    createPaymentEndpoint: '', // ex. https://votre-domaine.tld/notchpay/create
+    createPaymentEndpoint: emilApiUrl('/api/payments/notchpay/initialize'),
     callbackUrl: '',            // ex. https://votre-domaine.tld/payment/callback
-    verifyPaymentEndpoint: '',  // ex. https://votre-domaine.tld/notchpay/verify
+    verifyPaymentEndpoint: emilApiUrl('/api/payments/notchpay/verify'),
     provider: 'notchpay',
     hostedCheckoutBaseUrl: '' // URL officielle fournie par Notch Pay, sans clé secrète
   };
@@ -14937,13 +14247,17 @@ window.addEventListener('load', () => setTimeout(() => {
     return {orderId,reference:orderId,name,phone,city,quartier,address,notes,subtotal:Number(totals.subtotal||0),promoCode:promo.code||null,promoDiscount:Number(promo.discount||0),deliveryFee:fee,normalDeliveryFee:normalFee,promoFreeDelivery:Boolean(window.__emilCheckoutFreeDelivery),giftFee:gift,total:Math.max(0,Number(totals.subtotal||0)-Number(promo.discount||0)+fee+gift),...payment};
   }
   window.proceedSecurePayment=async function(){
+    if(window.__emilCheckoutInFlight) return;
     let data; try{data=getCheckoutData();}catch(e){return toast(e.message,'⚠️');}
+    window.__emilCheckoutInFlight=true;
     const button=q('.btn-secure-payment'); if(button){button.disabled=true;button.querySelector('span:last-child').textContent='Connexion sécurisée…';}
     try{
       if(data.promoCode){ const consumed=await consumePromoCode(data.promoCode); if(!consumed.ok) throw new Error('Ce code de réduction est invalide ou déjà utilisé.'); }
       if(typeof window.reserveCheckoutPromoSlot==='function'){ await window.reserveCheckoutPromoSlot(data); }
       const freshFee=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:data.deliveryFee;
       const items=[...(typeof cart!=='undefined'?cart:(window.cart||[]))];
+      const engravings=(typeof getEngravingForCart==='function')?getEngravingForCart():{};
+      const giftMessage=(typeof giftSelected!=='undefined'&&giftSelected)?(q('#gift-message')?.value?.trim()||''):'';
       const createRes=await fetch(emilApiUrl('/api/orders'),{
         method:'POST',
         headers:{'Content-Type':'application/json',Accept:'application/json'},
@@ -14957,6 +14271,8 @@ window.addEventListener('load', () => setTimeout(() => {
           address:data.address,
           notes:data.notes,
           items,
+          engravings:Object.keys(engravings).length?engravings:null,
+          giftMessage:giftMessage||null,
           subtotal:data.subtotal,
           giftFee:data.giftFee,
           promoCode:data.promoCode,
@@ -14984,46 +14300,86 @@ window.addEventListener('load', () => setTimeout(() => {
       const existingIdx=orders.findIndex(o=>o.id===order.id);
       if(existingIdx>=0)orders[existingIdx]=order; else orders.unshift(order);
       DB.set('orders',orders); lastOrderData=order; window.currentOrder=order;
+      if(typeof writeSharedData==='function'){ writeSharedData({ orders }).catch(()=>{}); }
+
       if(!NOTCHPAY_CONFIG.createPaymentEndpoint){
         if(!NOTCHPAY_CONFIG.publicKey) throw new Error('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey pour ouvrir le paiement client-side.');
         window.__emilOrderSubmitted=true;
         await window.openClientSideNotchPay(order.total,'XAF',{name:order.name,phone:order.phone,email:data.email||'',mode:data.paymentScope||data.method},order.id);
         return;
       }
-      const response=await fetch(NOTCHPAY_CONFIG.createPaymentEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order,customer:{name:order.name,email:data.email||'',phone:order.phone,mode:data.paymentScope||data.method},callbackUrl:NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname})});
+      const callbackTarget=NOTCHPAY_CONFIG.callbackUrl||(location.origin+location.pathname+'?order_id='+encodeURIComponent(order.id));
+      const response=await fetch(NOTCHPAY_CONFIG.createPaymentEndpoint,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({orderId:order.id,order,customer:{name:order.name,email:data.email||'',phone:order.phone,mode:data.paymentScope||data.method},callbackUrl:callbackTarget})});
       const result=await response.json().catch(()=>({}));
-      if(!response.ok||(!result.checkoutUrl&&!result.paymentId&&!result.payment?.transaction?.id)) throw new Error(result.message||'Impossible d’initialiser le paiement sécurisé.');
-      const paymentId=result.paymentId||result.payment?.transaction?.id; const client=initNotchPayClient();
+      if(response.status===503 && result.reason==='not_configured' && NOTCHPAY_CONFIG.publicKey){
+        window.__emilOrderSubmitted=true;
+        await window.openClientSideNotchPay(order.total,'XAF',{name:order.name,phone:order.phone,email:data.email||'',mode:data.paymentScope||data.method},order.id);
+        return;
+      }
+      if(!response.ok||(!result.checkoutUrl&&!result.paymentId&&!result.payment?.transaction?.id)) throw new Error(result.error||result.message||'Impossible d’initialiser le paiement sécurisé.');
+      const paymentId=result.paymentId||result.reference||result.payment?.transaction?.id;
+      if(paymentId){
+        order.paymentRef=paymentId;
+        const idxRef=orders.findIndex(o=>o.id===order.id);
+        if(idxRef>=0)orders[idxRef]=order;
+        DB.set('orders',orders);
+      }
+      if(result.checkoutUrl){
+        window.__emilOrderSubmitted=true;
+        location.href=result.checkoutUrl;
+        return;
+      }
+      const client=initNotchPayClient();
       if(client&&paymentId){
         window.__emilOrderSubmitted=true;
-        client.checkout({paymentId,onSuccess:tx=>{window.location.href=(NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname)+'?reference='+encodeURIComponent(tx.reference||order.id)},onError:err=>{window.__emilOrderSubmitted=false;if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_error');toast(err?.message||'Paiement refusé','❌');},onClose:()=>{if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_closed');toast('Checkout Notch Pay fermé.','ℹ️');}});
+        client.checkout({paymentId,onSuccess:tx=>{window.location.href=(NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname)+'?order_id='+encodeURIComponent(order.id)+'&reference='+encodeURIComponent(tx.reference||paymentId||order.id)},onError:err=>{window.__emilOrderSubmitted=false;if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_error');toast(err?.message||'Paiement refusé','❌');},onClose:()=>{if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_closed');toast('Checkout Notch Pay fermé.','ℹ️');}});
       }
-      else if(result.checkoutUrl){ window.__emilOrderSubmitted=true; location.href=result.checkoutUrl; }
-      else throw new Error('SDK Notch Pay indisponible ou clé publique absente.');
+      else throw new Error('SDK Notch Pay indisponible ou URL de checkout absente.');
     }catch(e){
       if(!window.__emilOrderSubmitted && typeof window.releaseCheckoutPromoSlot==='function') window.releaseCheckoutPromoSlot('notchpay_failed');
       toast(e.message||'Paiement indisponible','❌');
     }
-    finally{ if(button){button.disabled=false;button.querySelector('span:last-child').textContent='Procéder au paiement sécurisé';} }
+    finally{ window.__emilCheckoutInFlight=false; if(button){button.disabled=false;button.querySelector('span:last-child').textContent='Procéder au paiement sécurisé';} }
   };
   async function handleNotchPayReturn(){
     const params=new URLSearchParams(location.search);
     const reference=params.get('reference')||params.get('trxref');
+    const orderIdParam=params.get('order_id')||params.get('orderId')||'';
     if(!reference) return;
     const verifyUrl=NOTCHPAY_CONFIG.verifyPaymentEndpoint || emilApiUrl('/api/payments/notchpay/verify');
+    const cleanUrl=()=>{ try{ window.history.replaceState({},document.title,location.pathname+location.hash); }catch(_){} };
     try{
-      const response=await fetch(verifyUrl,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({orderId:reference,paymentRef:reference})});
+      const bodyPayload={reference,paymentRef:reference,trxref:params.get('trxref')||reference};
+      if(orderIdParam) bodyPayload.orderId=orderIdParam;
+      const response=await fetch(verifyUrl,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(bodyPayload)});
       const result=await response.json().catch(()=>({}));
+      if(result.action==='released'){
+        const rows=monitoringOrders();
+        const relId=result.order?.id||orderIdParam||reference;
+        const idx=rows.findIndex(o=>o.id===relId||o.reference===relId||o.paymentRef===reference);
+        if(idx>=0){ rows[idx]={...rows[idx],...(result.order||{}),status:'Annulée',paymentStatus:result.status||'failed'}; DB.set('orders',rows); }
+        window.__emilOrderSubmitted=false; window.__emilActiveReservation=null;
+        cleanUrl();
+        if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
+        return toast(result.error||'Paiement non confirmé ou annulé. La place promotionnelle a été libérée.','⚠️');
+      }
       if(!response.ok||result.verified!==true) return toast(result.error||'Paiement non confirmé. Aucun reçu ne sera validé.','⚠️');
       const rows=monitoringOrders();
-      const idx=rows.findIndex(o=>o.id===reference||o.reference===reference);
-      const savedOrder=result.order || (idx>=0?rows[idx]:null);
-      if(savedOrder){
-        savedOrder.status='Validé'; savedOrder.paymentStatus='complete';
+      const targetId=result.order?.id||orderIdParam||reference;
+      const idx=rows.findIndex(o=>o.id===targetId||o.reference===targetId||o.paymentRef===reference);
+      const savedOrder={...(idx>=0?rows[idx]:{}),...(result.order||{}),status:'Validé',paymentStatus:'complete'};
+      if(savedOrder.id || savedOrder.reference){
         if(idx>=0) rows[idx]=savedOrder; else rows.unshift(savedOrder);
+        if(typeof orders!=='undefined') orders=rows;
+        window.orders=rows;
         DB.set('orders',rows); window.currentOrder=savedOrder; lastOrderData=savedOrder;
+        if(typeof writeSharedData==='function'){ writeSharedData({ orders: rows }).catch(()=>{}); }
+        window.__emilOrderSubmitted=true; window.__emilActiveReservation=null;
+        if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
+        if(typeof clearEngravings==='function') clearEngravings();
         if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
       }
+      cleanUrl();
       if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
       toast('Paiement confirmé.','✅');
     }catch(e){ console.warn('[Notch Pay] Vérification impossible',e); toast('Vérification du paiement indisponible.','⚠️'); }
@@ -15036,18 +14392,25 @@ window.addEventListener('load', () => setTimeout(() => {
     if(product?.variant&&typeof product.variant==='string'&&!variants.length)push('Variante',product.variant); return variants.length?variants.join(' / '):'Standard';
   }
   window.openWhatsAppFallback=async function(){
+    if(window.__emilCheckoutInFlight) return;
     const name=q('#c-name')?.value.trim()||''; const phone=(typeof window.getFullPhone==='function'?window.getFullPhone():q('#c-phone')?.value||'').replace(/\s/g,''); const city=q('#c-city')?.value||'Douala'; const quartier=city==='Douala'?(q('#c-quartier')?.value||''):''; const address=q('#c-address')?.value.trim()||''; if(!name||!phone||!address)return toast('Veuillez renseigner votre nom, votre téléphone et votre adresse.','⚠️');
     const items=typeof cart!=='undefined'&&Array.isArray(cart)?cart:(Array.isArray(window.cart)?window.cart:[]); if(!items.length)return toast('Votre panier est vide.','⚠️');
+    window.__emilCheckoutInFlight=true;
     const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0};
     let delivery=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:(Number((q('#co-delivery')?.textContent||'').replace(/\D/g,''))||0);
     let normalDelivery=(typeof window.__emilCheckoutNormalDelivery==='number')?window.__emilCheckoutNormalDelivery:delivery;
     const promo=typeof renderCheckoutPromo==='function'?renderCheckoutPromo():{code:null,discount:0};
     const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0;
+    const giftMessage=(typeof giftSelected!=='undefined'&&giftSelected)?(q('#gift-message')?.value?.trim()||''):'';
+    const engravings=(typeof getEngravingForCart==='function')?getEngravingForCart():{};
     const subtotal=Number(totals.subtotal||0); const discount=Number(promo.discount||0);
     const orderId=window.__emilCurrentReservationOrderId||('EMIL-'+Date.now()+'-'+Math.random().toString(36).slice(2,6).toUpperCase());
     window.__emilCurrentReservationOrderId=orderId;
-    let savedOrder=null;
     try{
+      if(promo.code && typeof consumePromoCode==='function'){
+        const consumed=await consumePromoCode(promo.code);
+        if(!consumed.ok) throw new Error('Ce code de réduction est invalide ou déjà utilisé.');
+      }
       const createRes=await fetch(emilApiUrl('/api/orders'),{
         method:'POST',
         headers:{'Content-Type':'application/json',Accept:'application/json'},
@@ -15057,6 +14420,8 @@ window.addEventListener('load', () => setTimeout(() => {
           name,phone,city,quartier,address,
           notes:q('#c-msg')?.value.trim()||'',
           items,subtotal,giftFee:gift,
+          engravings:Object.keys(engravings).length?engravings:null,
+          giftMessage:giftMessage||null,
           promoCode:promo.code||null,
           promoDiscount:discount,
           deliveryFee:delivery,
@@ -15070,40 +14435,51 @@ window.addEventListener('load', () => setTimeout(() => {
         window.__emilFreeDeliveryPromo=createJson.campaign;
         if(typeof updateFreeDeliveryBanner==='function') updateFreeDeliveryBanner();
       }
-      if(createRes.ok && createJson.ok && createJson.order){
-        savedOrder=createJson.order;
-        delivery=Number(savedOrder.deliveryFee??savedOrder.delivery??delivery);
-        normalDelivery=Number(savedOrder.normalDeliveryFee??normalDelivery);
+      if(!createRes.ok || !createJson.ok || !createJson.order){
+        throw new Error(createJson.error||'Connexion serveur requise pour enregistrer la commande.');
       }
-    }catch(_){}
-    const isFree=Boolean(savedOrder?.promoFreeDelivery ?? (window.__emilCheckoutFreeDelivery && delivery===0));
-    const total=Number(savedOrder?.total ?? Math.max(0,subtotal-discount+delivery+gift));
-    const amount=v=>Math.round(Number(v||0)).toLocaleString('fr-FR');
-    const locationLabel=quartier&&city==='Douala'?`Douala · ${quartier}`:city;
-    if(!savedOrder){
-      savedOrder={id:orderId,reference:orderId,name,phone,city:locationLabel,rawCity:city,quartier,address,notes:q('#c-msg')?.value.trim()||'',items:[...items],subtotal,delivery,deliveryFee:delivery,normalDeliveryFee:normalDelivery,promoFreeDelivery:isFree,giftPrice:gift,giftFee:gift,promoSavings:discount,promoDiscount:discount,total,method:'whatsapp',status:'En attente',date:new Date().toISOString()};
+      const savedOrder={...createJson.order,giftPrice:gift,giftMessage:giftMessage||createJson.order.giftMessage||null,engravings:Object.keys(engravings).length?engravings:(createJson.order.engravings||null)};
+      delivery=Number(savedOrder.deliveryFee??savedOrder.delivery??delivery);
+      normalDelivery=Number(savedOrder.normalDeliveryFee??normalDelivery);
+      if(createJson.tamperCorrected || delivery!==Number(window.__emilCheckoutDeliveryFee??delivery)){
+        window.__emilCheckoutDeliveryFee=delivery;
+        window.__emilCheckoutNormalDelivery=normalDelivery;
+        window.__emilCheckoutFreeDelivery=Boolean(savedOrder.promoFreeDelivery);
+        if(typeof updateDeliveryFee==='function') updateDeliveryFee();
+      }
+      const isFree=Boolean(savedOrder.promoFreeDelivery);
+      const total=Number(savedOrder.total ?? Math.max(0,subtotal-discount+delivery+gift));
+      const amount=v=>Math.round(Number(v||0)).toLocaleString('fr-FR');
+      const locationLabel=quartier&&city==='Douala'?`Douala · ${quartier}`:city;
+      const existingIdx=orders.findIndex(o=>o.id===savedOrder.id);
+      if(existingIdx>=0)orders[existingIdx]=savedOrder; else orders.unshift(savedOrder);
+      DB.set('orders',orders); lastOrderData=savedOrder; window.currentOrder=savedOrder;
+      if(typeof writeSharedData==='function'){ writeSharedData({ orders }).catch(()=>{}); }
+      if(typeof awardLoyaltyPoints==='function') awardLoyaltyPoints(phone,total);
+
+      const lines=[`Bonjour L'Empreinte d'Emil, je souhaite passer une commande (#${savedOrder.id}) :`,'',`📋 INFORMATIONS CLIENT :`,'',`- Nom : ${name}`,`- Téléphone : ${phone}`,`- Adresse de livraison : ${address}${locationLabel?', '+locationLabel:''}`,'',`🛍️ PRODUITS SÉLECTIONNÉS :`,''];
+      items.forEach((item,i)=>{ const product=whatsappProductFor(item); const label=product?(typeof prodName==='function'?prodName(product):(product.nameFR||product.name||product.nameEN||'Produit')):(item.name||item.nameFR||item.nameEN||`Produit ${item.id||''}`); const qty=Math.max(1,Number(item.qty||1)); const unit=Number(item.price??product?.price??0); const variant=whatsappVariantLines(item,product); lines.push(`${i+1}. ${label} (${variant}) - ${qty} x ${amount(unit)} FCFA = ${amount(unit*qty)} FCFA`); if(engravings[item.id]?.text){ lines.push(`   💍 Gravure : "${engravings[item.id].text}"`); } });
+      if(gift>0) lines.push(`🎁 Emballage cadeau : ${amount(gift)} FCFA`);
+      if(giftMessage) lines.push(`💌 Message cadeau : "${giftMessage}"`);
+      const delLine=isFree?`GRATUIT — 0 FCFA (Offre livraison offerte${normalDelivery>0?' ; tarif normal '+amount(normalDelivery)+' FCFA':''})`:`${amount(delivery)} FCFA`;
+      lines.push('',`💰 RÉCAPITULATIF FINANCIER :`,'',`- Sous-total : ${amount(subtotal)} FCFA`,`- Frais de livraison : ${delLine}`,`- Réduction / Promo : ${discount?'- '+amount(discount)+' FCFA':'Aucun'}`,`- GRAND TOTAL : ${amount(total)} FCFA`,'',`Merci de confirmer ma commande.`);
+      const wa=(typeof settings!=='undefined'&&settings.waNumber)||'237694092202'; const target='https://wa.me/'+String(wa).replace(/\D/g,'')+'?text='+encodeURIComponent(lines.join('\n')); window.open(target,'_blank','noopener');
+
+      window.__emilOrderSubmitted=true;
+      window.__emilActiveReservation=null;
+      if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
+      if(typeof clearEngravings==='function') clearEngravings();
+      if(typeof giftSelected!=='undefined') giftSelected=false;
+      document.getElementById('gift-toggle-check')?.classList.remove('checked');
+      document.getElementById('gift-fields')?.classList.remove('show');
+      if(typeof closeModal==='function') closeModal('checkout-modal');
+      if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
+      if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
+    }catch(err){
+      toast(err?.message||'Impossible d’enregistrer la commande sur le serveur. Veuillez réessayer.','❌');
+    }finally{
+      window.__emilCheckoutInFlight=false;
     }
-    const existingIdx=orders.findIndex(o=>o.id===savedOrder.id);
-    if(existingIdx>=0)orders[existingIdx]=savedOrder; else orders.unshift(savedOrder);
-    DB.set('orders',orders); lastOrderData=savedOrder; window.currentOrder=savedOrder;
-    if(typeof awardLoyaltyPoints==='function') awardLoyaltyPoints(phone,total);
-
-    const lines=[`Bonjour L'Empreinte d'Emil, je souhaite passer une commande (#${savedOrder.id}) :`,'',`📋 INFORMATIONS CLIENT :`,'',`- Nom : ${name}`,`- Téléphone : ${phone}`,`- Adresse de livraison : ${address}${locationLabel?', '+locationLabel:''}`,'',`🛍️ PRODUITS SÉLECTIONNÉS :`,''];
-    items.forEach((item,i)=>{ const product=whatsappProductFor(item); const label=product?(typeof prodName==='function'?prodName(product):(product.nameFR||product.name||product.nameEN||'Produit')):(item.name||item.nameFR||item.nameEN||`Produit ${item.id||''}`); const qty=Math.max(1,Number(item.qty||1)); const unit=Number(item.price??product?.price??0); const variant=whatsappVariantLines(item,product); lines.push(`${i+1}. ${label} (${variant}) - ${qty} x ${amount(unit)} FCFA = ${amount(unit*qty)} FCFA`); });
-    const delLine=isFree?`GRATUIT — 0 FCFA (Offre livraison offerte${normalDelivery>0?' ; tarif normal '+amount(normalDelivery)+' FCFA':''})`:`${amount(delivery)} FCFA`;
-    lines.push('',`💰 RÉCAPITULATIF FINANCIER :`,'',`- Sous-total : ${amount(subtotal)} FCFA`,`- Frais de livraison : ${delLine}`,`- Réduction / Promo : ${discount?'- '+amount(discount)+' FCFA':'Aucun'}`,`- GRAND TOTAL : ${amount(total)} FCFA`,'',`Merci de confirmer ma commande.`);
-    const wa=(typeof settings!=='undefined'&&settings.waNumber)||'237694092202'; const target='https://wa.me/'+String(wa).replace(/\D/g,'')+'?text='+encodeURIComponent(lines.join('\n')); window.open(target,'_blank','noopener');
-
-    window.__emilOrderSubmitted=true;
-    window.__emilActiveReservation=null;
-    if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
-    if(typeof clearEngravings==='function') clearEngravings();
-    if(typeof giftSelected!=='undefined') giftSelected=false;
-    document.getElementById('gift-toggle-check')?.classList.remove('checked');
-    document.getElementById('gift-fields')?.classList.remove('show');
-    if(typeof closeModal==='function') closeModal('checkout-modal');
-    if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
-    if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
   };
   window.sendWhatsApp=window.openWhatsAppFallback;
 
@@ -15183,8 +14559,8 @@ window.enableSmartPush=enableSmartPush;
   function monitoringMethod(o){ if(o.method==='mtn_momo') return 'MTN Mobile Money'; if(o.method==='orange_money') return 'Orange Money'; if(o.method==='card') return 'Carte bancaire'+(o.cardLast4?' •••• '+String(o.cardLast4).slice(-4):''); return o.method||'—'; }
   function refreshMonitoringTables(){ const rows=monitoringOrders(); const host=q('#emil-admin-details'); if(host){const body=host.querySelector('tbody'); if(body) body.innerHTML=rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id||o.reference)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'En attente')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleString('fr-FR')+'</td></tr>').join('');} }
   window.renderLiveAdminOps=renderLiveAdminOps;
-  window.clearTransactionHistory=function(){ if(!confirm('Effacer définitivement tout l’historique des transactions et commandes ? Les produits, avis et descriptions seront conservés.')) return; if(typeof orders!=='undefined') orders=[]; window.orders=[]; lastOrderData=null; window.currentOrder=null; DB.set('orders',[]); if(typeof syncPush==='function') syncPush(); renderLiveAdminOps(); refreshMonitoringTables(); toast('Historique des transactions effacé.','✅'); };
-  function renderLiveAdminOps(){ const dash=q('#admin-dashboard'); if(!dash)return; const existing=q('#emil-live-ops'); const rows=monitoringOrders(); if(existing){ const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); refreshMonitoringTables(); return; } const box=document.createElement('div'); box.id='emil-live-ops'; box.className='emil-live-ops'; box.innerHTML='<div style="font-family:var(--font-display);font-size:20px;color:var(--gold)">Suivi temps réel</div><div class="emil-live-ops-grid"><div class="emil-live-chip"><b id="emil-pay-count">0</b><span>Paiements / commandes</span></div><div class="emil-live-chip"><b id="emil-transfer-total">0</b><span>Montants reçus</span></div><div class="emil-live-chip"><b id="emil-review-count">0</b><span>Avis à modérer</span></div><div class="emil-live-chip"><b id="emil-push-state">Actif</b><span>Push navigateur</span></div></div><div class="emil-live-ops-actions"><button type="button" onclick="enableSmartPush()">Activer / tester les notifications</button><button type="button" onclick="renderLiveAdminOps()">Actualiser</button><button type="button" onclick="clearTransactionHistory()" style="color:#E57373;border-color:rgba(229,115,115,.45)">Tout effacer</button></div>'; const stats=q('#stats-grid'); stats?.after(box); const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); q('#emil-push-state').textContent='Actif'; q('#emil-push-state').title=('Notification' in window?'Permission navigateur : '+Notification.permission:'Notifications non supportées'); }
+  window.clearTransactionHistory=function(){ const confirmation=prompt('Tapez EFFACER pour vider le cache local/Firebase d’affichage des transactions (les enregistrements serveur restent conservés) :'); if(String(confirmation||'').trim().toUpperCase()!=='EFFACER') return toast('Action annulée.','ℹ️'); if(typeof orders!=='undefined') orders=[]; window.orders=[]; lastOrderData=null; window.currentOrder=null; DB.set('orders',[]); if(typeof writeSharedData==='function') writeSharedData({ orders: [] }).catch(()=>{}); renderLiveAdminOps(); refreshMonitoringTables(); if(typeof renderAdminOrders==='function') renderAdminOrders(); if(typeof renderAdminDashboard==='function') renderAdminDashboard(); toast('Cache local des transactions vidé.','✅'); };
+  function renderLiveAdminOps(){ const dash=q('#admin-dashboard'); if(!dash)return; const existing=q('#emil-live-ops'); const rows=monitoringOrders(); if(existing){ const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); refreshMonitoringTables(); return; } const box=document.createElement('div'); box.id='emil-live-ops'; box.className='emil-live-ops'; box.innerHTML='<div style="font-family:var(--font-display);font-size:20px;color:var(--gold)">Suivi temps réel</div><div class="emil-live-ops-grid"><div class="emil-live-chip"><b id="emil-pay-count">0</b><span>Paiements / commandes</span></div><div class="emil-live-chip"><b id="emil-transfer-total">0</b><span>Montants reçus</span></div><div class="emil-live-chip"><b id="emil-review-count">0</b><span>Avis à modérer</span></div><div class="emil-live-chip"><b id="emil-push-state">Actif</b><span>Push navigateur</span></div></div><div class="emil-live-ops-actions"><button type="button" onclick="enableSmartPush()">Activer / tester les notifications</button><button type="button" onclick="(window.syncAdminOrdersFromServer?syncAdminOrdersFromServer():renderLiveAdminOps())">Actualiser</button><button type="button" onclick="clearTransactionHistory()" style="color:#E57373;border-color:rgba(229,115,115,.45)">Vider le cache local</button></div>'; const stats=q('#stats-grid'); stats?.after(box); const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); q('#emil-push-state').textContent='Actif'; q('#emil-push-state').title=('Notification' in window?'Permission navigateur : '+Notification.permission:'Notifications non supportées'); }
   window.renderLiveAdminOps=renderLiveAdminOps;
   function renderAdminDetails(){const host=q('#emil-live-ops');if(!host||q('#emil-admin-details'))return;const rows=monitoringOrders();const messages=JSON.parse(localStorage.getItem('emil-notif-messages')||JSON.stringify(notifTexts));const panel=document.createElement('div');panel.id='emil-admin-details';panel.style.marginTop='16px';panel.innerHTML='<div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">Opérations & notifications</div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Référence</th><th>Client</th><th>Méthode</th><th>Statut</th><th>Total</th><th>Date</th></tr></thead><tbody>'+rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'reçu')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleDateString('fr-FR')+'</td></tr>').join('')+'</tbody></table></div><div style="margin-top:14px"><label class="admin-label">Messages push personnalisables (JSON)</label><textarea class="admin-textarea" id="emil-notif-editor" rows="5">'+esc(JSON.stringify(messages,null,2))+'</textarea><button class="admin-btn" style="margin-top:8px" type="button" id="emil-save-notif">Enregistrer les messages</button></div>';host.appendChild(panel);q('#emil-save-notif').onclick=()=>{try{const value=JSON.parse(q('#emil-notif-editor').value);localStorage.setItem('emil-notif-messages',JSON.stringify(value));Object.assign(notifTexts,value);toast('Messages push enregistrés','✅');}catch(e){toast('JSON invalide','❌');}};}
   function renderAdminDetailedViews(){
@@ -15452,8 +14828,9 @@ window.enableSmartPush=enableSmartPush;
       return normaliseHybridProducts(snap.val(), 'firebase');
     })();
     const supabaseRead = (async () => {
-      if (!supabaseClient) return [];
-      const result = await supabaseClient.from('products').select('*');
+      const client = supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
+      if (!client) return [];
+      const result = await client.from('products').select('*');
       if (result.error) throw result.error;
       return normaliseHybridProducts(result.data, 'supabase');
     })();
@@ -15527,39 +14904,29 @@ window.enableSmartPush=enableSmartPush;
   async function criticalStartup(){
     const mark=k=>{try{if(typeof window.__markLuxeReady==='function')window.__markLuxeReady(k);}catch(e){}};
     try{
-      // 1) Render cached/default data immediately. Nothing waits for Firebase.
+      // 1) Render cached/default data immediately and unlock splash right away without waiting for Firebase/Supabase/images.
       try{
         if(typeof sanitizeData==='function')sanitizeData();
         if(typeof renderAll==='function')renderAll();
       }catch(e){console.error('[Startup] Initial local render failed:',e);}
 
       const localProducts = Array.isArray(products)?products:[];
+      mark('products');
+      mark('images');
 
-      // Firebase et Supabase partent en parallele ; le splash reste limite a 4 s.
-      const combinedPromise = window.loadCombinedCatalogue().then(combined => {
+      // 2) Load Firebase + Supabase in the background and warm viewport images without blocking UI or banner.
+      window.loadCombinedCatalogue().then(combined => {
         if (combined.length) {
           try { sanitizeData(); renderAll(); } catch (e) { console.warn('[Startup] Rendu hybride impossible :', e); }
         }
+        preloadCriticalViewport(combined.length ? combined : localProducts).catch(() => {});
         return combined;
-      }).catch(error => { console.warn('[Startup] Catalogue hybride indisponible :', error); return []; });
-      const combinedWithinSplash = await Promise.race([
-        combinedPromise,
-        new Promise(resolve => setTimeout(() => resolve(null), 4000))
-      ]);
-      mark('products');
-      const firstViewProducts = Array.isArray(combinedWithinSplash) && combinedWithinSplash.length
-        ? combinedWithinSplash : (Array.isArray(products) && products.length ? products : localProducts);
-      await preloadCriticalViewport(firstViewProducts).catch(e=>{
-        console.warn('[Startup] First-view image preload failed:',e);
+      }).catch(error => {
+        console.warn('[Startup] Catalogue hybride indisponible :', error);
+        preloadCriticalViewport(localProducts).catch(() => {});
+        return [];
       });
-      // Laisser le DOM se construire sans imposer d'assertion sur les images.
-      // Un rendu peut être différé par le navigateur sans devoir interrompre
-      // toute la séquence de démarrage.
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      mark('images');
     }catch(error){
-      // Fallback silencieux : le catalogue local et son rendu standard restent
-      // disponibles même si une étape réseau ou de préchargement échoue.
       try{
         if(typeof sanitizeData==='function')sanitizeData();
         if(typeof renderAll==='function')renderAll();
@@ -15583,7 +14950,7 @@ window.enableSmartPush=enableSmartPush;
 /* Supabase backend bridge: Firebase remains the legacy read/fallback source. */
 (function () {
   'use strict';
-  const sb = () => window.supabaseClient || null;
+  const sb = () => window.supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
   const list = value => Array.isArray(value) ? value : (value && typeof value === 'object' ? Object.values(value) : []);
   const productRow = p => {
     const titleFR = p.title_fr || p.title || p.nameFR || p.name_fr || p.name || '';
@@ -15697,9 +15064,9 @@ window.enableSmartPush=enableSmartPush;
   const q = (selector, root = document) => (root && typeof root.querySelector === 'function' ? root : document).querySelector(selector);
   const rows = value => Array.isArray(value) ? value.filter(Boolean) : Object.values(value || {}).filter(Boolean);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
-  const status = review => String(review?.status || '').trim().toLowerCase();
-  const pending = review => status(review) === 'pending';
-  const approved = review => { const value = status(review); return value === 'approved' || (!value && review?.approved !== false && review?.pending !== true); }
+  const status = review => String(review?.status ?? review?.state ?? review?.moderationStatus ?? '').trim().toLowerCase();
+  const pending = review => review?.approved === false || review?.pending === true || ['pending','waiting','en attente','en_attente','awaiting','rejected','refused','draft'].includes(status(review));
+  const approved = review => !pending(review);
   const normalise = review => ({
     ...review,
     id: String(review.id || ('rv_' + Date.now())),

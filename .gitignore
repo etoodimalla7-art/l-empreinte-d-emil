@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.*
+!.env.example
+backend/data/promo-state.json
+*.log
+.DS_Store

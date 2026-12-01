@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="/api/firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
@@ -242,9 +243,9 @@ input,textarea,select{font-family:inherit;font-size:16px}
 <div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
 
 <script>
-const FIREBASE_CONFIG = { apiKey: 'AIzaSyA65BPcrGTDxZb-kGzTGcLKnTbZ4jcf-8k', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
+const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
 let db = null;
-try { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } catch(e) { console.error(e); }
+try { if (FIREBASE_CONFIG.apiKey) { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } } catch(e) { console.error(e); }
 
 let currentUser = null, favorites = [], allProducts = [], userOrders = [], userReviews = [], userPoints = 0;
 
@@ -385,7 +386,9 @@ function renderOrders() {
 }
 function renderOrderCard(o) {
   const items = o.items || []; const date = o.date ? new Date(o.date).toLocaleDateString('fr-FR', { day:'numeric', month:'long', year:'numeric' }) : '—';
-  return `<div class="order-card"><div class="order-head"><div><div class="order-id">Commande<strong>#${esc(o.id || '—')}</strong></div><div class="order-date">${date}</div></div><div style="text-align:right"><div class="order-status">${SVG_CHECK} ${esc(o.status || 'Reçue')}</div><div class="order-total">${fmt(o.total || 0)}</div></div></div><div class="order-items">${items.map(i => { const p = allProducts.find(pr => String(pr.id) === String(i.id)); const name = p ? (p.nameFR || p.name || 'Produit') : (i.name || 'Produit'); return `<div class="order-item"><span class="order-item-name">${esc(name)}</span><span class="order-item-qty">× ${i.qty || 1}</span><span class="order-item-price">${fmt((i.price || 0) * (i.qty || 1))}</span></div>`; }).join('') || '<div class="order-item"><span class="order-item-name" style="color:var(--muted)">Détails non disponibles</span></div>'}</div><div style="font-size:clamp(10px, 2.5vw, 11px);color:var(--muted)">Livraison : ${esc(o.city || '—')} · ${esc(o.address || '')}</div></div>`;
+  const delFee = Number(o.deliveryFee ?? o.delivery ?? 0);
+  const delTxt = (o.promoFreeDelivery === true || (delFee === 0 && Number(o.normalDeliveryFee || 0) > 0)) ? 'Livraison offerte (0 FCFA)' : fmt(delFee);
+  return `<div class="order-card"><div class="order-head"><div><div class="order-id">Commande<strong>#${esc(o.id || '—')}</strong></div><div class="order-date">${date}</div></div><div style="text-align:right"><div class="order-status">${SVG_CHECK} ${esc(o.status || 'Reçue')}</div><div class="order-total">${fmt(o.total || 0)}</div></div></div><div class="order-items">${items.map(i => { const p = allProducts.find(pr => String(pr.id) === String(i.id)); const name = p ? (p.nameFR || p.name || 'Produit') : (i.name || 'Produit'); return `<div class="order-item"><span class="order-item-name">${esc(name)}</span><span class="order-item-qty">× ${i.qty || 1}</span><span class="order-item-price">${fmt((i.price || 0) * (i.qty || 1))}</span></div>`; }).join('') || '<div class="order-item"><span class="order-item-name" style="color:var(--muted)">Détails non disponibles</span></div>'}</div><div style="font-size:clamp(10px, 2.5vw, 11px);color:var(--muted)">Livraison : ${esc(o.city || '—')} · ${esc(o.address || '')} · ${esc(delTxt)}</div></div>`;
 }
 
 function renderReviews() {

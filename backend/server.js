@@ -4,7 +4,12 @@ import cryptoModule from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
-import { createPromoEngine, resolveNormalDeliveryFee } from './promo-engine.js';
+import {
+  createPromoEngine,
+  resolveNormalDeliveryFee,
+  DEFAULT_DELIVERY_FEES,
+  DEFAULT_QUARTIERS
+} from './promo-engine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1960,6 +1965,32 @@ function startPushEventListener(
 |--------------------------------------------------------------------------
 */
 
+function hasValidImageMagicBytes(buffer, mime) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+  if (mime === 'image/jpeg') {
+    return buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
+  }
+  if (mime === 'image/png') {
+    return (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4E &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0D &&
+      buffer[5] === 0x0A &&
+      buffer[6] === 0x1A &&
+      buffer[7] === 0x0A
+    );
+  }
+  if (mime === 'image/webp') {
+    return (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
 function validateBase64Image(
   value
 ) {
@@ -1978,16 +2009,11 @@ function validateBase64Image(
     );
   }
 
+  const mime = match[1].toLowerCase();
   const normalizedPayload =
     match[2]
-      .replace(
-        /-/g,
-        '+'
-      )
-      .replace(
-        /_/g,
-        '/'
-      );
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
 
   const buffer =
     Buffer.from(
@@ -1997,15 +2023,20 @@ function validateBase64Image(
 
   if (
     !buffer.length ||
-    buffer.length >
-      MAX_UPLOAD_BYTES
+    buffer.length > MAX_UPLOAD_BYTES
   ) {
     throw new Error(
       'Image trop volumineuse : maximum 2 Mo après compression.'
     );
   }
 
-  return `data:${match[1].toLowerCase()};base64,${normalizedPayload}`;
+  if (!hasValidImageMagicBytes(buffer, mime)) {
+    throw new Error(
+      'Contenu binaire invalide : le fichier ne correspond pas à une image JPEG, PNG ou WebP.'
+    );
+  }
+
+  return `data:${mime};base64,${normalizedPayload}`;
 }
 
 /*
@@ -2074,14 +2105,67 @@ function allowedOrigin(
 
 function createServer(options = {}) {
   const app = express();
+  const httpFetch = options.notchPayFetch || fetch;
+
+  async function resolvePricingConfig() {
+    let customQuartiers = null;
+    let customDeliveryFees = null;
+    try {
+      const [qVal, fVal] = await Promise.all([
+        readStoreValue('quartiers').catch(() => null),
+        readStoreValue('deliveryFees').catch(() => null)
+      ]);
+      if (Array.isArray(qVal) && qVal.length) customQuartiers = qVal;
+      if (Array.isArray(fVal) && fVal.length) customDeliveryFees = fVal;
+    } catch {
+      // Fall back to default pricing tables
+    }
+    return {
+      quartiers: customQuartiers || DEFAULT_QUARTIERS,
+      deliveryFees: customDeliveryFees || DEFAULT_DELIVERY_FEES
+    };
+  }
+
   const promoEngine = options.promoEngine || createPromoEngine({
     stateFile: options.promoStateFile,
     getSupabaseClient,
+    getPricingOverrides: resolvePricingConfig,
     getNow: options.getNow,
-    reservationTtlMs: options.reservationTtlMs
+    reservationTtlMs: options.reservationTtlMs,
+    pendingReservationTtlMs: options.pendingReservationTtlMs
   });
 
   app.disable('x-powered-by');
+
+  const rateBuckets = new Map();
+  function rateLimit(bucketName, { windowMs = 60_000, max = 60 } = {}) {
+    if (options.disableRateLimit) {
+      return (_req, _res, next) => next();
+    }
+    return (request, response, next) => {
+      const ip = String(request.ip || request.socket?.remoteAddress || 'unknown');
+      const key = `${bucketName}:${ip}`;
+      const now = Date.now();
+      let entry = rateBuckets.get(key);
+      if (!entry || entry.resetAt <= now) {
+        entry = { count: 0, resetAt: now + windowMs };
+        rateBuckets.set(key, entry);
+      }
+      entry.count += 1;
+      if (entry.count > max) {
+        return response.status(429).json({
+          ok: false,
+          error: 'Trop de requêtes. Veuillez patienter un instant avant de réessayer.'
+        });
+      }
+      if (rateBuckets.size > 2000) {
+        for (const [k, v] of rateBuckets.entries()) {
+          if (v.resetAt <= now) rateBuckets.delete(k);
+        }
+      }
+      next();
+    };
+  }
 
   const requireAdmin = async (request, response) => {
     const claims = await promoEngine.verifyAdminRequest(request);
@@ -2300,73 +2384,28 @@ function createServer(options = {}) {
             subscriptionId
           );
 
+        const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
+
         return response.json({
-          ok:
-            true,
-
-          subscribed:
-            result.subscription
-              ?.enabled === true,
-
-          enabled:
-            result.subscription
-              ?.enabled === true,
-
-          subscriptionId:
-            result.subscriptionId,
-
-          oneSignalId:
-            result.oneSignalId,
-
-          type:
-            result.subscription
-              ?.type ||
-            null,
-
-          token:
-            result.subscription
-              ?.token ||
-            null,
-
-          notificationTypes:
-            result.subscription
-              ?.notification_types ??
-            null,
-
-          appId:
-            result.subscription
-              ?.app_id ||
-            result.appId,
-
-          deviceModel:
-            result.subscription
-              ?.device_model ||
-            null,
-
-          deviceOS:
-            result.subscription
-              ?.device_os ||
-            null,
-
-          sdk:
-            result.subscription
-              ?.sdk ||
-            null,
-
-          country:
-            result.user
-              ?.properties
-              ?.country ||
-            null,
-
-          language:
-            result.user
-              ?.properties
-              ?.language ||
-            null,
-
-          user:
-            result.user
+          ok: true,
+          subscribed: result.subscription?.enabled === true,
+          enabled: result.subscription?.enabled === true,
+          subscriptionId: result.subscriptionId,
+          notificationTypes: result.subscription?.notification_types ?? null,
+          appId: result.subscription?.app_id || result.appId,
+          ...(isAdmin
+            ? {
+                oneSignalId: result.oneSignalId,
+                type: result.subscription?.type || null,
+                token: result.subscription?.token || null,
+                deviceModel: result.subscription?.device_model || null,
+                deviceOS: result.subscription?.device_os || null,
+                sdk: result.subscription?.sdk || null,
+                country: result.user?.properties?.country || null,
+                language: result.user?.properties?.language || null,
+                user: result.user
+              }
+            : {})
         });
       } catch (error) {
         console.error(
@@ -2413,7 +2452,7 @@ function createServer(options = {}) {
     return response.json({ ok: true, ...status });
   });
 
-  app.post('/api/admin/auth/setup', async (request, response) => {
+  app.post('/api/admin/auth/setup', rateLimit('admin-auth', { windowMs: 60_000, max: 15 }), async (request, response) => {
     try {
       const result = await promoEngine.setupAdminPassword(request.body?.password);
       return response.status(201).json(result);
@@ -2425,7 +2464,7 @@ function createServer(options = {}) {
     }
   });
 
-  app.post('/api/admin/login', async (request, response) => {
+  app.post('/api/admin/login', rateLimit('admin-login', { windowMs: 60_000, max: 20 }), async (request, response) => {
     try {
       const result = await promoEngine.loginAdmin(request.body?.password);
       return response.json(result);
@@ -2453,9 +2492,22 @@ function createServer(options = {}) {
 
   /*
   |--------------------------------------------------------------------------
-  | FREE DELIVERY PROMO & AUTHORITATIVE ORDERS API
+  | DELIVERY PRICING & FREE DELIVERY PROMO & AUTHORITATIVE ORDERS API
   |--------------------------------------------------------------------------
   */
+
+  app.get('/api/delivery-pricing', async (_request, response) => {
+    try {
+      const pricing = await resolvePricingConfig();
+      return response.json({ ok: true, ...pricing });
+    } catch {
+      return response.json({
+        ok: true,
+        quartiers: DEFAULT_QUARTIERS,
+        deliveryFees: DEFAULT_DELIVERY_FEES
+      });
+    }
+  });
 
   app.get('/api/promo/free-delivery/status', async (_request, response) => {
     try {
@@ -2469,7 +2521,7 @@ function createServer(options = {}) {
     }
   });
 
-  app.post('/api/promo/free-delivery/reserve', async (request, response) => {
+  app.post('/api/promo/free-delivery/reserve', rateLimit('promo-reserve', { windowMs: 60_000, max: 120 }), async (request, response) => {
     try {
       const body = request.body || {};
       const city = cleanText(body.city, 'Douala');
@@ -2519,7 +2571,7 @@ function createServer(options = {}) {
     }
   });
 
-  app.post('/api/orders', async (request, response) => {
+  app.post('/api/orders', rateLimit('orders-create', { windowMs: 60_000, max: 90 }), async (request, response) => {
     try {
       const body = request.body || {};
       const name = cleanText(body.name || body.customerName, '');
@@ -2561,7 +2613,7 @@ function createServer(options = {}) {
     if (!secretKey) {
       return { configured: false, verified: false, reason: 'secret_key_missing' };
     }
-    const resp = await fetch(`https://api.notchpay.co/payments/${encodeURIComponent(reference)}`, {
+    const resp = await httpFetch(`https://api.notchpay.co/payments/${encodeURIComponent(reference)}`, {
       method: 'GET',
       headers: {
         Authorization: secretKey,
@@ -2583,15 +2635,98 @@ function createServer(options = {}) {
     };
   }
 
+  app.post('/api/payments/notchpay/initialize', rateLimit('notchpay-init', { windowMs: 60_000, max: 60 }), async (request, response) => {
+    try {
+      const secretKey = String(process.env.NOTCHPAY_SECRET_KEY || '').trim();
+      if (!secretKey) {
+        return response.status(503).json({
+          ok: false,
+          configured: false,
+          reason: 'not_configured',
+          error: 'Initialisation serveur NotchPay non configurée (NOTCHPAY_SECRET_KEY manquant).'
+        });
+      }
+      const body = request.body || {};
+      const orderId = cleanText(
+        body.order?.id || body.order?.reference || body.orderId || body.merchant_reference || body.reference,
+        ''
+      );
+      if (!orderId) {
+        return response.status(400).json({ ok: false, error: 'orderId obligatoire.' });
+      }
+      const existingList = await promoEngine.listOrders();
+      const order = existingList.find(o => o.id === orderId || o.reference === orderId);
+      if (!order) {
+        return response.status(404).json({ ok: false, error: 'Commande introuvable sur le serveur.' });
+      }
+      const authoritativeTotal = Math.max(0, Math.round(Number(order.total || 0)));
+      if (!authoritativeTotal) {
+        return response.status(400).json({ ok: false, error: 'Montant de commande invalide.' });
+      }
+      const customer = body.customer || {};
+      const payload = {
+        amount: authoritativeTotal,
+        currency: 'XAF',
+        reference: order.id,
+        description: `Commande ${order.id} — L'Empreinte d'Emil`,
+        customer: {
+          name: cleanText(customer.name || order.name, 'Client'),
+          email: cleanText(customer.email, '') || undefined,
+          phone: cleanText(customer.phone || order.phone, '') || undefined
+        },
+        callback: cleanText(body.callbackUrl || body.callback, '') || undefined
+      };
+      const initResp = await httpFetch('https://api.notchpay.co/payments/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: secretKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+      const initData = await initResp.json().catch(() => ({}));
+      const tx = initData?.transaction || initData?.data?.transaction || initData?.data || initData;
+      const checkoutUrl = cleanText(initData?.authorization_url || tx?.authorization_url || tx?.checkout_url || '', '');
+      const txRef = cleanText(tx?.reference || initData?.reference || tx?.id || '', '');
+      if (!initResp.ok || (!checkoutUrl && !txRef)) {
+        return response.status(502).json({
+          ok: false,
+          error: initData?.message || 'Initialisation NotchPay refusée par le prestataire.'
+        });
+      }
+      if (txRef) {
+        await promoEngine.setOrderPaymentRef({ orderId: order.id, paymentRef: txRef });
+      }
+      return response.json({
+        ok: true,
+        configured: true,
+        paymentId: txRef || order.id,
+        reference: txRef || order.id,
+        merchant_reference: order.id,
+        checkoutUrl,
+        authorization_url: checkoutUrl,
+        amount: authoritativeTotal,
+        currency: 'XAF',
+        transaction: tx
+      });
+    } catch (error) {
+      return response.status(502).json({
+        ok: false,
+        error: error?.message || 'Initialisation NotchPay impossible.'
+      });
+    }
+  });
+
   app.post('/api/payments/notchpay/verify', async (request, response) => {
     try {
       const body = request.body || {};
-      const orderId = cleanText(body.orderId || body.merchant_reference || body.reference, '');
-      const paymentRef = cleanText(body.paymentRef || body.transactionReference || body.trxref || body.reference || orderId, '');
-      if (!orderId && !paymentRef) {
+      const merchantRefInput = cleanText(body.orderId || body.merchant_reference, '');
+      const paymentRefInput = cleanText(body.paymentRef || body.transactionReference || body.trxref || body.reference || merchantRefInput, '');
+      if (!merchantRefInput && !paymentRefInput) {
         return response.status(400).json({ ok: false, error: 'Référence de paiement requise.' });
       }
-      const check = await verifyNotchPayTransactionServerSide(paymentRef || orderId);
+      const check = await verifyNotchPayTransactionServerSide(paymentRefInput || merchantRefInput);
       if (!check.configured) {
         return response.status(503).json({
           ok: false,
@@ -2600,12 +2735,45 @@ function createServer(options = {}) {
           error: 'Vérification serveur NotchPay non configurée (NOTCHPAY_SECRET_KEY manquant).'
         });
       }
-      const targetOrderId = orderId || cleanText(check.transaction?.merchant_reference, paymentRef);
+      const tx = check.transaction || {};
+      const txRef = cleanText(tx.reference || tx.id, '');
+      const txMerchantRef = cleanText(tx.merchant_reference, '');
+      const existingList = await promoEngine.listOrders();
+      const existing = existingList.find(
+        o =>
+          (merchantRefInput && (o.id === merchantRefInput || o.reference === merchantRefInput)) ||
+          (txMerchantRef && (o.id === txMerchantRef || o.reference === txMerchantRef)) ||
+          (paymentRefInput && (o.paymentRef === paymentRefInput || o.id === paymentRefInput || o.reference === paymentRefInput)) ||
+          (txRef && o.paymentRef === txRef)
+      );
+      const targetOrderId = existing?.id || txMerchantRef || merchantRefInput || paymentRefInput;
+
       if (check.verified) {
+        const txCurrency = cleanText(tx.currency, '').toUpperCase();
+        if (txCurrency && txCurrency !== 'XAF') {
+          await promoEngine.recordAudit('payment_currency_mismatch', 'notchpay-verify', {
+            orderId: targetOrderId,
+            paymentRef: txRef || paymentRefInput,
+            receivedCurrency: txCurrency
+          });
+          return response.status(400).json({ ok: false, verified: false, error: 'Devise de transaction invalide (XAF attendu).' });
+        }
+        const txAmount = tx.amount !== undefined && tx.amount !== null ? Number(tx.amount) : null;
+        if (existing && txAmount !== null && Number.isFinite(txAmount) && txAmount < Number(existing.total || 0)) {
+          await promoEngine.recordAudit('payment_amount_mismatch', 'notchpay-verify', {
+            orderId: existing.id,
+            paymentRef: txRef || paymentRefInput,
+            expectedTotal: Number(existing.total || 0),
+            paidAmount: txAmount
+          });
+          return response.status(400).json({ ok: false, verified: false, error: 'Montant payé inférieur au total attendu.' });
+        }
+
         const result = await promoEngine.confirmOrder({
+          ...(existing || {}),
           orderId: targetOrderId,
           paymentProvider: 'notchpay',
-          paymentRef: cleanText(check.transaction?.reference || paymentRef, targetOrderId),
+          paymentRef: txRef || paymentRefInput || targetOrderId,
           confirmPayment: true,
           trustedVerification: true,
           actor: 'notchpay-verify'
@@ -2634,10 +2802,9 @@ function createServer(options = {}) {
       const allowUnsigned = Boolean(options.allowUnsignedWebhookForTest);
       const payload = request.body || {};
       const tx = payload.data?.transaction || payload.transaction || payload.data || payload;
-      const orderId = cleanText(
-        tx?.merchant_reference || tx?.reference || payload.orderId || payload.reference,
-        ''
-      );
+      const txMerchantRef = cleanText(tx?.merchant_reference, '');
+      const txRef = cleanText(tx?.reference || tx?.id, '');
+      const payloadOrderId = cleanText(payload.orderId || payload.reference, '');
 
       let verifiedByApi = false;
       if (webhookSecret) {
@@ -2652,7 +2819,7 @@ function createServer(options = {}) {
           return response.status(401).json({ ok: false, error: 'Signature webhook invalide.' });
         }
       } else if (!allowUnsigned) {
-        const lookupRef = cleanText(tx?.reference || tx?.id || orderId, '');
+        const lookupRef = txRef || txMerchantRef || payloadOrderId;
         if (!notchSecretKey || !lookupRef) {
           return response.status(503).json({
             ok: false,
@@ -2666,14 +2833,40 @@ function createServer(options = {}) {
         verifiedByApi = true;
       }
 
+      const existingList = await promoEngine.listOrders();
+      const existing = existingList.find(
+        o =>
+          (txMerchantRef && (o.id === txMerchantRef || o.reference === txMerchantRef)) ||
+          (payloadOrderId && (o.id === payloadOrderId || o.reference === payloadOrderId)) ||
+          (txRef && (o.paymentRef === txRef || o.id === txRef || o.reference === txRef))
+      );
+      const orderId = existing?.id || txMerchantRef || payloadOrderId || txRef;
       if (!orderId) {
         return response.status(400).json({ ok: false, error: 'Référence de commande absente.' });
       }
       const rawStatus = String(tx?.status || payload.status || payload.event || '').trim().toLowerCase();
 
       if (['complete', 'completed', 'confirmed', 'paid', 'success', 'payment.complete'].includes(rawStatus)) {
-        const existingList = await promoEngine.listOrders();
-        const existing = existingList.find(o => o.id === orderId || o.reference === orderId);
+        const txCurrency = cleanText(tx?.currency || payload.currency, '').toUpperCase();
+        if (txCurrency && txCurrency !== 'XAF') {
+          await promoEngine.recordAudit('webhook_currency_mismatch', 'payment-webhook', {
+            orderId,
+            paymentRef: txRef || orderId,
+            receivedCurrency: txCurrency
+          });
+          return response.status(400).json({ ok: false, error: 'Devise invalide (XAF attendu).' });
+        }
+        const txAmount = tx?.amount !== undefined && tx?.amount !== null ? Number(tx.amount) : null;
+        if (existing && txAmount !== null && Number.isFinite(txAmount) && txAmount < Number(existing.total || 0)) {
+          await promoEngine.recordAudit('webhook_amount_mismatch', 'payment-webhook', {
+            orderId: existing.id,
+            paymentRef: txRef || orderId,
+            expectedTotal: Number(existing.total || 0),
+            paidAmount: txAmount
+          });
+          return response.status(400).json({ ok: false, error: 'Montant webhook inférieur au total attendu.' });
+        }
+
         const result = await promoEngine.confirmOrder({
           ...(existing || {}),
           orderId,
@@ -2686,7 +2879,7 @@ function createServer(options = {}) {
           giftFee: existing ? Number(existing.giftFee || 0) : Number(payload.giftFee || 0),
           promoDiscount: existing ? Number(existing.promoDiscount || 0) : Number(payload.promoDiscount || 0),
           paymentProvider: 'notchpay',
-          paymentRef: cleanText(tx?.reference || tx?.id || orderId, orderId),
+          paymentRef: txRef || orderId,
           confirmPayment: true,
           trustedVerification: true,
           actor: verifiedByApi ? 'payment-webhook-api-verified' : 'payment-webhook'
@@ -3044,7 +3237,7 @@ function createServer(options = {}) {
   |--------------------------------------------------------------------------
   */
 
-  app.post('/api/upload', async (request, response) => {
+  app.post('/api/upload', rateLimit('upload', { windowMs: 60_000, max: 30 }), async (request, response) => {
     try {
       const { dataUrl, folder } = request.body || {};
       if (folder !== 'products' && folder !== 'reviews') {
@@ -3107,6 +3300,19 @@ function createServer(options = {}) {
       console.error('[Upload] Échec validation Base64:', error);
       return response.status(400).json({ error: error?.message || 'Upload impossible.' });
     }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | PUBLIC CLIENT CONFIG
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/firebase-config.js', (_request, response) => {
+    response.type('application/javascript');
+    response.setHeader('Cache-Control', 'no-store');
+    const apiKey = String(process.env.FIREBASE_API_KEY || '').trim();
+    response.send(`window.__EMIL_FIREBASE_API_KEY__ = ${JSON.stringify(apiKey)};`);
   });
 
   /*
@@ -3223,12 +3429,8 @@ function createServer(options = {}) {
       response
         .status(500)
         .json({
-          ok:
-            false,
-
-          error:
-            error?.message ||
-            'Erreur interne du serveur.'
+          ok: false,
+          error: 'Erreur interne du serveur.'
         });
     }
   );
@@ -3414,6 +3616,8 @@ export {
   createServer,
   createPromoEngine,
   resolveNormalDeliveryFee,
+  DEFAULT_DELIVERY_FEES,
+  DEFAULT_QUARTIERS,
   notificationPayload,
   processPushEvent,
   sendOneSignalNotification,

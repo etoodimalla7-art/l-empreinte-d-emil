@@ -13,6 +13,11 @@ export const DEFAULT_RESERVATION_TTL_MS = Math.max(
   Number(process.env.PROMO_RESERVATION_TTL_MINUTES || 15) * 60_000
 );
 
+export const DEFAULT_PENDING_RESERVATION_TTL_MS = Math.max(
+  60_000,
+  Number(process.env.WA_PENDING_TTL_MINUTES || 60) * 60_000
+);
+
 export const DEFAULT_QUARTIERS = [
   { name: 'P4-12', zone: 'A', fee: 500, distKm: 0 },
   { name: 'PK12', zone: 'A', fee: 500, distKm: 1 },
@@ -54,21 +59,18 @@ export const DEFAULT_QUARTIERS = [
 ];
 
 export const DEFAULT_DELIVERY_FEES = [
-  { city: 'Douala', fee: 500 },
-  { city: 'Yaoundé', fee: 2000 },
-  { city: 'Bafoussam', fee: 2500 },
-  { city: 'Garoua', fee: 3500 },
-  { city: 'Bamenda', fee: 3000 },
-  { city: 'Kribi', fee: 2000 },
-  { city: 'Limbé', fee: 2000 },
-  { city: 'Buéa', fee: 2000 },
-  { city: 'Maroua', fee: 4000 },
-  { city: 'Ngaoundéré', fee: 3500 },
-  { city: 'Édéa', fee: 1500 },
-  { city: 'Bertoua', fee: 3000 }
+  { city: 'Douala', fee: 500, delay: '< 24h' },
+  { city: 'Yaoundé', fee: 1500, delay: '24h–48h' },
+  { city: 'Bafoussam', fee: 2000, delay: '48h–72h' },
+  { city: 'Buea', fee: 1500, delay: '24h–48h' },
+  { city: 'Limbe', fee: 1500, delay: '24h–48h' },
+  { city: 'Bamenda', fee: 2500, delay: '48h–72h' },
+  { city: 'Ngaoundéré', fee: 3000, delay: '48h–72h' },
+  { city: 'Garoua', fee: 3000, delay: '48h–72h' },
+  { city: 'Autre', fee: 2000, delay: '48h–72h' }
 ];
 
-function normalizeLabel(value) {
+export function normalizeLabel(value) {
   return String(value || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -110,7 +112,10 @@ export function resolveNormalDeliveryFee({
   if (cityMatch && Number.isFinite(Number(cityMatch.fee))) {
     return Math.max(0, Math.round(Number(cityMatch.fee)));
   }
-  return 2000;
+  const autreMatch = feesList.find(c => normalizeLabel(c.city) === 'autre');
+  return autreMatch && Number.isFinite(Number(autreMatch.fee))
+    ? Math.max(0, Math.round(Number(autreMatch.fee)))
+    : 2000;
 }
 
 function defaultState() {
@@ -189,9 +194,16 @@ function verifyToken(token, secret) {
 export function createPromoEngine({
   stateFile = path.resolve(process.cwd(), 'backend', 'data', 'promo-state.json'),
   getSupabaseClient = () => null,
+  getPricingOverrides = null,
   getNow = () => Date.now(),
-  reservationTtlMs = DEFAULT_RESERVATION_TTL_MS
+  reservationTtlMs = DEFAULT_RESERVATION_TTL_MS,
+  pendingReservationTtlMs = null
 } = {}) {
+  const effectivePendingTtlMs = pendingReservationTtlMs !== null && pendingReservationTtlMs !== undefined
+    ? Math.max(10, Number(pendingReservationTtlMs))
+    : (reservationTtlMs !== DEFAULT_RESERVATION_TTL_MS
+      ? Math.max(10, Number(reservationTtlMs))
+      : DEFAULT_PENDING_RESERVATION_TTL_MS);
   let state = null;
   let mutex = Promise.resolve();
   let supabaseSchemaReady = null; // null = unknown, true/false cached briefly
@@ -260,12 +272,28 @@ export function createPromoEngine({
 
   function sweepExpiredLocked() {
     const nowMs = getNow();
+    const nowIso = new Date(nowMs).toISOString();
     let changed = false;
     state.reservations.forEach(r => {
       if (r.status === 'reserved' && new Date(r.expiresAt).getTime() <= nowMs) {
         r.status = 'expired';
-        r.releasedAt = new Date(nowMs).toISOString();
+        r.releasedAt = nowIso;
         r.releaseReason = 'ttl_expired';
+        const pendingOrder = state.orders.find(o => o.id === r.orderId && o.paymentStatus !== 'complete');
+        if (pendingOrder) {
+          const restoredFee = pendingOrder.normalDeliveryFee ?? r.normalDeliveryFee ?? pendingOrder.deliveryFee ?? 0;
+          pendingOrder.promoFreeDelivery = false;
+          pendingOrder.promoCampaignId = null;
+          pendingOrder.promoReason = 'ttl_expired';
+          pendingOrder.delivery = restoredFee;
+          pendingOrder.deliveryFee = restoredFee;
+          pendingOrder.total = Math.max(
+            0,
+            Number(pendingOrder.subtotal || 0) - Number(pendingOrder.promoDiscount || 0) + Number(pendingOrder.giftFee || 0) + Number(restoredFee || 0)
+          );
+          pendingOrder.updatedAt = nowIso;
+        }
+        appendAudit('slot_expired', 'system-ttl', { orderId: r.orderId, reservationId: r.id });
         changed = true;
       }
     });
@@ -281,10 +309,16 @@ export function createPromoEngine({
     let confirmedCount = 0;
     let reservedCount = 0;
     let releasedCount = 0;
+    let expiredCount = 0;
+    let manualReleasedCount = 0;
     state.reservations.forEach(r => {
       if (r.status === 'confirmed') confirmedCount += 1;
       else if (r.status === 'reserved' && new Date(r.expiresAt).getTime() > nowMs) reservedCount += 1;
-      else if (r.status === 'released' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'expired') {
+      else if (r.status === 'expired') {
+        expiredCount += 1;
+        releasedCount += 1;
+      } else if (r.status === 'released' || r.status === 'failed' || r.status === 'cancelled') {
+        manualReleasedCount += 1;
         releasedCount += 1;
       }
     });
@@ -311,6 +345,8 @@ export function createPromoEngine({
       confirmedCount,
       reservedCount,
       releasedCount,
+      expiredCount,
+      manualReleasedCount,
       remainingSlots,
       confirmedRemaining,
       deadlineAt: c.deadlineAt,
@@ -364,10 +400,18 @@ export function createPromoEngine({
       let confirmedCount = 0;
       let reservedCount = 0;
       let releasedCount = 0;
+      let expiredCount = 0;
+      let manualReleasedCount = 0;
       list.forEach(r => {
         if (r.status === 'confirmed') confirmedCount += 1;
         else if (r.status === 'reserved' && new Date(r.expires_at).getTime() > nowMs) reservedCount += 1;
-        else releasedCount += 1;
+        else if (r.status === 'expired') {
+          expiredCount += 1;
+          releasedCount += 1;
+        } else {
+          manualReleasedCount += 1;
+          releasedCount += 1;
+        }
       });
       const maxSlots = Math.max(0, Number(camp.max_slots ?? DEFAULT_MAX_SLOTS));
       const deadlineMs = new Date(camp.deadline_at).getTime();
@@ -388,6 +432,8 @@ export function createPromoEngine({
         confirmedCount,
         reservedCount,
         releasedCount,
+        expiredCount,
+        manualReleasedCount,
         remainingSlots,
         confirmedRemaining: Math.max(0, maxSlots - confirmedCount),
         deadlineAt: camp.deadline_at,
@@ -632,15 +678,21 @@ export function createPromoEngine({
     },
 
     async reserveSlot(input = {}) {
+      const overrides = typeof getPricingOverrides === 'function' ? await getPricingOverrides().catch(() => null) : null;
       return withLock(async () => {
         await ensureLoaded();
-        sweepExpiredLocked();
+        const swept = sweepExpiredLocked();
 
         const orderId = String(input.orderId || input.reference || '').trim() || `EMIL-${getNow()}`;
         const idempotencyKey = String(input.idempotencyKey || orderId).trim();
         const city = String(input.city || 'Douala').trim() || 'Douala';
         const quartier = String(input.quartier || '').trim();
-        const normalDeliveryFee = resolveNormalDeliveryFee({ city, quartier });
+        const normalDeliveryFee = resolveNormalDeliveryFee({
+          city,
+          quartier,
+          customQuartiers: input.customQuartiers || overrides?.quartiers,
+          customDeliveryFees: input.customDeliveryFees || overrides?.deliveryFees
+        });
         const subtotal = Math.max(0, Math.round(Number(input.subtotal || 0)));
         const giftFee = Math.max(0, Math.round(Number(input.giftFee || 0)));
         const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount || 0)));
@@ -664,16 +716,17 @@ export function createPromoEngine({
             p_normal_delivery_fee: normalDeliveryFee,
             p_gift_fee: giftFee,
             p_promo_discount: promoDiscount,
-            p_ttl_minutes: Math.round(reservationTtlMs / 60_000)
+            p_ttl_minutes: Math.max(1, Math.round(reservationTtlMs / 60_000))
           });
           if (!rpcErr && rpcRes) {
             const sbStatus = await trySupabaseStatus();
             const campaign = sbStatus
               ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
               : computeStatusLocked();
-            const appliedFee = rpcRes.eligible ? 0 : normalDeliveryFee;
+            const isFree = Boolean(rpcRes.eligible);
+            const appliedFee = isFree ? 0 : normalDeliveryFee;
             const total = Math.max(0, subtotal - promoDiscount + giftFee + appliedFee);
-            if (!rpcRes.eligible && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
+            if (!isFree && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
               await client.from('promo_audit_logs').insert({
                 campaign_id: CAMPAIGN_ID,
                 action: 'client_delivery_tamper_rejected',
@@ -688,7 +741,10 @@ export function createPromoEngine({
             }
             return {
               ...rpcRes,
+              eligible: isFree,
+              freeDelivery: isFree,
               orderId,
+              deliveryFee: appliedFee,
               appliedDeliveryFee: appliedFee,
               normalDeliveryFee,
               total: rpcRes.total ?? total,
@@ -700,19 +756,36 @@ export function createPromoEngine({
 
         // Idempotent hit for active reserved or confirmed order
         const existing = state.reservations.find(
-          r => r.orderId === orderId || (idempotencyKey && r.idempotencyKey === idempotencyKey && (r.status === 'reserved' || r.status === 'confirmed'))
+          r => (r.orderId === orderId || (idempotencyKey && r.idempotencyKey === idempotencyKey)) &&
+               (r.status === 'reserved' || r.status === 'confirmed')
         );
-        if (existing && (existing.status === 'reserved' || existing.status === 'confirmed')) {
+        if (existing) {
+          if (existing.status === 'reserved') {
+            existing.city = city;
+            existing.quartier = quartier;
+            existing.normalDeliveryFee = normalDeliveryFee;
+            existing.subtotal = subtotal;
+            existing.giftFee = giftFee;
+            existing.promoDiscount = promoDiscount;
+            existing.total = Math.max(0, subtotal - promoDiscount + giftFee);
+            await persistState();
+          } else if (swept) {
+            await persistState();
+          }
+          const standardTotal = Math.max(0, existing.subtotal - existing.promoDiscount + existing.giftFee + existing.normalDeliveryFee);
           return {
             eligible: true,
+            freeDelivery: true,
             idempotent: true,
             status: existing.status,
             reservationId: existing.id,
             orderId: existing.orderId,
+            deliveryFee: 0,
             appliedDeliveryFee: 0,
             normalDeliveryFee: existing.normalDeliveryFee,
             expiresAt: existing.expiresAt,
             total: existing.total,
+            standardTotal,
             campaign: computeStatusLocked()
           };
         }
@@ -729,11 +802,15 @@ export function createPromoEngine({
               enforcedDeliveryFee: normalDeliveryFee
             });
             await persistState();
+          } else if (swept) {
+            await persistState();
           }
           return {
             eligible: false,
+            freeDelivery: false,
             reason: current.status,
             orderId,
+            deliveryFee: normalDeliveryFee,
             appliedDeliveryFee: normalDeliveryFee,
             normalDeliveryFee,
             total: standardTotal,
@@ -788,10 +865,12 @@ export function createPromoEngine({
         const updatedStatus = computeStatusLocked();
         return {
           eligible: true,
+          freeDelivery: true,
           status: 'reserved',
           reservationId: reservation.id,
           orderId,
           expiresAt,
+          deliveryFee: 0,
           appliedDeliveryFee: 0,
           normalDeliveryFee,
           total: totalFree,
@@ -802,28 +881,42 @@ export function createPromoEngine({
     },
 
     async confirmOrder(input = {}) {
+      const overrides = typeof getPricingOverrides === 'function' ? await getPricingOverrides().catch(() => null) : null;
       return withLock(async () => {
         await ensureLoaded();
         sweepExpiredLocked();
 
-        const orderId = String(input.orderId || input.id || input.reference || '').trim();
-        if (!orderId) {
+        const rawOrderId = String(input.orderId || input.id || input.reference || '').trim();
+        const rawPaymentRef = String(input.paymentRef || '').trim();
+        if (!rawOrderId && !rawPaymentRef) {
           const err = new Error('orderId obligatoire.');
           err.status = 400;
           throw err;
         }
-        const existingOrder = state.orders.find(o => o.id === orderId || o.reference === orderId);
-        let reservation = state.reservations.find(r => r.orderId === orderId);
+        const existingOrder = state.orders.find(
+          o => (rawOrderId && (o.id === rawOrderId || o.reference === rawOrderId)) ||
+               (rawPaymentRef && (o.paymentRef === rawPaymentRef || o.id === rawPaymentRef || o.reference === rawPaymentRef))
+        );
+        const orderId = existingOrder?.id || rawOrderId || rawPaymentRef;
+        let reservation = state.reservations.find(
+          r => r.orderId === orderId || (rawPaymentRef && r.paymentRef === rawPaymentRef)
+        );
 
         const city = String(input.city || input.rawCity || existingOrder?.rawCity || reservation?.city || 'Douala').trim() || 'Douala';
         const quartier = String(input.quartier ?? existingOrder?.quartier ?? reservation?.quartier ?? '').trim();
-        const normalDeliveryFee = resolveNormalDeliveryFee({ city, quartier });
+        const normalDeliveryFee = resolveNormalDeliveryFee({
+          city,
+          quartier,
+          customQuartiers: input.customQuartiers || overrides?.quartiers,
+          customDeliveryFees: input.customDeliveryFees || overrides?.deliveryFees
+        });
         const subtotal = Math.max(0, Math.round(Number(input.subtotal ?? existingOrder?.subtotal ?? reservation?.subtotal ?? 0)));
         const giftFee = Math.max(0, Math.round(Number(input.giftFee ?? input.giftPrice ?? existingOrder?.giftFee ?? reservation?.giftFee ?? 0)));
         const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount ?? input.promoSavings ?? existingOrder?.promoDiscount ?? reservation?.promoDiscount ?? 0)));
         // CRITICAL SECURITY: never allow unverified public checkout clients to mark orders paid/confirmed!
         const markConfirmed = Boolean(input.trustedVerification) && input.confirmPayment !== false;
         const nowIso = new Date(getNow()).toISOString();
+        const pendingTtlMinutes = Math.max(1, Math.round(effectivePendingTtlMs / 60_000));
 
         const client = getSupabaseClient?.();
         const sbReady = await ensureSupabaseSchema(client);
@@ -839,7 +932,7 @@ export function createPromoEngine({
               p_campaign_id: CAMPAIGN_ID,
               p_order_id: orderId,
               p_payment_provider: String(input.paymentProvider || input.method || '').trim() || null,
-              p_payment_ref: String(input.paymentRef || orderId).trim()
+              p_payment_ref: String(rawPaymentRef || orderId).trim()
             });
             if (!cErr && rpcConfirm) {
               sbHandled = true;
@@ -862,7 +955,7 @@ export function createPromoEngine({
               p_normal_delivery_fee: normalDeliveryFee,
               p_gift_fee: giftFee,
               p_promo_discount: promoDiscount,
-              p_ttl_minutes: Math.max(60, Math.round(reservationTtlMs / 60_000))
+              p_ttl_minutes: pendingTtlMinutes
             });
             if (!rErr && rpcReserve) {
               sbHandled = true;
@@ -895,6 +988,7 @@ export function createPromoEngine({
               .eq('id', orderId)
               .maybeSingle();
 
+            const nextPaymentRef = String(rawPaymentRef || existingSbOrder?.payment_ref || existingOrder?.paymentRef || orderId).trim();
             const orderPayload = {
               id: orderId,
               reference: orderId,
@@ -916,7 +1010,7 @@ export function createPromoEngine({
               method: String(input.method || existingSbOrder?.method || existingOrder?.method || '').trim(),
               payment_provider: String(input.paymentProvider || existingSbOrder?.payment_provider || existingOrder?.paymentProvider || '').trim(),
               payment_status: markConfirmed ? 'complete' : (existingSbOrder?.payment_status === 'complete' ? 'complete' : 'pending'),
-              payment_ref: String(input.paymentRef || existingSbOrder?.payment_ref || orderId).trim(),
+              payment_ref: nextPaymentRef,
               status: markConfirmed ? 'Validé' : (existingSbOrder?.status === 'Validé' ? 'Validé' : 'En attente'),
               updated_at: nowIso
             };
@@ -945,11 +1039,14 @@ export function createPromoEngine({
               promoReason: sbReason,
               giftPrice: giftFee,
               giftFee,
+              giftMessage: input.giftMessage ?? existingOrder?.giftMessage ?? null,
+              engravings: input.engravings ?? existingOrder?.engravings ?? null,
               promoSavings: promoDiscount,
               promoDiscount,
               total: totalComputed,
               method: orderPayload.method,
               paymentProvider: orderPayload.payment_provider,
+              paymentRef: nextPaymentRef,
               paymentStatus: orderPayload.payment_status,
               status: orderPayload.status,
               date: existingSbOrder?.created_at || existingOrder?.date || nowIso,
@@ -996,7 +1093,7 @@ export function createPromoEngine({
                 reservation.status = 'confirmed';
                 reservation.confirmedAt = nowIso;
                 reservation.paymentProvider = String(input.paymentProvider || input.method || reservation.paymentProvider || '').trim() || null;
-                reservation.paymentRef = String(input.paymentRef || orderId).trim();
+                reservation.paymentRef = String(rawPaymentRef || reservation.paymentRef || orderId).trim();
                 reservation.appliedDeliveryFee = 0;
                 promoFreeDelivery = true;
                 appliedDeliveryFee = 0;
@@ -1027,7 +1124,7 @@ export function createPromoEngine({
                 promoDiscount,
                 total: Math.max(0, subtotal - promoDiscount + giftFee),
                 paymentProvider: String(input.paymentProvider || input.method || existingOrder?.method || '').trim() || null,
-                paymentRef: String(input.paymentRef || orderId).trim(),
+                paymentRef: String(rawPaymentRef || existingOrder?.paymentRef || orderId).trim(),
                 reservedAt: nowIso,
                 expiresAt: nowIso,
                 confirmedAt: nowIso,
@@ -1051,6 +1148,7 @@ export function createPromoEngine({
           } else {
             // Pending order (unverified checkout or WhatsApp): only hold a temporary reserved slot if open
             if (reservation && reservation.status === 'reserved') {
+              if (rawPaymentRef) reservation.paymentRef = rawPaymentRef;
               promoFreeDelivery = true;
               appliedDeliveryFee = 0;
               promoReason = 'reserved_pending';
@@ -1073,9 +1171,9 @@ export function createPromoEngine({
                 promoDiscount,
                 total: Math.max(0, subtotal - promoDiscount + giftFee),
                 paymentProvider: String(input.paymentProvider || input.method || 'whatsapp').trim(),
-                paymentRef: null,
+                paymentRef: rawPaymentRef || null,
                 reservedAt: nowIso,
-                expiresAt: new Date(getNow() + Math.max(reservationTtlMs, 60 * 60_000)).toISOString(),
+                expiresAt: new Date(getNow() + effectivePendingTtlMs).toISOString(),
                 confirmedAt: null,
                 releasedAt: null,
                 releaseReason: null
@@ -1112,8 +1210,10 @@ export function createPromoEngine({
           reservation.normalDeliveryFee = normalDeliveryFee;
           reservation.appliedDeliveryFee = appliedDeliveryFee;
           reservation.total = finalTotal;
+          if (rawPaymentRef) reservation.paymentRef = rawPaymentRef;
         }
 
+        const resolvedPaymentRef = String(rawPaymentRef || existingOrder?.paymentRef || reservation?.paymentRef || orderId).trim();
         const orderRecord = {
           ...(existingOrder || {}),
           id: orderId,
@@ -1135,11 +1235,14 @@ export function createPromoEngine({
           promoReason,
           giftPrice: giftFee,
           giftFee,
+          giftMessage: input.giftMessage !== undefined ? input.giftMessage : (existingOrder?.giftMessage || null),
+          engravings: input.engravings !== undefined ? input.engravings : (existingOrder?.engravings || null),
           promoSavings: promoDiscount,
           promoDiscount,
           total: finalTotal,
           method: String(input.method || existingOrder?.method || '').trim(),
           paymentProvider: String(input.paymentProvider || existingOrder?.paymentProvider || '').trim(),
+          paymentRef: resolvedPaymentRef,
           paymentStatus: markConfirmed ? 'complete' : (existingOrder?.paymentStatus === 'complete' ? 'complete' : 'pending'),
           status: markConfirmed ? 'Validé' : (existingOrder?.status === 'Validé' ? 'Validé' : 'En attente'),
           date: existingOrder?.date || nowIso,
@@ -1166,6 +1269,39 @@ export function createPromoEngine({
       });
     },
 
+    async setOrderPaymentRef({ orderId, paymentRef } = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        const id = String(orderId || '').trim();
+        const ref = String(paymentRef || '').trim();
+        if (!id || !ref) return { ok: false };
+        const client = getSupabaseClient?.();
+        if (await ensureSupabaseSchema(client)) {
+          await client
+            .from('orders')
+            .update({ payment_ref: ref, updated_at: new Date(getNow()).toISOString() })
+            .eq('id', id);
+          await client
+            .from('promo_reservations')
+            .update({ payment_ref: ref })
+            .eq('campaign_id', CAMPAIGN_ID)
+            .eq('order_id', id)
+            .eq('status', 'reserved');
+        }
+        const order = state.orders.find(o => o.id === id || o.reference === id);
+        if (order) {
+          order.paymentRef = ref;
+          order.updatedAt = new Date(getNow()).toISOString();
+        }
+        const res = state.reservations.find(r => r.orderId === id);
+        if (res && res.status === 'reserved') {
+          res.paymentRef = ref;
+        }
+        await persistState();
+        return { ok: true, orderId: id, paymentRef: ref };
+      });
+    },
+
     async releaseSlot({ orderId, reason = 'cancelled', status = 'released', actor = 'checkout' } = {}) {
       return withLock(async () => {
         await ensureLoaded();
@@ -1177,19 +1313,20 @@ export function createPromoEngine({
         }
 
         const validReleaseStatus = ['released', 'failed', 'cancelled'].includes(status) ? status : 'released';
+        const nowIso = new Date(getNow()).toISOString();
         const client = getSupabaseClient?.();
         if (await ensureSupabaseSchema(client)) {
           const { data: sbUpdated } = await client
             .from('promo_reservations')
             .update({
               status: validReleaseStatus,
-              released_at: new Date(getNow()).toISOString(),
+              released_at: nowIso,
               release_reason: String(reason || validReleaseStatus)
             })
             .eq('campaign_id', CAMPAIGN_ID)
             .eq('order_id', targetId)
             .eq('status', 'reserved')
-            .select('id');
+            .select('id,normal_delivery_fee,subtotal,promo_discount,gift_fee');
           if (Array.isArray(sbUpdated) && sbUpdated.length > 0) {
             await client.from('promo_audit_logs').insert({
               campaign_id: CAMPAIGN_ID,
@@ -1197,16 +1334,34 @@ export function createPromoEngine({
               actor,
               details: { orderId: targetId, reason: String(reason || validReleaseStatus) }
             });
-            await client
+            const { data: existingSbOrder } = await client
               .from('orders')
-              .update({
-                status: 'Annulé',
-                payment_status: validReleaseStatus,
-                promo_free_delivery: false,
-                updated_at: new Date(getNow()).toISOString()
-              })
+              .select('subtotal,promo_discount,gift_fee,normal_delivery_fee,payment_status')
               .eq('id', targetId)
-              .neq('payment_status', 'complete');
+              .maybeSingle();
+            if (existingSbOrder && existingSbOrder.payment_status !== 'complete') {
+              const restoredFee = Number(existingSbOrder.normal_delivery_fee ?? sbUpdated[0]?.normal_delivery_fee ?? 0);
+              const restoredTotal = Math.max(
+                0,
+                Number(existingSbOrder.subtotal ?? sbUpdated[0]?.subtotal ?? 0) -
+                Number(existingSbOrder.promo_discount ?? sbUpdated[0]?.promo_discount ?? 0) +
+                Number(existingSbOrder.gift_fee ?? sbUpdated[0]?.gift_fee ?? 0) +
+                restoredFee
+              );
+              await client
+                .from('orders')
+                .update({
+                  status: 'Annulé',
+                  payment_status: validReleaseStatus,
+                  promo_free_delivery: false,
+                  promo_campaign_id: null,
+                  delivery_fee: restoredFee,
+                  total: restoredTotal,
+                  updated_at: nowIso
+                })
+                .eq('id', targetId)
+                .neq('payment_status', 'complete');
+            }
             const sbStatus = await trySupabaseStatus();
             const campaign = sbStatus
               ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
@@ -1219,43 +1374,65 @@ export function createPromoEngine({
             };
           }
         }
-        const res = state.reservations.find(r => r.orderId === targetId);
+        const res = state.reservations.find(r => r.orderId === targetId || r.paymentRef === targetId);
         if (!res) {
           return { released: false, reason: 'not_found', campaign: computeStatusLocked() };
         }
         if (res.status === 'confirmed') {
-          // Only explicit admin release or webhook refund/failed reversal should release, never accidental close
           return { released: false, reason: 'already_confirmed', campaign: computeStatusLocked() };
         }
         if (res.status !== 'reserved') {
           return { released: false, idempotent: true, status: res.status, campaign: computeStatusLocked() };
         }
 
-        const nowIso = new Date(getNow()).toISOString();
         res.status = validReleaseStatus;
         res.releasedAt = nowIso;
         res.releaseReason = String(reason || validReleaseStatus);
 
-        const order = state.orders.find(o => o.id === targetId);
+        const order = state.orders.find(o => o.id === res.orderId);
         if (order && order.paymentStatus !== 'complete') {
+          const restoredFee = order.normalDeliveryFee ?? res.normalDeliveryFee ?? order.deliveryFee ?? 0;
           order.status = 'Annulé';
           order.paymentStatus = validReleaseStatus;
           order.promoFreeDelivery = false;
-          order.delivery = order.normalDeliveryFee ?? order.delivery;
-          order.deliveryFee = order.normalDeliveryFee ?? order.deliveryFee;
-          order.total = Math.max(0, Number(order.subtotal || 0) - Number(order.promoDiscount || 0) + Number(order.giftFee || 0) + Number(order.delivery || 0));
+          order.promoCampaignId = null;
+          order.promoReason = validReleaseStatus;
+          order.delivery = restoredFee;
+          order.deliveryFee = restoredFee;
+          order.total = Math.max(
+            0,
+            Number(order.subtotal || 0) - Number(order.promoDiscount || 0) + Number(order.giftFee || 0) + Number(restoredFee || 0)
+          );
           order.updatedAt = nowIso;
         }
 
-        appendAudit(`slot_${validReleaseStatus}`, actor, { orderId: targetId, reason: res.releaseReason });
+        appendAudit(`slot_${validReleaseStatus}`, actor, { orderId: res.orderId, reason: res.releaseReason });
         await persistState();
 
         return {
           released: true,
           status: res.status,
-          orderId: targetId,
+          orderId: res.orderId,
           campaign: computeStatusLocked()
         };
+      });
+    },
+
+    async recordAudit(action, actor, details = {}) {
+      const client = getSupabaseClient?.();
+      if (await ensureSupabaseSchema(client)) {
+        await client.from('promo_audit_logs').insert({
+          campaign_id: CAMPAIGN_ID,
+          action: String(action || 'event'),
+          actor: String(actor || 'system'),
+          details
+        }).catch(() => {});
+      }
+      return withLock(async () => {
+        await ensureLoaded();
+        appendAudit(String(action || 'event'), String(actor || 'system'), details);
+        await persistState();
+        return { ok: true };
       });
     },
 
@@ -1274,7 +1451,7 @@ export function createPromoEngine({
             name: row.customer_name,
             phone: row.customer_phone,
             city: row.city,
-            rawCity: row.city,
+            rawCity: /^douala/i.test(String(row.city || '')) ? 'Douala' : row.city,
             quartier: row.quartier,
             address: row.address,
             notes: row.notes,
@@ -1292,6 +1469,7 @@ export function createPromoEngine({
             total: row.total,
             method: row.method,
             paymentProvider: row.payment_provider,
+            paymentRef: row.payment_ref || null,
             paymentStatus: row.payment_status,
             status: row.status,
             date: row.created_at,
@@ -1301,6 +1479,9 @@ export function createPromoEngine({
       }
       return withLock(async () => {
         await ensureLoaded();
+        if (sweepExpiredLocked()) {
+          await persistState();
+        }
         return state.orders;
       });
     }

@@ -1,0 +1,1022 @@
+# MASTER COMMAND — COMPLETE PROJECT REPAIR, INTEGRATION, OPTIMIZATION AND PRODUCTION READINESS
+## L'EMPREINTE D'EMIL — FULL SYSTEM RECOVERY AND FINAL IMPLEMENTATION
+
+You are working on my existing production e-commerce business, **L'EMPREINTE D'EMIL**.
+
+Website: https://lempreinte-demil.onrender.com
+
+GitHub repository: https://github.com/etoodimalla7-art/l-empreinte-d-emil
+
+Backend: https://l-empreinte-d-emil-1.onrender.com
+
+This is a real business with existing customers, products, orders, reviews, payment integrations, images, and operational data.
+
+Your mission is to perform a comprehensive technical repair and integration of the entire implementation developed so far.
+
+I do NOT want another isolated audit, another implementation proposal, or another sequence of small disconnected prompts.
+
+I want you to take responsibility for the complete development-level repair of the current project, resolve every identified issue, investigate related problems, implement all safe corrections, test the result, and deliver one coherent implementation ready for controlled production deployment.
+
+**Do not rebuild the website from scratch. Repair and improve the existing project.**
+
+---
+
+# PART 1 — PROJECT UNDERSTANDING AND NON-NEGOTIABLE DATA PROTECTION
+
+Before making changes, inspect the complete current development workspace.
+
+Understand the architecture and all interactions between:
+
+- Frontend: index.html, CSS, JavaScript and supporting pages.
+- Backend: backend/server.js.
+- Promotion engine: backend/promo-engine.js.
+- Supabase.
+- Firebase Realtime Database.
+- Render.
+- NotchPay.
+- ImgBB.
+- OneSignal.
+- Existing administrator authentication.
+- Existing checkout and WhatsApp ordering.
+- Existing customer accounts.
+- Existing order synchronization.
+- Existing reviews and moderation.
+- Existing product and image management.
+
+Use the previous implementation and audit findings as context. Do not blindly trust previous implementation claims. Verify them against the actual current code.
+
+## Absolute preservation requirements
+
+Never:
+
+- Delete existing products.
+- Delete existing customer accounts.
+- Delete historical orders.
+- Delete existing reviews.
+- Delete product images.
+- Reset Firebase.
+- Reset Supabase.
+- Replace the existing business architecture without justification.
+- Create a separate disconnected order management system.
+- Introduce fake customer reviews or orders.
+- Change legitimate product prices.
+- Change the brand identity.
+- Remove existing payment methods.
+- Break existing WhatsApp ordering.
+- Break existing administrator functions.
+- Expose credentials or secrets.
+- Execute destructive database operations.
+
+Preserve existing identifiers, records, relationships, and customer data.
+
+Every correction must be backward-compatible wherever possible.
+
+If a change could affect real business data, first establish a safe migration and rollback strategy.
+
+---
+
+# PART 2 — COMPLETE REPAIR OF THE FREE DELIVERY CAMPAIGN
+
+The business owner has explicitly approved the following commercial rules.
+
+## Campaign configuration
+
+- Campaign: Free delivery.
+- Maximum eligible confirmed orders: 10.
+- Deadline: January 2, 2027.
+- Timezone: Africa/Douala.
+- The campaign must end automatically when 10 eligible orders have been confirmed or when the deadline is reached.
+- The administrator must be able to monitor and manage the campaign.
+
+The campaign must use reliable server-side logic.
+
+## CRITICAL BUSINESS RULE: DELIVERY MUST BE EXACTLY 0 FCFA
+
+During an active campaign, every eligible customer must receive free delivery regardless of their selected supported delivery location in Cameroon.
+
+This includes all supported Douala neighbourhoods, zones, and other supported cities.
+
+The customer must still:
+
+1. Add products to the cart.
+2. Open checkout.
+3. Enter their normal customer information.
+4. Select their delivery city.
+5. Select their neighbourhood or delivery zone when applicable.
+6. Enter their real delivery address.
+7. Select their existing payment method.
+8. Complete the existing checkout process.
+
+However, when the customer has a valid promotional reservation:
+
+**Delivery fee = exactly 0 FCFA.**
+
+No 500 FCFA, 700 FCFA, 1,000 FCFA, 1,500 FCFA, 2,000 FCFA, or other delivery charge may be added to an eligible promotional checkout.
+
+This rule must apply consistently to:
+
+- Cart summary.
+- Checkout summary.
+- Final checkout total.
+- NotchPay initialization amount.
+- WhatsApp order message.
+- Saved order.
+- Customer order history.
+- Receipt or PDF.
+- Administrator order details.
+
+The customer's address must still be saved correctly.
+
+The order must preserve both:
+
+- Normal delivery amount that would otherwise have applied.
+- Actual promotional delivery amount: 0 FCFA.
+
+The server must independently calculate and validate the final total.
+
+Never trust a delivery amount supplied only by the browser.
+
+## Normal delivery prices after the campaign
+
+The owner explicitly confirms that the existing customer-facing delivery price schedule must remain unchanged after the promotion.
+
+The current website's commercial delivery schedule is the reference.
+
+Do not replace it with a flat rate.
+
+Do not invent new prices.
+
+Do not simplify the neighbourhood and city price structure.
+
+Your previous audit found inconsistencies between frontend and backend delivery schedules.
+
+Resolve them by making the backend match the actual existing customer-facing commercial schedule exactly.
+
+Inspect every supported neighbourhood, zone, and city.
+
+Create a single consistent pricing definition or a rigorously synchronized configuration so that frontend and backend cannot silently diverge again.
+
+Test every supported location.
+
+After the campaign ends, the original delivery prices must automatically apply again.
+
+---
+
+# PART 3 — FIX THE CUSTOMER NUMBER 10 BUG
+
+Your previous audit discovered a critical field-name mismatch.
+
+The frontend reserveCheckoutPromoSlot() reads:
+
+- data.freeDelivery
+- data.deliveryFee
+
+But the backend returns:
+
+- data.eligible
+- data.appliedDeliveryFee
+
+This breaks the frontend's ability to recognize the tenth successfully reserved promotional slot when the campaign changes to held_full.
+
+Correct this completely.
+
+The frontend must use the actual backend reservation response.
+
+A customer who successfully reserves the tenth slot must still see exactly 0 FCFA delivery.
+
+The eleventh customer must receive the normal delivery price.
+
+Test:
+
+- First customer.
+- Ninth customer.
+- Tenth customer.
+- Eleventh customer.
+- Multiple customers competing for the last slot simultaneously.
+- A customer refreshing checkout after successfully reserving a slot.
+- A customer returning from a payment redirect.
+
+Never let a valid reservation become invalid merely because the campaign has reached its maximum capacity.
+
+---
+
+# PART 4 — REPAIR THE WHATSAPP CHECKOUT AND OFFLINE FALLBACK
+
+The previous audit identified a serious WhatsApp fallback issue.
+
+When POST /api/orders fails, the frontend may continue using stale promotional state and generate a WhatsApp message promising free delivery even when no valid reservation exists.
+
+Fix this completely.
+
+Requirements:
+
+1. A free-delivery promise must be backed by a valid server-side reservation.
+2. Never rely exclusively on window.__emilCheckoutFreeDelivery or other stale client-side state.
+3. If POST /api/orders fails, do not silently continue with a potentially false promotional amount.
+4. Display a clear retry or connection error.
+5. Do not generate an incorrect WhatsApp message.
+6. Do not create an order with a promotional benefit that was never secured.
+7. Preserve the existing WhatsApp ordering experience.
+8. Preserve existing receipt generation and customer information.
+9. Ensure the order reference and delivery amount in the WhatsApp message match the saved order.
+10. Ensure duplicate submissions cannot create duplicate orders or reservations.
+
+Define and implement a consistent reservation policy for pending WhatsApp orders.
+
+A WhatsApp order must not permanently consume a confirmed promotional slot merely because a customer opened WhatsApp.
+
+The administrator must be able to confirm or release a pending order through the existing secure admin interface.
+
+Document exactly when a WhatsApp promotional slot becomes permanently consumed.
+
+---
+
+# PART 5 — REPAIR NOTCHPAY AND PAYMENT VERIFICATION
+
+Inspect the complete NotchPay payment lifecycle.
+
+Ensure:
+
+- Checkout totals are calculated on the server.
+- The payment initialization amount matches the saved order total.
+- Delivery is 0 FCFA only when a valid reservation exists.
+- Payment return verification is server-side.
+- Webhook signatures are validated.
+- Duplicate webhooks are idempotent.
+- Failed payments are handled correctly.
+- Abandoned payments do not permanently consume promotional capacity.
+- Cancelled and expired transactions release reservations according to policy.
+- A successful payment confirms the correct order exactly once.
+- The customer receives the correct final order information.
+
+Review:
+
+- POST /api/payments/webhook.
+- POST /api/payments/notchpay/verify.
+- handleNotchPayReturn().
+- proceedSecurePayment().
+- Reservation confirmation and release logic.
+
+Do not invent NotchPay API behavior.
+
+Use the existing integration and verify its authentication and response handling against the official provider documentation if necessary.
+
+Never ask me to expose secrets in the conversation.
+
+Do not replace the payment provider.
+
+---
+
+# PART 6 — REPAIR THE COMPLETE ORDER SYNCHRONIZATION ARCHITECTURE
+
+This is one of the most important tasks.
+
+The previous audit established that historical orders currently involve:
+
+- localStorage key lemil_orders.
+- Firebase Realtime Database storedData/orders.
+- Backend Supabase public.orders.
+- Backend promotion reservation state.
+
+The existing administrator order list reads from the existing localStorage/Firebase order collection.
+
+However, asynchronous NotchPay webhook confirmations and some administrator promotional actions can update backend orders without automatically updating the order list displayed by the existing admin dashboard.
+
+Also, proceedSecurePayment() currently triggers an unawaited synchronization immediately before redirecting to NotchPay.
+
+Resolve these issues.
+
+## Required behavior
+
+- Existing historical orders remain visible.
+- New orders appear in the existing admin dashboard.
+- NotchPay payment confirmations are reflected in the existing order history.
+- Failed payments are reflected correctly.
+- Manual admin confirmation and release are reflected correctly.
+- WhatsApp order states remain consistent.
+- Duplicate records are prevented.
+- Order references remain stable.
+- Customer order history is accurate.
+- Receipts correspond to the correct order.
+- The order system remains compatible with existing functionality.
+
+Investigate GET /api/admin/orders and integrate it appropriately.
+
+Do not create two competing order histories.
+
+Define a clear source of truth for each field and status.
+
+Make synchronization reliable before redirecting a customer away from the checkout page.
+
+Do not lose historical orders if one storage source temporarily fails.
+
+If synchronization cannot be completed, expose a clear operational error rather than silently pretending the order has been saved.
+
+---
+
+# PART 7 — RESERVATION ENGINE, CONCURRENCY AND DATABASE SAFETY
+
+Review backend/promo-engine.js and the complete SQL migration:
+
+supabase/migrations/20261201_free_delivery_and_harden.sql
+
+Ensure that the promotion engine correctly supports:
+
+- reserved.
+- confirmed.
+- released.
+- expired.
+- failed.
+- cancelled.
+
+Requirements:
+
+- Atomic slot reservation.
+- Unique order association.
+- No duplicate reservations.
+- No double confirmation.
+- Correct expiration.
+- Correct release.
+- Reliable concurrent requests.
+- Safe payment state transitions.
+- Campaign deadline enforcement.
+- Accurate remaining-slot calculation.
+
+A maximum of 10 confirmed promotional orders must never be exceeded.
+
+Review the existing PostgreSQL functions, including:
+
+- reserve_free_delivery_slot.
+- confirm_free_delivery_slot.
+- Reservation expiration/sweep functions.
+
+Check:
+
+- SECURITY DEFINER.
+- search_path.
+- EXECUTE privileges.
+- PUBLIC, anon, authenticated and service_role permissions.
+- RLS policies.
+- Indexes.
+- Constraints.
+- Transaction behavior.
+- Idempotency.
+
+Use the least privilege necessary.
+
+Do not execute the migration against production.
+
+If public.orders already exists with an incompatible schema, prepare a safe additive migration.
+
+Do not assume CREATE TABLE IF NOT EXISTS adds missing columns.
+
+Do not drop, truncate, or delete any existing table or business record.
+
+---
+
+# PART 8 — COMPLETE ADMIN DASHBOARD REPAIR
+
+Preserve the current administrator dashboard.
+
+Improve it without removing existing features.
+
+The administrator must be able to manage:
+
+- Products.
+- Categories.
+- Customers.
+- Orders.
+- Delivery settings.
+- Reviews.
+- Storefront customization.
+- Promotion management.
+- Existing business features.
+
+## Promotion management
+
+Create a clear promotion section showing:
+
+- Campaign status.
+- Total capacity.
+- Confirmed promotional orders.
+- Reserved slots.
+- Remaining slots.
+- Expired reservations.
+- Released reservations.
+- Pending WhatsApp orders.
+- Customer/order references.
+- Delivery addresses.
+- Normal delivery fees.
+- Promotional delivery fees.
+- Payment status.
+- Order status.
+- Campaign deadline.
+
+The administrator must be able to:
+
+- Enable or disable the campaign.
+- Confirm an eligible pending WhatsApp order.
+- Release a reservation when appropriate.
+- Inspect reservations.
+- See the actual number of available slots.
+
+All actions must be protected by server-side authorization.
+
+Record administrator actions in an audit log.
+
+Ensure the admin order table reflects backend updates.
+
+## Administrator authentication
+
+Your previous report found no admin123 fallback in the main application, but identified a separate legacy password in:
+
+/admin-concours.html
+
+Investigate the legacy authentication value DEFAULT_PWD = 'emil2026'.
+
+Secure the concours administration without breaking the feature.
+
+Review:
+
+- Initial administrator setup.
+- ADMIN_PASSWORD.
+- ADMIN_TOKEN_SECRET.
+- Password hashing.
+- JWT expiration.
+- Token verification.
+- Session handling.
+- Administrator permissions.
+
+Do not rely on frontend-only authentication.
+
+Preserve existing administrator access and functionality.
+
+---
+
+# PART 9 — PREMIUM REVIEWS EXPERIENCE AND DATA INTEGRITY
+
+The reviews section must provide a genuinely premium luxury-boutique experience.
+
+Preserve the existing identity:
+
+- #0A0A0A.
+- #1A1A1A.
+- #C9A84C.
+- #E8C97A.
+- #F5F0E8.
+- Cormorant Garamond.
+- Jost.
+
+Create an elegant, polished reviews experience.
+
+Requirements:
+
+- Premium review cards.
+- Beautiful typography.
+- Elegant star ratings.
+- Customer names.
+- Review dates.
+- Product associations when available.
+- Genuine verified-purchase indicators.
+- Responsive mobile layout.
+- Subtle transitions.
+- Good accessibility.
+- Appropriate spacing and visual hierarchy.
+
+Avoid childish icons, excessive gradients, generic AI layouts, and excessive animations.
+
+## Review data integrity
+
+Your previous audit found issues involving Firebase and Supabase review loading.
+
+Correct the data-loading strategy.
+
+Ensure:
+
+- Existing valid Firebase reviews remain visible.
+- Existing valid Supabase reviews remain visible.
+- An empty or failed Supabase response cannot accidentally erase valid Firebase reviews.
+- Duplicate reviews are prevented.
+- Original IDs are preserved.
+- Customer names are preserved.
+- Ratings and text are preserved.
+- Dates and product associations are preserved.
+- Existing review images remain intact.
+- Verified-purchase status is never invented.
+- Moderation remains functional.
+- Review submission remains functional.
+
+Do not delete or rewrite existing review records to make the interface look cleaner.
+
+---
+
+# PART 10 — IMAGE RELIABILITY, UPLOAD AND PERFORMANCE
+
+Investigate the previous image-loading errors and timeouts.
+
+Inspect:
+
+- Supabase Storage.
+- ImgBB.
+- Firebase image references.
+- Base64 images.
+- ImageKit.
+- Catbox.
+- Product image URLs.
+- Review image URLs.
+- Image loading concurrency.
+- Lazy loading.
+- Image fallbacks.
+- Backend upload endpoint.
+
+Preserve valid existing images.
+
+Do not mass-replace product images.
+
+Do not re-upload images without a verified reason.
+
+Improve:
+
+- Lazy loading.
+- Loading concurrency.
+- Error handling.
+- Retry strategy where appropriate.
+- Fallback behavior.
+- Image dimensions.
+- Layout stability.
+- Mobile performance.
+- Upload authorization.
+
+Your previous audit identified the ImgBB key in frontend code.
+
+Ensure the upload system uses the backend securely.
+
+Do not expose the API key in frontend JavaScript, HTML, logs, or responses.
+
+Do not break existing product and review image upload workflows.
+
+Verify that new images can still be uploaded by authorized administrators.
+
+---
+
+# PART 11 — SECURITY AUDIT AND REPAIR
+
+Review the entire existing backend and frontend security architecture.
+
+Pay particular attention to:
+
+- Public generic store endpoints.
+- /api/store.
+- /api/store-node.
+- /api/store/:key.
+- /api/admin/orders.
+- /api/admin/auth.
+- /api/admin/promo/free-delivery.
+- /api/upload.
+- Notification endpoints.
+- Push event endpoints.
+- Firebase database access.
+- Supabase RLS.
+- CORS.
+- Customer data exposure.
+- Payment verification.
+- Administrator authentication.
+- Secret management.
+
+Distinguish real vulnerabilities from theoretical risks.
+
+Do not introduce security restrictions that break legitimate customer operations.
+
+CORS is not authentication.
+
+Use proper server-side authorization and validate all sensitive inputs.
+
+Review public write access and protect administrative operations.
+
+Never expose customer information unnecessarily.
+
+Never log secret keys, full payment credentials, or sensitive customer information.
+
+Document any security issue that cannot be safely fixed without production configuration or infrastructure access.
+
+---
+
+# PART 12 — ENVIRONMENT VARIABLES AND CONFIGURATION
+
+Review the complete configuration.
+
+Inspect:
+
+- .env.example.
+- package.json.
+- backend/package.json.
+- backend/render.yaml.
+- backend/server.js.
+- backend/promo-engine.js.
+
+Identify the exact variables required.
+
+Potential variables include:
+
+- ADMIN_PASSWORD.
+- ADMIN_TOKEN_SECRET.
+- SUPABASE_URL.
+- SUPABASE_SERVICE_ROLE_KEY.
+- SUPABASE_TABLE.
+- NOTCHPAY_SECRET_KEY.
+- NOTCHPAY_WEBHOOK_SECRET.
+- IMGBB_API_KEY.
+- FIREBASE_SERVICE_ACCOUNT_JSON or equivalent FIREBASE_* variables.
+- ONESIGNAL_APP_ID.
+- ONESIGNAL_REST_API_KEY.
+- FREE_DELIVERY_MAX_SLOTS.
+- FREE_DELIVERY_DEADLINE.
+- PROMO_RESERVATION_TTL_MINUTES.
+- FRONTEND_ORIGINS.
+- UPLOAD_TOKEN.
+
+Classify each variable as:
+
+- Mandatory.
+- Optional.
+- Required only for a specific integration.
+
+Do not invent values.
+
+Do not ask me to paste secret values into the chat.
+
+## Supabase project identification
+
+There are two Supabase configurations:
+
+Storefront project:
+
+https://qlddwmimgmrqnsfqrftd.supabase.co
+
+Backend Supabase project:
+
+Configured through Render environment variables and not verifiable from repository files alone.
+
+Do not assume they are the same.
+
+Do not execute any migration until the exact production backend project is verified separately.
+
+Document what must be checked in Render before production authorization.
+
+---
+
+# PART 13 — CODE QUALITY, REPOSITORY AND DEPENDENCY REPAIR
+
+Review the whole project for:
+
+- JavaScript syntax errors.
+- Duplicate event handlers.
+- Duplicate functions.
+- Conflicting script wrappers.
+- Incorrect field names.
+- Inconsistent API responses.
+- Unhandled promises.
+- Race conditions.
+- Missing error handling.
+- Broken imports.
+- Unused code introduced by the recent implementation.
+- Incorrect environment defaults.
+- Dependency problems.
+- Package scripts.
+- Render configuration.
+- Incorrect API base URLs.
+
+The previous audit found that:
+
+- /backend/data/promo-state.json may contain local development state.
+- bun.lock exists.
+- The AI Studio workspace does not contain .git metadata.
+
+Handle these carefully.
+
+Ensure local runtime state is excluded from Git.
+
+Do not delete bun.lock without verifying the package manager and deployment configuration.
+
+Do not claim to have inspected Git history if .git is unavailable.
+
+Do not include local test state or temporary secrets in the final implementation.
+
+Keep package configuration consistent with the actual Render deployment.
+
+---
+
+# PART 14 — COMPLETE TESTING AND VALIDATION
+
+After repairs, run all relevant tests.
+
+Use isolated test data.
+
+Never use real customer payments for local testing.
+
+## Promotion tests
+
+- Campaign starts with 10 slots.
+- Customer 1 receives free delivery.
+- Customer 9 receives free delivery.
+- Customer 10 receives free delivery.
+- Customer 11 receives normal delivery.
+- Concurrent requests cannot exceed capacity.
+- Abandoned reservations expire.
+- Failed payments release reservations appropriately.
+- Duplicate webhooks do not double-confirm.
+- Campaign deadline works in Africa/Douala timezone.
+- Administrator disable works.
+- Reservation recovery after server restart works when persistent storage is configured.
+
+## Checkout tests
+
+Test:
+
+- Different Douala neighbourhoods.
+- All existing Douala delivery zones.
+- Yaoundé.
+- Bafoussam.
+- Buea.
+- Limbe.
+- Bamenda.
+- Ngaoundéré.
+- Garoua.
+- All other supported cities.
+
+For every eligible promotional order:
+
+- Address remains correct.
+- Delivery fee is exactly 0 FCFA.
+- Order total is correct.
+- Payment amount is correct.
+- WhatsApp message is correct.
+- Saved order is correct.
+- Receipt is correct.
+
+For non-eligible orders, confirm that the original commercial delivery prices apply.
+
+## Payment tests
+
+- Successful NotchPay verification.
+- Failed payment.
+- Cancelled payment.
+- Expired payment.
+- Duplicate webhook.
+- Invalid webhook signature.
+- Browser closed before return.
+- Payment return after reservation expiration.
+
+## WhatsApp tests
+
+- Successful order.
+- Pending order.
+- Server unavailable.
+- Reservation unavailable.
+- Expired reservation.
+- Duplicate submission.
+- Correct order reference.
+- Correct delivery amount.
+- Correct receipt.
+
+## Admin tests
+
+- Secure login.
+- First administrator initialization.
+- Unauthorized access.
+- Promotion activation/deactivation.
+- Confirmation and release.
+- Order history synchronization.
+- Review moderation.
+- Image uploads.
+- Existing admin functionality.
+
+## Reviews tests
+
+- Existing reviews load.
+- Firebase fallback works.
+- Supabase failure does not hide valid Firebase records.
+- Review submission works.
+- Moderation works.
+- No duplicates.
+- Verified status remains truthful.
+
+## Regression tests
+
+Verify all existing functionality:
+
+- Homepage.
+- Navigation.
+- Product catalogue.
+- Search.
+- Filters.
+- Product details.
+- Cart.
+- Checkout.
+- Customer accounts.
+- Customer order history.
+- WhatsApp.
+- Payment methods.
+- Reviews.
+- Admin dashboard.
+- Product management.
+- Categories.
+- Delivery configuration.
+- Language switching.
+- French default language.
+- English translation.
+- Push notifications.
+- Receipts.
+- Mobile responsive layout.
+
+Run:
+
+- npm run build.
+- npm run lint.
+- Existing automated tests.
+- New targeted tests.
+
+Do not claim tests passed unless they actually ran.
+
+---
+
+# PART 15 — VISUAL AND USER EXPERIENCE QUALITY
+
+The final website must preserve the L'EMPREINTE D'EMIL identity.
+
+The brand represents a premium boutique in Douala.
+
+The design must feel elegant, luxurious, credible, and professionally designed.
+
+Do not make it look like a generic AI-generated template.
+
+Review the complete mobile and desktop experience.
+
+Pay particular attention to:
+
+- Homepage presentation.
+- Promotional banner.
+- Product cards.
+- Reviews.
+- Cart.
+- Checkout.
+- Order confirmation.
+- Administrator dashboard.
+
+Ensure that animations are smooth and do not compromise usability or performance.
+
+Respect reduced-motion preferences.
+
+Keep French as the default language and preserve English switching.
+
+---
+
+# PART 16 — REQUIRED IMPLEMENTATION WORKFLOW
+
+Do not stop after writing a plan.
+
+Work through the project in a coordinated manner:
+
+1. Inspect the existing implementation.
+2. Identify all known and related issues.
+3. Establish a safe repair strategy.
+4. Fix the frontend/backend integration problems.
+5. Fix promotion reservation and payment logic.
+6. Fix order synchronization.
+7. Align delivery pricing.
+8. Secure administrator operations.
+9. Repair reviews and image handling.
+10. Improve performance and user experience.
+11. Review migration safety.
+12. Run the complete test suite.
+13. Fix errors discovered by testing.
+14. Re-run tests after corrections.
+15. Prepare the final implementation report.
+
+Do not implement only the easiest tasks while leaving the critical integration issues unresolved.
+
+If one component is blocked, continue with other safe work.
+
+---
+
+# PART 17 — STRICT PRODUCTION BOUNDARIES
+
+I authorize comprehensive code-level repair in the current development workspace.
+
+I do NOT authorize production operations yet.
+
+Do not:
+
+- Execute the SQL migration against production.
+- Modify Render environment variables.
+- Change production Supabase schemas.
+- Change production Firebase rules.
+- Push to GitHub.
+- Commit changes.
+- Deploy to Render.
+- Make real NotchPay transactions.
+- Delete existing production data.
+
+Prepare the project for deployment, but wait for separate authorization before performing these actions.
+
+If a production-only verification is required, document it clearly.
+
+Do not pretend it has been completed.
+
+---
+
+# PART 18 — FINAL DELIVERY REPORT
+
+When all safe development work is complete, provide one comprehensive report.
+
+Include:
+
+## A. Implementation summary
+- What was repaired.
+- What was improved.
+- What was added.
+- What was preserved.
+
+## B. Files changed
+- Modified files.
+- Added files.
+- Deleted files, if any, with justification.
+
+## C. Critical corrections
+- Customer 10 reservation.
+- Customer 11 pricing.
+- WhatsApp fallback.
+- NotchPay verification.
+- Order synchronization.
+- Normal delivery pricing.
+- Admin authentication.
+- Review loading.
+- Image reliability.
+
+## D. Data protection
+- Existing products preserved.
+- Existing customers preserved.
+- Existing orders preserved.
+- Existing reviews preserved.
+- Existing image references preserved.
+
+## E. Database
+- Migration contents.
+- Existing schema compatibility.
+- Required production database checks.
+- Backup and rollback plan.
+
+## F. Testing
+For each test, report:
+- Test name.
+- Expected result.
+- Actual result.
+- Pass or fail.
+- Whether it ran locally, in an isolated environment, or in production.
+
+## G. Remaining blockers
+Classify each:
+- Critical.
+- High.
+- Medium.
+- Low.
+
+## H. Production readiness
+Clearly state whether the project is:
+
+- Not ready.
+- Development-ready.
+- Ready for controlled staging tests.
+- Ready for production deployment after listed prerequisites.
+
+## I. Exact next steps
+Give the precise sequence of actions needed after my review.
+
+Never claim that production functionality works based only on isolated local tests.
+
+Never invent results.
+
+---
+
+# FINAL COMMAND
+
+I want one complete, coordinated repair of L'EMPREINTE D'EMIL.
+
+Do not give me another superficial audit or another implementation proposal.
+
+Inspect the actual code, identify the problems, correct them, test them, fix any newly discovered regressions, and prepare a coherent final implementation.
+
+**The most important business requirements are:**
+
+1. Eligible promotional orders receive exactly 0 FCFA delivery at checkout, regardless of their supported delivery address.
+2. The first 10 valid confirmed orders receive the promotion, with no double allocation.
+3. The 10th customer must not lose their free-delivery benefit because of a frontend/backend integration error.
+4. WhatsApp and NotchPay must never promise or charge an incorrect amount.
+5. Existing orders must remain visible and synchronized.
+6. The original neighbourhood- and city-based delivery prices must remain unchanged after the promotion.
+7. All existing business data and functionalities must be preserved.
+8. The administrator must have reliable control over the promotion.
+9. Reviews and images must work correctly.
+10. The complete implementation must be tested and documented.
+
+**Work comprehensively. Fix everything that can safely be fixed in the development workspace in this single task. Do not push, migrate production, change Render settings, or deploy until I review your final report and explicitly authorize those operations.**
