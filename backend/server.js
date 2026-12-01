@@ -1,7 +1,14 @@
 import express from 'express';
 import admin from 'firebase-admin';
 import cryptoModule from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+import { createPromoEngine, resolveNormalDeliveryFee } from './promo-engine.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
 
 /*
 |--------------------------------------------------------------------------
@@ -14,10 +21,13 @@ import { createClient } from '@supabase/supabase-js';
 |--------------------------------------------------------------------------
 */
 
-const PORT = Number(process.env.PORT || 10000);
+const PORT = Number(process.env.PORT || 3000);
 
 const DATABASE_URL =
   'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
+
+// In-memory fallback store used when Supabase service credentials are not configured.
+const memoryStore = new Map();
 
 /*
 |--------------------------------------------------------------------------
@@ -488,15 +498,6 @@ function neutralizeStoreValue(
 async function readStoreValue(
   pathValue
 ) {
-  const client =
-    getSupabaseClient();
-
-  if (!client) {
-    throw new Error(
-      'SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY manquant.'
-    );
-  }
-
   const {
     key,
     parts
@@ -507,6 +508,18 @@ async function readStoreValue(
 
   if (!key) {
     return {};
+  }
+
+  const client =
+    getSupabaseClient();
+
+  if (!client) {
+    const entry = memoryStore.get(key);
+    const storedValue = entry ? entry.value : null;
+    return neutralizeStoreValue(
+      pathValue,
+      getNestedValue(storedValue, parts)
+    );
   }
 
   const {
@@ -551,15 +564,6 @@ async function writeStoreValue(
   value,
   mode = 'set'
 ) {
-  const client =
-    getSupabaseClient();
-
-  if (!client) {
-    throw new Error(
-      'SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY manquant.'
-    );
-  }
-
   const {
     key,
     parts
@@ -608,6 +612,19 @@ async function writeStoreValue(
           : {})
       };
     }
+  }
+
+  const client =
+    getSupabaseClient();
+
+  if (!client) {
+    const record = {
+      key,
+      value: nextValue,
+      updated_at: new Date().toISOString()
+    };
+    memoryStore.set(key, record);
+    return record;
   }
 
   const {
@@ -1998,10 +2015,25 @@ function validateBase64Image(
 */
 
 function allowedOrigin(
-  origin
+  origin,
+  request
 ) {
   if (!origin) {
     return true;
+  }
+
+  if (request && request.headers && request.headers.host) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host === request.headers.host) {
+        return true;
+      }
+      if (parsed.hostname.endsWith('.run.app')) {
+        return true;
+      }
+    } catch {
+      // Fall through to explicit allowlist.
+    }
   }
 
   const configured =
@@ -2040,13 +2072,30 @@ function allowedOrigin(
 |--------------------------------------------------------------------------
 */
 
-function createServer() {
-  const app =
-    express();
+function createServer(options = {}) {
+  const app = express();
+  const promoEngine = options.promoEngine || createPromoEngine({
+    stateFile: options.promoStateFile,
+    getSupabaseClient,
+    getNow: options.getNow,
+    reservationTtlMs: options.reservationTtlMs
+  });
 
-  app.disable(
-    'x-powered-by'
-  );
+  app.disable('x-powered-by');
+
+  const requireAdmin = async (request, response) => {
+    const claims = await promoEngine.verifyAdminRequest(request);
+    if (!claims) {
+      response.status(401).json({
+        ok: false,
+        error: 'Authentification administrateur requise.'
+      });
+      return null;
+    }
+    return claims;
+  };
+
+  const SENSITIVE_STORE_KEYS = new Set(['orders', 'customers', 'admin_pwd', 'adminSession', 'loyaltyCustomers', 'emilConvs']);
 
   /*
   |--------------------------------------------------------------------------
@@ -2054,63 +2103,35 @@ function createServer() {
   |--------------------------------------------------------------------------
   */
 
-  app.use(
-    (
-      request,
-      response,
-      next
-    ) => {
-      const origin =
-        request.headers.origin;
+  app.use((request, response, next) => {
+    const origin = request.headers.origin;
 
-      if (
-        origin &&
-        !allowedOrigin(
-          origin
-        )
-      ) {
-        return response
-          .status(403)
-          .json({
-            error:
-              'Origin non autorisée.'
-          });
-      }
-
-      if (origin) {
-        response.setHeader(
-          'Access-Control-Allow-Origin',
-          origin
-        );
-      }
-
-      response.setHeader(
-        'Vary',
-        'Origin'
-      );
-
-      response.setHeader(
-        'Access-Control-Allow-Headers',
-        'Content-Type, Accept, Authorization, X-Upload-Token'
-      );
-
-      response.setHeader(
-        'Access-Control-Allow-Methods',
-        'GET,POST,PUT,PATCH,DELETE,OPTIONS'
-      );
-
-      if (
-        request.method ===
-        'OPTIONS'
-      ) {
-        return response.sendStatus(
-          204
-        );
-      }
-
-      next();
+    if (origin && !allowedOrigin(origin, request)) {
+      return response.status(403).json({
+        error: 'Origin non autorisée.'
+      });
     }
-  );
+
+    if (origin) {
+      response.setHeader('Access-Control-Allow-Origin', origin);
+    }
+
+    response.setHeader('Vary', 'Origin');
+    response.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Accept, Authorization, X-Upload-Token, X-Notch-Signature'
+    );
+    response.setHeader(
+      'Access-Control-Allow-Methods',
+      'GET,POST,PUT,PATCH,DELETE,OPTIONS'
+    );
+
+    if (request.method === 'OPTIONS') {
+      return response.sendStatus(204);
+    }
+
+    next();
+  });
 
   /*
   |--------------------------------------------------------------------------
@@ -2120,8 +2141,10 @@ function createServer() {
 
   app.use(
     express.json({
-      limit:
-        '12mb'
+      limit: '12mb',
+      verify: (req, _res, buf) => {
+        req.rawBody = buf;
+      }
     })
   );
 
@@ -2381,854 +2404,632 @@ function createServer() {
 
   /*
   |--------------------------------------------------------------------------
+  | ADMIN AUTH ROUTES (Server-side verification, scrypt + HMAC Bearer)
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/admin/auth/status', async (_request, response) => {
+    const status = await promoEngine.getAuthStatus();
+    return response.json({ ok: true, ...status });
+  });
+
+  app.post('/api/admin/auth/setup', async (request, response) => {
+    try {
+      const result = await promoEngine.setupAdminPassword(request.body?.password);
+      return response.status(201).json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Initialisation administrateur impossible.'
+      });
+    }
+  });
+
+  app.post('/api/admin/login', async (request, response) => {
+    try {
+      const result = await promoEngine.loginAdmin(request.body?.password);
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 401).json({
+        ok: false,
+        needsSetup: Boolean(error?.needsSetup),
+        error: error?.message || 'Identifiants administrateur invalides.'
+      });
+    }
+  });
+
+  app.post('/api/admin/password', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const result = await promoEngine.changeAdminPassword(request.body?.password);
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Mise à jour du mot de passe impossible.'
+      });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | FREE DELIVERY PROMO & AUTHORITATIVE ORDERS API
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/promo/free-delivery/status', async (_request, response) => {
+    try {
+      const status = await promoEngine.getStatus();
+      return response.json({ ok: true, ...status });
+    } catch (error) {
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Lecture du statut promotionnel impossible.'
+      });
+    }
+  });
+
+  app.post('/api/promo/free-delivery/reserve', async (request, response) => {
+    try {
+      const body = request.body || {};
+      const city = cleanText(body.city, 'Douala');
+      const quartier = cleanText(body.quartier, '');
+      const result = await promoEngine.reserveSlot({
+        orderId: cleanText(body.orderId || body.reference, ''),
+        idempotencyKey: cleanText(body.idempotencyKey, ''),
+        customerName: cleanText(body.name || body.customerName, ''),
+        customerPhone: cleanText(body.phone || body.customerPhone, ''),
+        city,
+        quartier,
+        address: cleanText(body.address, ''),
+        subtotal: Number(body.subtotal || 0),
+        giftFee: Number(body.giftFee || 0),
+        promoDiscount: Number(body.promoDiscount || 0),
+        deliveryFee: body.deliveryFee,
+        paymentProvider: cleanText(body.paymentProvider || body.method, '')
+      });
+      return response.json({ ok: true, ...result });
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Réservation du créneau impossible.'
+      });
+    }
+  });
+
+  app.post('/api/promo/free-delivery/release', async (request, response) => {
+    try {
+      const body = request.body || {};
+      const orderId = cleanText(body.orderId || body.reference, '');
+      if (!orderId) {
+        return response.status(400).json({ ok: false, error: 'orderId obligatoire.' });
+      }
+      const result = await promoEngine.releaseSlot({
+        orderId,
+        reason: cleanText(body.reason, 'cancelled'),
+        status: cleanText(body.status, 'released'),
+        actor: 'checkout-client'
+      });
+      return response.json({ ok: true, ...result });
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Libération du créneau impossible.'
+      });
+    }
+  });
+
+  app.post('/api/orders', async (request, response) => {
+    try {
+      const body = request.body || {};
+      const name = cleanText(body.name || body.customerName, '');
+      const phone = cleanText(body.phone || body.customerPhone, '');
+      const address = cleanText(body.address, '');
+      if (!name || !address || (!phone && body.paymentScope !== 'international')) {
+        return response.status(400).json({
+          ok: false,
+          error: 'Nom, adresse et téléphone requis.'
+        });
+      }
+      const city = cleanText(body.city || body.rawCity, 'Douala');
+      const quartier = cleanText(body.quartier, '');
+      const result = await promoEngine.confirmOrder({
+        ...body,
+        orderId: cleanText(body.orderId || body.id || body.reference, `EMIL-${Date.now()}`),
+        name,
+        phone,
+        city,
+        quartier,
+        address,
+        confirmPayment: body.confirmPayment !== false && body.channel !== 'whatsapp'
+      });
+      return response.status(result.idempotent ? 200 : 201).json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Création de commande impossible.'
+      });
+    }
+  });
+
+  app.post('/api/payments/webhook', async (request, response) => {
+    try {
+      const webhookSecret = String(process.env.NOTCHPAY_WEBHOOK_SECRET || '').trim();
+      if (webhookSecret) {
+        const sigHeader = String(
+          request.get('X-Notch-Signature') || request.get('x-webhook-signature') || ''
+        ).trim();
+        const raw = request.rawBody || Buffer.from(JSON.stringify(request.body || {}));
+        const expected = cryptoModule.createHmac('sha256', webhookSecret).update(raw).digest('hex');
+        const sigBuf = Buffer.from(sigHeader);
+        const expBuf = Buffer.from(expected);
+        if (!sigHeader || sigBuf.length !== expBuf.length || !cryptoModule.timingSafeEqual(sigBuf, expBuf)) {
+          return response.status(401).json({ ok: false, error: 'Signature webhook invalide.' });
+        }
+      }
+
+      const payload = request.body || {};
+      const tx = payload.data?.transaction || payload.transaction || payload.data || payload;
+      const orderId = cleanText(
+        tx?.merchant_reference || tx?.reference || payload.orderId || payload.reference,
+        ''
+      );
+      if (!orderId) {
+        return response.status(400).json({ ok: false, error: 'Référence de commande absente.' });
+      }
+      const rawStatus = String(tx?.status || payload.status || payload.event || '').trim().toLowerCase();
+
+      if (['complete', 'completed', 'confirmed', 'paid', 'success', 'payment.complete'].includes(rawStatus)) {
+        const result = await promoEngine.confirmOrder({
+          orderId,
+          city: cleanText(tx?.city || payload.city, 'Douala'),
+          quartier: cleanText(tx?.quartier || payload.quartier, ''),
+          name: cleanText(tx?.customer?.name || payload.name, 'Client'),
+          phone: cleanText(tx?.customer?.phone || payload.phone, ''),
+          address: cleanText(tx?.address || payload.address, 'Douala'),
+          subtotal: Number(payload.subtotal || tx?.subtotal || tx?.amount || 0),
+          giftFee: Number(payload.giftFee || 0),
+          promoDiscount: Number(payload.promoDiscount || 0),
+          paymentProvider: 'notchpay',
+          paymentRef: cleanText(tx?.reference || tx?.id || orderId, orderId),
+          confirmPayment: true,
+          actor: 'payment-webhook'
+        });
+        return response.json({ ok: true, action: 'confirmed', ...result });
+      }
+
+      if (['failed', 'cancelled', 'canceled', 'expired', 'rejected', 'payment.failed', 'payment.canceled'].includes(rawStatus)) {
+        const result = await promoEngine.releaseSlot({
+          orderId,
+          reason: `webhook_${rawStatus}`,
+          status: rawStatus.includes('fail') || rawStatus.includes('reject') ? 'failed' : 'cancelled',
+          actor: 'payment-webhook'
+        });
+        return response.json({ ok: true, action: 'released', ...result });
+      }
+
+      return response.json({ ok: true, action: 'ignored', status: rawStatus });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Erreur webhook.' });
+    }
+  });
+
+  app.get('/api/admin/promo/free-delivery', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const overview = await promoEngine.getAdminOverview();
+      return response.json({ ok: true, ...overview });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Erreur promo admin.' });
+    }
+  });
+
+  app.post('/api/admin/promo/free-delivery/toggle', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const enabled = Boolean(request.body?.enabled);
+      const reason = cleanText(request.body?.reason, '');
+      const status = await promoEngine.setCampaignEnabled({ enabled, actor: 'admin', reason });
+      return response.json({ ok: true, campaign: status });
+    } catch (error) {
+      return response.status(400).json({ ok: false, error: error?.message || 'Modification impossible.' });
+    }
+  });
+
+  app.post('/api/admin/promo/free-delivery/confirm', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const orderId = cleanText(request.body?.orderId, '');
+      if (!orderId) return response.status(400).json({ ok: false, error: 'orderId requis.' });
+      const existingList = await promoEngine.listOrders();
+      const existing = existingList.find(o => o.id === orderId) || {};
+      const result = await promoEngine.confirmOrder({
+        ...existing,
+        orderId,
+        city: existing.rawCity || existing.city || 'Douala',
+        quartier: existing.quartier || '',
+        confirmPayment: true,
+        actor: 'admin-confirm'
+      });
+      return response.json(result);
+    } catch (error) {
+      return response.status(400).json({ ok: false, error: error?.message || 'Confirmation impossible.' });
+    }
+  });
+
+  app.post('/api/admin/promo/free-delivery/release', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const orderId = cleanText(request.body?.orderId, '');
+      if (!orderId) return response.status(400).json({ ok: false, error: 'orderId requis.' });
+      const result = await promoEngine.releaseSlot({
+        orderId,
+        reason: cleanText(request.body?.reason, 'admin_cancelled'),
+        status: 'cancelled',
+        actor: 'admin-release'
+      });
+      return response.json({ ok: true, ...result });
+    } catch (error) {
+      return response.status(400).json({ ok: false, error: error?.message || 'Libération impossible.' });
+    }
+  });
+
+  app.get('/api/admin/orders', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const orders = await promoEngine.listOrders();
+      return response.json({ ok: true, orders });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture commandes impossible.' });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
   | STORE GLOBAL
   |--------------------------------------------------------------------------
   */
 
-  app.get(
-    '/api/store',
-    async (
-      _request,
-      response
-    ) => {
-      try {
-        const client =
-          getSupabaseClient();
+  app.get('/api/store', async (request, response) => {
+    try {
+      const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
+      const client = getSupabaseClient();
 
-        if (!client) {
-          return response
-            .status(503)
-            .json({
-              error:
-                'Supabase non configuré.'
-            });
-        }
-
-        const {
-          data,
-          error
-        } =
-          await client
-            .from(
-              SUPABASE_TABLE
-            )
-            .select(
-              'key,value,updated_at'
-            );
-
-        if (error) {
-          throw error;
-        }
-
-        const rows =
-          Array.isArray(data)
-            ? data
-            : [];
-
-        const normalized =
-          Object.fromEntries(
-            rows
-              .filter(
-                row =>
-                  row &&
-                  row.key
-              )
-              .map(
-                row => [
-                  row.key,
-
-                  row.value ??
-                    emptyStoreValue(
-                      row.key
-                    )
-                ]
-              )
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          data:
-            normalized
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Lecture globale impossible:',
-          error
+      if (!client) {
+        const normalized = Object.fromEntries(
+          Array.from(memoryStore.entries())
+            .filter(([k]) => isAdmin || !SENSITIVE_STORE_KEYS.has(k))
+            .map(([k, row]) => [k, row?.value ?? emptyStoreValue(k)])
         );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Lecture Supabase impossible.'
-          });
+        return response.json({
+          ok: true,
+          mode: 'in-memory',
+          data: normalized
+        });
       }
+
+      const { data, error } = await client.from(SUPABASE_TABLE).select('key,value,updated_at');
+
+      if (error) {
+        throw error;
+      }
+
+      const rows = Array.isArray(data) ? data : [];
+
+      const normalized = Object.fromEntries(
+        rows
+          .filter(row => row && row.key && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
+          .map(row => [row.key, row.value ?? emptyStoreValue(row.key)])
+      );
+
+      return response.json({
+        ok: true,
+        data: normalized
+      });
+    } catch (error) {
+      console.error('[Supabase] Lecture globale impossible:', error);
+
+      return response.status(500).json({
+        error: error?.message || 'Lecture Supabase impossible.'
+      });
     }
-  );
+  });
 
   /*
   |--------------------------------------------------------------------------
-  | STORE GLOBAL PATCH
+  | STORE GLOBAL PATCH (Admin Protected)
   |--------------------------------------------------------------------------
   */
 
-  app.patch(
-    '/api/store',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const updates =
-          request.body?.value ||
-          request.body?.data ||
-          {};
+  app.patch('/api/store', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const updates = request.body?.value || request.body?.data || {};
 
-        if (
-          !updates ||
-          typeof updates !==
-            'object' ||
-          Array.isArray(
-            updates
-          )
-        ) {
-          return response
-            .status(400)
-            .json({
-              error:
-                'Objet de mise à jour attendu.'
-            });
+      if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+        return response.status(400).json({
+          error: 'Objet de mise à jour attendu.'
+        });
+      }
+
+      const rows = await Promise.all(
+        Object.entries(updates).map(([key, value]) => writeStoreValue(key, value, 'set'))
+      );
+
+      return response.json({
+        ok: true,
+        rows
+      });
+    } catch (error) {
+      console.error('[Supabase] Mise à jour globale impossible:', error);
+
+      return response.status(500).json({
+        error: error?.message || 'Mise à jour Supabase impossible.'
+      });
+    }
+  });
+
+  app.get('/api/store-node', async (request, response) => {
+    try {
+      const pathValue = request.query.path || '';
+      const { key } = storeKeyFromPath(pathValue);
+      if (SENSITIVE_STORE_KEYS.has(key) && !(await requireAdmin(request, response))) return;
+      const value = await readStoreValue(pathValue);
+      return response.json({
+        ok: true,
+        path: pathValue,
+        value: neutralizeStoreValue(pathValue, value)
+      });
+    } catch (error) {
+      console.error('[Supabase] Lecture de chemin impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Lecture Supabase impossible.' });
+    }
+  });
+
+  const handleStoreNodeWrite = async (request, response, mode) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const pathValue = request.query.path || '';
+      const row = await writeStoreValue(pathValue, request.body?.value, mode);
+      return response.json({
+        ok: true,
+        path: pathValue,
+        value: row.value,
+        updated_at: row.updated_at
+      });
+    } catch (error) {
+      console.error('[Supabase] Écriture de chemin impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Écriture Supabase impossible.' });
+    }
+  };
+
+  app.put('/api/store-node', (request, response) => handleStoreNodeWrite(request, response, 'set'));
+  app.patch('/api/store-node', (request, response) => handleStoreNodeWrite(request, response, 'update'));
+
+  app.delete('/api/store-node', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const { key } = storeKeyFromPath(request.query.path || '');
+      if (!key) return response.status(400).json({ error: 'Clé de stockage manquante.' });
+      const client = getSupabaseClient();
+      if (!client) {
+        memoryStore.delete(key);
+        return response.json({ ok: true });
+      }
+      const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
+      if (error) throw error;
+      return response.json({ ok: true });
+    } catch (error) {
+      console.error('[Supabase] Suppression impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Suppression Supabase impossible.' });
+    }
+  });
+
+  app.get('/api/store/:key', async (request, response) => {
+    try {
+      const { key } = storeKeyFromPath(request.params.key);
+      if (SENSITIVE_STORE_KEYS.has(key) && !(await requireAdmin(request, response))) return;
+      const value = await readStoreValue(request.params.key);
+      return response.json({
+        ok: true,
+        key: request.params.key,
+        value: neutralizeStoreValue(request.params.key, value)
+      });
+    } catch (error) {
+      console.error('[Supabase] Lecture impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Lecture Supabase impossible.' });
+    }
+  });
+
+  app.put('/api/store/:key', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const row = await writeStoreValue(request.params.key, request.body?.value, 'set');
+      return response.json({ ok: true, ...row });
+    } catch (error) {
+      console.error('[Supabase] Écriture impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Écriture Supabase impossible.' });
+    }
+  });
+
+  app.patch('/api/store/:key', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const row = await writeStoreValue(request.params.key, request.body?.value || {}, 'update');
+      return response.json({ ok: true, ...row });
+    } catch (error) {
+      console.error('[Supabase] Mise à jour impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Mise à jour Supabase impossible.' });
+    }
+  });
+
+  app.delete('/api/store/:key', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const { key } = storeKeyFromPath(request.params.key);
+      const client = getSupabaseClient();
+      if (!client) {
+        memoryStore.delete(key);
+        return response.json({ ok: true });
+      }
+      const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
+      if (error) throw error;
+      return response.json({ ok: true });
+    } catch (error) {
+      console.error('[Supabase] Suppression impossible:', error);
+      return response.status(500).json({ error: error?.message || 'Suppression Supabase impossible.' });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | PUSH NOTIFICATION PRODUCT & EVENTS (Admin Protected)
+  |--------------------------------------------------------------------------
+  */
+
+  app.post('/api/notifications/product', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const result = await sendOneSignalNotification(request.body || {});
+      return response.status(202).json({
+        ok: true,
+        handled: true,
+        message: 'Notification OneSignal créée avec succès.',
+        notificationId: result.id,
+        subscriptionId: result.subscriptionId,
+        oneSignalId: result.oneSignalId,
+        data: result
+      });
+    } catch (error) {
+      console.error('[Push API] Send failed:', error?.details || error);
+      return response
+        .status(error?.status >= 400 && error?.status < 600 ? error.status : 502)
+        .json({
+          ok: false,
+          handled: false,
+          error: error?.message || 'Notification impossible.',
+          code: error?.code || null,
+          details: error?.details || null
+        });
+    }
+  });
+
+  app.post('/api/push-events', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const result = await sendOneSignalNotification(request.body || {});
+      return response.status(202).json({
+        ok: true,
+        handled: true,
+        message: 'Notification OneSignal créée avec succès.',
+        notificationId: result.id,
+        subscriptionId: result.subscriptionId,
+        oneSignalId: result.oneSignalId,
+        data: result
+      });
+    } catch (error) {
+      console.error('[OneSignal] Événement push impossible:', error?.details || error);
+      return response
+        .status(error?.status >= 400 && error?.status < 600 ? error.status : 502)
+        .json({
+          ok: false,
+          handled: false,
+          error: error?.message || 'Notification impossible.',
+          code: error?.code || null,
+          details: error?.details || null
+        });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | UPLOAD (Admin or X-Upload-Token)
+  |--------------------------------------------------------------------------
+  */
+
+  app.post('/api/upload', async (request, response) => {
+    try {
+      const { dataUrl, folder } = request.body || {};
+      const expectedToken = String(process.env.UPLOAD_TOKEN || '').trim();
+      const uploadHeader = request.get('X-Upload-Token');
+      const hasUploadToken = Boolean(expectedToken && uploadHeader && uploadHeader === expectedToken);
+      if (!hasUploadToken) {
+        const claims = await promoEngine.verifyAdminRequest(request);
+        if (!claims) {
+          return response.status(401).json({ error: 'Upload non autorisé.' });
         }
-
-        const rows =
-          await Promise.all(
-            Object.entries(
-              updates
-            ).map(
-              ([key, value]) =>
-                writeStoreValue(
-                  key,
-                  value,
-                  'set'
-                )
-            )
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          rows
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Mise à jour globale impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Mise à jour Supabase impossible.'
-          });
       }
+
+      if (!dataUrl) {
+        return response.status(400).json({ error: 'dataUrl obligatoire.' });
+      }
+      if (folder !== 'products' && folder !== 'reviews') {
+        return response.status(400).json({ error: 'Dossier invalide.' });
+      }
+
+      const normalizedDataUrl = validateBase64Image(dataUrl);
+      return response.status(201).json({
+        ok: true,
+        url: normalizedDataUrl,
+        imageUrl: normalizedDataUrl,
+        dataUrl: normalizedDataUrl,
+        path: folder,
+        contentType: 'image'
+      });
+    } catch (error) {
+      console.error('[Upload] Échec validation Base64:', error);
+      return response.status(400).json({ error: error?.message || 'Upload impossible.' });
     }
-  );
+  });
 
   /*
   |--------------------------------------------------------------------------
-  | STORE NODE GET
+  | STATIC FRONTEND
   |--------------------------------------------------------------------------
   */
 
-  app.get(
-    '/api/store-node',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const path =
-          request.query.path ||
-          '';
+  const BLOCKED_STATIC_PREFIXES = [
+    '/backend',
+    '/node_modules',
+    '/package.json',
+    '/package-lock.json',
+    '/README.md',
+    '/SECURITY.md'
+  ];
 
-        const value =
-          await readStoreValue(
-            path
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          path,
-
-          value:
-            neutralizeStoreValue(
-              path,
-              value
-            )
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Lecture de chemin impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Lecture Supabase impossible.'
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | STORE NODE WRITE
-  |--------------------------------------------------------------------------
-  */
-
-  const handleStoreNodeWrite =
-    async (
+  app.use(
+    (
       request,
       response,
-      mode
+      next
     ) => {
-      try {
-        const path =
-          request.query.path ||
-          '';
-
-        const row =
-          await writeStoreValue(
-            path,
-            request.body?.value,
-            mode
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          path,
-
-          value:
-            row.value,
-
-          updated_at:
-            row.updated_at
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Écriture de chemin impossible:',
-          error
-        );
-
+      if (
+        BLOCKED_STATIC_PREFIXES.some(prefix =>
+          request.path === prefix ||
+          request.path.startsWith(prefix + '/')
+        )
+      ) {
         return response
-          .status(500)
+          .status(404)
           .json({
-            error:
-              error?.message ||
-              'Écriture Supabase impossible.'
+            ok: false,
+            error: 'Route non trouvée.'
           });
       }
-    };
 
-  app.put(
-    '/api/store-node',
-    (
-      request,
-      response
-    ) =>
-      handleStoreNodeWrite(
-        request,
-        response,
-        'set'
-      )
-  );
-
-  app.patch(
-    '/api/store-node',
-    (
-      request,
-      response
-    ) =>
-      handleStoreNodeWrite(
-        request,
-        response,
-        'update'
-      )
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | STORE NODE DELETE
-  |--------------------------------------------------------------------------
-  */
-
-  app.delete(
-    '/api/store-node',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const client =
-          getSupabaseClient();
-
-        if (!client) {
-          return response
-            .status(503)
-            .json({
-              error:
-                'Supabase non configuré.'
-            });
-        }
-
-        const {
-          key
-        } =
-          storeKeyFromPath(
-            request.query.path ||
-              ''
-          );
-
-        if (!key) {
-          return response
-            .status(400)
-            .json({
-              error:
-                'Clé de stockage manquante.'
-            });
-        }
-
-        const {
-          error
-        } =
-          await client
-            .from(
-              SUPABASE_TABLE
-            )
-            .delete()
-            .eq(
-              'key',
-              key
-            );
-
-        if (error) {
-          throw error;
-        }
-
-        return response.json({
-          ok:
-            true
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Suppression impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Suppression Supabase impossible.'
-          });
-      }
+      next();
     }
   );
 
-  /*
-  |--------------------------------------------------------------------------
-  | STORE BY KEY GET
-  |--------------------------------------------------------------------------
-  */
-
-  app.get(
-    '/api/store/:key',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const value =
-          await readStoreValue(
-            request.params.key
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          key:
-            request.params.key,
-
-          value:
-            neutralizeStoreValue(
-              request.params.key,
-              value
-            )
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Lecture impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Lecture Supabase impossible.'
-          });
+  app.use(
+    express.static(
+      ROOT_DIR,
+      {
+        index: 'index.html',
+        dotfiles: 'deny'
       }
-    }
+    )
   );
-
-  /*
-  |--------------------------------------------------------------------------
-  | STORE PUT
-  |--------------------------------------------------------------------------
-  */
-
-  app.put(
-    '/api/store/:key',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const row =
-          await writeStoreValue(
-            request.params.key,
-            request.body?.value,
-            'set'
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          ...row
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Écriture impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Écriture Supabase impossible.'
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | STORE PATCH
-  |--------------------------------------------------------------------------
-  */
-
-  app.patch(
-    '/api/store/:key',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const row =
-          await writeStoreValue(
-            request.params.key,
-
-            request.body?.value ||
-              {},
-
-            'update'
-          );
-
-        return response.json({
-          ok:
-            true,
-
-          ...row
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Mise à jour impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Mise à jour Supabase impossible.'
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | STORE DELETE
-  |--------------------------------------------------------------------------
-  */
-
-  app.delete(
-    '/api/store/:key',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const client =
-          getSupabaseClient();
-
-        if (!client) {
-          return response
-            .status(503)
-            .json({
-              error:
-                'Supabase non configuré.'
-            });
-        }
-
-        const {
-          key
-        } =
-          storeKeyFromPath(
-            request.params.key
-          );
-
-        const {
-          error
-        } =
-          await client
-            .from(
-              SUPABASE_TABLE
-            )
-            .delete()
-            .eq(
-              'key',
-              key
-            );
-
-        if (error) {
-          throw error;
-        }
-
-        return response.json({
-          ok:
-            true
-        });
-      } catch (error) {
-        console.error(
-          '[Supabase] Suppression impossible:',
-          error
-        );
-
-        return response
-          .status(500)
-          .json({
-            error:
-              error?.message ||
-              'Suppression Supabase impossible.'
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | PUSH NOTIFICATION PRODUCT
-  |--------------------------------------------------------------------------
-  */
-
-  app.post(
-    '/api/notifications/product',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const body =
-          request.body || {};
-
-        const result =
-          await sendOneSignalNotification(
-            body
-          );
-
-        return response
-          .status(202)
-          .json({
-            ok:
-              true,
-
-            handled:
-              true,
-
-            message:
-              'Notification OneSignal créée avec succès.',
-
-            notificationId:
-              result.id,
-
-            subscriptionId:
-              result.subscriptionId,
-
-            oneSignalId:
-              result.oneSignalId,
-
-            data:
-              result
-          });
-      } catch (error) {
-        console.error(
-          '[Push API] Send failed:',
-          error?.details ||
-            error
-        );
-
-        return response
-          .status(
-            error?.status >= 400 &&
-              error?.status < 600
-              ? error.status
-              : 502
-          )
-          .json({
-            ok:
-              false,
-
-            handled:
-              false,
-
-            error:
-              error?.message ||
-              'Notification impossible.',
-
-            code:
-              error?.code ||
-              null,
-
-            details:
-              error?.details ||
-              null
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | PUSH EVENTS DIRECT
-  |--------------------------------------------------------------------------
-  */
-
-  app.post(
-    '/api/push-events',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const result =
-          await sendOneSignalNotification(
-            request.body ||
-              {}
-          );
-
-        return response
-          .status(202)
-          .json({
-            ok:
-              true,
-
-            handled:
-              true,
-
-            message:
-              'Notification OneSignal créée avec succès.',
-
-            notificationId:
-              result.id,
-
-            subscriptionId:
-              result.subscriptionId,
-
-            oneSignalId:
-              result.oneSignalId,
-
-            data:
-              result
-          });
-      } catch (error) {
-        console.error(
-          '[OneSignal] Événement push impossible:',
-          error?.details ||
-            error
-        );
-
-        return response
-          .status(
-            error?.status >= 400 &&
-              error?.status < 600
-              ? error.status
-              : 502
-          )
-          .json({
-            ok:
-              false,
-
-            handled:
-              false,
-
-            error:
-              error?.message ||
-              'Notification impossible.',
-
-            code:
-              error?.code ||
-              null,
-
-            details:
-              error?.details ||
-              null
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | UPLOAD
-  |--------------------------------------------------------------------------
-  */
-
-  app.post(
-    '/api/upload',
-    async (
-      request,
-      response
-    ) => {
-      try {
-        const {
-          dataUrl,
-          folder
-        } =
-          request.body || {};
-
-        if (!dataUrl) {
-          return response
-            .status(400)
-            .json({
-              error:
-                'dataUrl obligatoire.'
-            });
-        }
-
-        if (
-          folder !==
-            'products' &&
-          folder !==
-            'reviews'
-        ) {
-          return response
-            .status(400)
-            .json({
-              error:
-                'Dossier invalide.'
-            });
-        }
-
-        const expectedToken =
-          String(
-            process.env.UPLOAD_TOKEN ||
-              ''
-          ).trim();
-
-        if (
-          expectedToken &&
-          request.get(
-            'X-Upload-Token'
-          ) !==
-            expectedToken
-        ) {
-          return response
-            .status(401)
-            .json({
-              error:
-                'Upload non autorisé.'
-            });
-        }
-
-        const normalizedDataUrl =
-          validateBase64Image(
-            dataUrl
-          );
-
-        return response
-          .status(201)
-          .json({
-            ok:
-              true,
-
-            url:
-              normalizedDataUrl,
-
-            imageUrl:
-              normalizedDataUrl,
-
-            dataUrl:
-              normalizedDataUrl,
-
-            path:
-              folder,
-
-            contentType:
-              'image'
-          });
-      } catch (error) {
-        console.error(
-          '[Upload] Échec validation Base64:',
-          error
-        );
-
-        return response
-          .status(400)
-          .json({
-            error:
-              error?.message ||
-              'Upload impossible.'
-          });
-      }
-    }
-  );
-
-  /*
-  |--------------------------------------------------------------------------
-  | ROOT
-  |--------------------------------------------------------------------------
-  */
 
   app.get(
     '/',
@@ -3236,11 +3037,12 @@ function createServer() {
       _request,
       response
     ) => {
-      response
-        .status(200)
-        .send(
-          'L’Empreinte d’Emil push service is running.'
-        );
+      response.sendFile(
+        path.join(
+          ROOT_DIR,
+          'index.html'
+        )
+      );
     }
   );
 
@@ -3378,36 +3180,43 @@ async function main() {
     */
 
     console.log(
-      '[Supabase] Supabase non configuré. Mode Firebase historique.'
+      '[Supabase] Supabase non configuré. Tentative mode Firebase historique (sinon mode mémoire locale).'
     );
 
-    const firebaseApp =
-      initFirebaseAdmin();
+    try {
+      const firebaseApp =
+        initFirebaseAdmin();
 
-    const db =
-      admin.database(
-        firebaseApp
+      const db =
+        admin.database(
+          firebaseApp
+        );
+
+      await db
+        .ref(
+          '.info/connected'
+        )
+        .once(
+          'value'
+        )
+        .catch(
+          error => {
+            console.warn(
+              '[Firebase] Vérification initiale indisponible:',
+              error.message
+            );
+          }
+        );
+
+      startPushEventListener(
+        db
       );
-
-    await db
-      .ref(
-        '.info/connected'
-      )
-      .once(
-        'value'
-      )
-      .catch(
-        error => {
-          console.warn(
-            '[Firebase] Vérification initiale indisponible:',
-            error.message
-          );
-        }
+    } catch (error) {
+      console.warn(
+        '[Firebase] Worker historique non démarré (identifiants absents) — mode mémoire locale actif:',
+        error.message
       );
-
-    startPushEventListener(
-      db
-    );
+    }
   }
 
   /*
@@ -3457,22 +3266,16 @@ async function main() {
   );
 }
 
-/*
-|--------------------------------------------------------------------------
-| START
-|--------------------------------------------------------------------------
-*/
-
-main().catch(
-  error => {
-    console.error(
-      '[Startup] Démarrage impossible:',
-      error
-    );
-
-    process.exit(1);
-  }
+const isDirectRun = Boolean(
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)
 );
+
+if (isDirectRun) {
+  main().catch(error => {
+    console.error('[Startup] Démarrage impossible:', error);
+    process.exit(1);
+  });
+}
 
 /*
 |--------------------------------------------------------------------------
@@ -3482,12 +3285,10 @@ main().catch(
 
 export {
   createServer,
-
+  createPromoEngine,
+  resolveNormalDeliveryFee,
   notificationPayload,
-
   processPushEvent,
-
   sendOneSignalNotification,
-
   getOneSignalSubscription
 };

@@ -1,0 +1,21 @@
+{
+  "name": "lempreinte-demil",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "L'Empreinte d'Emil — Vitrine e-commerce et serveur API Express",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node backend/server.js",
+    "start": "node backend/server.js",
+    "build": "node --check backend/server.js",
+    "lint": "node --check backend/server.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.4",
+    "express": "^5.1.0",
+    "firebase-admin": "^13.4.0"
+  }
+}

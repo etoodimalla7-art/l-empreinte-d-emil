@@ -1,0 +1,1059 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export const CAMPAIGN_ID = 'free-delivery-2027';
+export const CAMPAIGN_TIMEZONE = 'Africa/Douala';
+export const DEFAULT_MAX_SLOTS = Math.max(0, Number(process.env.FREE_DELIVERY_MAX_SLOTS || 10));
+export const DEFAULT_DEADLINE_ISO = String(
+  process.env.FREE_DELIVERY_DEADLINE || '2027-01-02T23:59:59+01:00'
+).trim();
+export const DEFAULT_RESERVATION_TTL_MS = Math.max(
+  60_000,
+  Number(process.env.PROMO_RESERVATION_TTL_MINUTES || 15) * 60_000
+);
+
+export const DEFAULT_QUARTIERS = [
+  { name: 'P4-12', zone: 'A', fee: 500, distKm: 0 },
+  { name: 'PK12', zone: 'A', fee: 500, distKm: 1 },
+  { name: 'PK13', zone: 'A', fee: 500, distKm: 2 },
+  { name: 'PK14', zone: 'A', fee: 500, distKm: 2.5 },
+  { name: 'PK10', zone: 'A', fee: 500, distKm: 2.5 },
+  { name: 'Logbessou', zone: 'B', fee: 700, distKm: 4 },
+  { name: 'Makepe', zone: 'B', fee: 700, distKm: 5 },
+  { name: 'Kotto', zone: 'B', fee: 700, distKm: 5 },
+  { name: 'Ndokotti', zone: 'B', fee: 700, distKm: 6 },
+  { name: 'Ndog-Passi', zone: 'B', fee: 700, distKm: 6 },
+  { name: 'Bépanda', zone: 'B', fee: 700, distKm: 6.5 },
+  { name: 'PK8', zone: 'B', fee: 700, distKm: 5 },
+  { name: 'Bonabéri', zone: 'C', fee: 1000, distKm: 9 },
+  { name: 'Deido', zone: 'C', fee: 1000, distKm: 8 },
+  { name: 'Bonanjo', zone: 'C', fee: 1000, distKm: 10 },
+  { name: 'Akwa', zone: 'C', fee: 1000, distKm: 10 },
+  { name: 'Bali', zone: 'C', fee: 1000, distKm: 10 },
+  { name: 'Nkongmondo', zone: 'C', fee: 1000, distKm: 11 },
+  { name: 'New Bell', zone: 'C', fee: 1000, distKm: 9 },
+  { name: 'Mboppi', zone: 'C', fee: 1000, distKm: 8.5 },
+  { name: 'Nyalla', zone: 'C', fee: 1000, distKm: 12 },
+  { name: 'Youpwe', zone: 'C', fee: 1000, distKm: 9 },
+  { name: 'Bonapriso', zone: 'D', fee: 1500, distKm: 14 },
+  { name: 'Bonamoussadi', zone: 'D', fee: 1500, distKm: 14 },
+  { name: 'Kotto Bridge', zone: 'D', fee: 1500, distKm: 15 },
+  { name: 'Cité des Palmiers', zone: 'D', fee: 1500, distKm: 16 },
+  { name: 'Logpom', zone: 'D', fee: 1500, distKm: 15 },
+  { name: 'Koumassi', zone: 'D', fee: 1500, distKm: 13 },
+  { name: 'Village', zone: 'D', fee: 1500, distKm: 14 },
+  { name: 'Mbanga Bakoko', zone: 'D', fee: 1500, distKm: 18 },
+  { name: 'Sodiko', zone: 'D', fee: 1500, distKm: 17 },
+  { name: 'Ngodi Bakoko', zone: 'E', fee: 2000, distKm: 22 },
+  { name: 'Yassa', zone: 'E', fee: 2000, distKm: 23 },
+  { name: 'Japoma', zone: 'E', fee: 2000, distKm: 24 },
+  { name: 'Manoka', zone: 'E', fee: 2000, distKm: 26 },
+  { name: 'Dibamba', zone: 'E', fee: 2000, distKm: 28 },
+  { name: 'Autre quartier', zone: 'E', fee: 2000, distKm: 25 }
+];
+
+export const DEFAULT_DELIVERY_FEES = [
+  { city: 'Douala', fee: 500 },
+  { city: 'Yaoundé', fee: 2000 },
+  { city: 'Bafoussam', fee: 2500 },
+  { city: 'Garoua', fee: 3500 },
+  { city: 'Bamenda', fee: 3000 },
+  { city: 'Kribi', fee: 2000 },
+  { city: 'Limbé', fee: 2000 },
+  { city: 'Buéa', fee: 2000 },
+  { city: 'Maroua', fee: 4000 },
+  { city: 'Ngaoundéré', fee: 3500 },
+  { city: 'Édéa', fee: 1500 },
+  { city: 'Bertoua', fee: 3000 }
+];
+
+function normalizeLabel(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function resolveNormalDeliveryFee({
+  city = 'Douala',
+  quartier = '',
+  customQuartiers = null,
+  customDeliveryFees = null
+} = {}) {
+  const quartiersList = Array.isArray(customQuartiers) && customQuartiers.length
+    ? customQuartiers
+    : DEFAULT_QUARTIERS;
+  const feesList = Array.isArray(customDeliveryFees) && customDeliveryFees.length
+    ? customDeliveryFees
+    : DEFAULT_DELIVERY_FEES;
+
+  const normCity = normalizeLabel(city);
+  const normQuartier = normalizeLabel(quartier);
+
+  if (!normCity || normCity === 'douala' || normCity.startsWith('douala ·') || normCity.startsWith('douala (')) {
+    let extractedQuartier = normQuartier;
+    if (!extractedQuartier && normCity.includes('·')) {
+      extractedQuartier = normalizeLabel(city.split('·')[1]?.split('(')[0] || '');
+    }
+    if (extractedQuartier) {
+      const qMatch = quartiersList.find(q => normalizeLabel(q.name) === extractedQuartier);
+      if (qMatch && Number.isFinite(Number(qMatch.fee))) {
+        return Math.max(0, Math.round(Number(qMatch.fee)));
+      }
+    }
+    return 500;
+  }
+
+  const cityMatch = feesList.find(c => normalizeLabel(c.city) === normCity);
+  if (cityMatch && Number.isFinite(Number(cityMatch.fee))) {
+    return Math.max(0, Math.round(Number(cityMatch.fee)));
+  }
+  return 2000;
+}
+
+function defaultState() {
+  return {
+    campaign: {
+      id: CAMPAIGN_ID,
+      slug: CAMPAIGN_ID,
+      name: 'Livraison offerte — 10 premières commandes',
+      enabled: true,
+      maxSlots: DEFAULT_MAX_SLOTS,
+      deadlineAt: DEFAULT_DEADLINE_ISO,
+      timezone: CAMPAIGN_TIMEZONE,
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'system'
+    },
+    reservations: [],
+    orders: [],
+    auditLogs: [],
+    adminAuth: {
+      passwordHash: null,
+      tokenSecret: crypto.randomBytes(32).toString('hex')
+    }
+  };
+}
+
+function hashPasswordScrypt(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordScrypt(password, storedHash) {
+  const parts = String(storedHash || '').split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const candidate = crypto.scryptSync(String(password), salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
+}
+
+function signToken(payload, secret) {
+  const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const bodyB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`${headerB64}.${bodyB64}`)
+    .digest('base64url');
+  return `${headerB64}.${bodyB64}.${sig}`;
+}
+
+function verifyToken(token, secret) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, bodyB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${headerB64}.${bodyB64}`)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sigB64);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(bodyB64, 'base64url').toString('utf8'));
+    if (!decoded || typeof decoded.exp !== 'number' || decoded.exp < Date.now()) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function createPromoEngine({
+  stateFile = path.resolve(process.cwd(), 'backend', 'data', 'promo-state.json'),
+  getSupabaseClient = () => null,
+  getNow = () => Date.now(),
+  reservationTtlMs = DEFAULT_RESERVATION_TTL_MS
+} = {}) {
+  let state = null;
+  let mutex = Promise.resolve();
+  let supabaseSchemaReady = null; // null = unknown, true/false cached briefly
+
+  function withLock(fn) {
+    const run = mutex.then(() => fn());
+    mutex = run.catch(() => {});
+    return run;
+  }
+
+  async function ensureLoaded() {
+    if (state) return state;
+    if (stateFile) {
+      try {
+        const raw = await fs.readFile(stateFile, 'utf8');
+        const parsed = JSON.parse(raw);
+        const base = defaultState();
+        state = {
+          ...base,
+          ...parsed,
+          campaign: { ...base.campaign, ...(parsed?.campaign || {}) },
+          reservations: Array.isArray(parsed?.reservations) ? parsed.reservations : [],
+          orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
+          auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
+          adminAuth: {
+            ...base.adminAuth,
+            ...(parsed?.adminAuth || {})
+          }
+        };
+        if (!state.adminAuth.tokenSecret) {
+          state.adminAuth.tokenSecret = base.adminAuth.tokenSecret;
+        }
+        return state;
+      } catch (err) {
+        if (err && err.code !== 'ENOENT') {
+          console.warn('[PromoEngine] State read warning, reinitializing defaults:', err.message);
+        }
+      }
+    }
+    state = defaultState();
+    return state;
+  }
+
+  async function persistState() {
+    if (!stateFile || !state) return;
+    const dir = path.dirname(stateFile);
+    await fs.mkdir(dir, { recursive: true });
+    const tmpFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmpFile, JSON.stringify(state, null, 2), 'utf8');
+    await fs.rename(tmpFile, stateFile);
+  }
+
+  function appendAudit(action, actor, details = {}) {
+    state.auditLogs.unshift({
+      id: state.auditLogs.length + 1,
+      campaignId: state.campaign.id,
+      action,
+      actor: String(actor || 'system'),
+      details,
+      createdAt: new Date(getNow()).toISOString()
+    });
+    if (state.auditLogs.length > 250) {
+      state.auditLogs.length = 250;
+    }
+  }
+
+  function sweepExpiredLocked() {
+    const nowMs = getNow();
+    let changed = false;
+    state.reservations.forEach(r => {
+      if (r.status === 'reserved' && new Date(r.expiresAt).getTime() <= nowMs) {
+        r.status = 'expired';
+        r.releasedAt = new Date(nowMs).toISOString();
+        r.releaseReason = 'ttl_expired';
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  function computeStatusLocked() {
+    const nowMs = getNow();
+    const c = state.campaign;
+    const deadlineMs = new Date(c.deadlineAt).getTime();
+    const isExpired = Number.isFinite(deadlineMs) ? nowMs > deadlineMs : false;
+
+    let confirmedCount = 0;
+    let reservedCount = 0;
+    let releasedCount = 0;
+    state.reservations.forEach(r => {
+      if (r.status === 'confirmed') confirmedCount += 1;
+      else if (r.status === 'reserved' && new Date(r.expiresAt).getTime() > nowMs) reservedCount += 1;
+      else if (r.status === 'released' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'expired') {
+        releasedCount += 1;
+      }
+    });
+
+    const maxSlots = Math.max(0, Number(c.maxSlots ?? DEFAULT_MAX_SLOTS));
+    const remainingSlots = Math.max(0, maxSlots - confirmedCount - reservedCount);
+    const confirmedRemaining = Math.max(0, maxSlots - confirmedCount);
+
+    let status = 'active';
+    if (!c.enabled) status = 'disabled';
+    else if (isExpired) status = 'expired';
+    else if (confirmedCount >= maxSlots) status = 'sold_out';
+    else if (remainingSlots === 0) status = 'held_full';
+
+    const eligibleNow = Boolean(c.enabled && !isExpired && remainingSlots > 0);
+
+    return {
+      campaignId: c.id,
+      name: c.name,
+      enabled: Boolean(c.enabled),
+      status,
+      eligibleNow,
+      maxSlots,
+      confirmedCount,
+      reservedCount,
+      releasedCount,
+      remainingSlots,
+      confirmedRemaining,
+      deadlineAt: c.deadlineAt,
+      timezone: c.timezone || CAMPAIGN_TIMEZONE,
+      serverNow: new Date(nowMs).toISOString()
+    };
+  }
+
+  async function trySupabaseStatus() {
+    const client = getSupabaseClient?.();
+    if (!client || supabaseSchemaReady === false) return null;
+    try {
+      const { data: camp, error: cErr } = await client
+        .from('promo_campaigns')
+        .select('*')
+        .eq('id', CAMPAIGN_ID)
+        .maybeSingle();
+      if (cErr) {
+        if (String(cErr.code || '').startsWith('PGRST') || /relation .* does not exist/i.test(cErr.message || '')) {
+          supabaseSchemaReady = false;
+        }
+        return null;
+      }
+      if (!camp) return null;
+      supabaseSchemaReady = true;
+      const { data: rows, error: rErr } = await client
+        .from('promo_reservations')
+        .select('*')
+        .eq('campaign_id', CAMPAIGN_ID)
+        .order('reserved_at', { ascending: false });
+      if (rErr) return null;
+      const nowMs = getNow();
+      const list = Array.isArray(rows) ? rows : [];
+      let confirmedCount = 0;
+      let reservedCount = 0;
+      let releasedCount = 0;
+      list.forEach(r => {
+        if (r.status === 'confirmed') confirmedCount += 1;
+        else if (r.status === 'reserved' && new Date(r.expires_at).getTime() > nowMs) reservedCount += 1;
+        else releasedCount += 1;
+      });
+      const maxSlots = Math.max(0, Number(camp.max_slots ?? DEFAULT_MAX_SLOTS));
+      const deadlineMs = new Date(camp.deadline_at).getTime();
+      const isExpired = Number.isFinite(deadlineMs) ? nowMs > deadlineMs : false;
+      const remainingSlots = Math.max(0, maxSlots - confirmedCount - reservedCount);
+      let status = 'active';
+      if (!camp.enabled) status = 'disabled';
+      else if (isExpired) status = 'expired';
+      else if (confirmedCount >= maxSlots) status = 'sold_out';
+      else if (remainingSlots === 0) status = 'held_full';
+      return {
+        campaignId: camp.id,
+        name: camp.name,
+        enabled: Boolean(camp.enabled),
+        status,
+        eligibleNow: Boolean(camp.enabled && !isExpired && remainingSlots > 0),
+        maxSlots,
+        confirmedCount,
+        reservedCount,
+        releasedCount,
+        remainingSlots,
+        confirmedRemaining: Math.max(0, maxSlots - confirmedCount),
+        deadlineAt: camp.deadline_at,
+        timezone: camp.timezone || CAMPAIGN_TIMEZONE,
+        serverNow: new Date(nowMs).toISOString(),
+        _supabaseReservations: list
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function getSigningSecretLocked() {
+    return String(process.env.ADMIN_TOKEN_SECRET || '').trim() || state.adminAuth.tokenSecret;
+  }
+
+  function getAdminAuthModeLocked() {
+    const envPwd = String(process.env.ADMIN_PASSWORD || '').trim();
+    if (envPwd) return { configured: true, source: 'env', needsSetup: false };
+    if (state.adminAuth?.passwordHash) return { configured: true, source: 'persisted', needsSetup: false };
+    return { configured: false, source: 'uninitialized', needsSetup: true };
+  }
+
+  return {
+    async getAuthStatus() {
+      return withLock(async () => {
+        await ensureLoaded();
+        return getAdminAuthModeLocked();
+      });
+    },
+
+    async setupAdminPassword(password) {
+      return withLock(async () => {
+        await ensureLoaded();
+        const mode = getAdminAuthModeLocked();
+        if (!mode.needsSetup) {
+          const err = new Error('Le mot de passe administrateur est déjà configuré.');
+          err.status = 409;
+          throw err;
+        }
+        const raw = String(password || '').trim();
+        if (raw.length < 8) {
+          const err = new Error('Le mot de passe doit contenir au moins 8 caractères.');
+          err.status = 400;
+          throw err;
+        }
+        state.adminAuth.passwordHash = hashPasswordScrypt(raw);
+        appendAudit('admin_password_initialized', 'admin-setup', {});
+        await persistState();
+        const secret = getSigningSecretLocked();
+        const expiresAt = getNow() + 12 * 3600_000;
+        const token = signToken({ role: 'admin', sub: 'admin', exp: expiresAt }, secret);
+        return { ok: true, token, expiresAt: new Date(expiresAt).toISOString() };
+      });
+    },
+
+    async loginAdmin(password) {
+      return withLock(async () => {
+        await ensureLoaded();
+        const mode = getAdminAuthModeLocked();
+        if (mode.needsSetup) {
+          const err = new Error('Configuration administrateur requise avant la première connexion.');
+          err.status = 428;
+          err.needsSetup = true;
+          throw err;
+        }
+        const candidate = String(password || '');
+        let valid = false;
+        if (mode.source === 'env') {
+          const envBuf = Buffer.from(String(process.env.ADMIN_PASSWORD || ''));
+          const candBuf = Buffer.from(candidate);
+          valid = envBuf.length > 0 && envBuf.length === candBuf.length && crypto.timingSafeEqual(envBuf, candBuf);
+        } else {
+          valid = verifyPasswordScrypt(candidate, state.adminAuth.passwordHash);
+        }
+        if (!valid) {
+          const err = new Error('Mot de passe administrateur incorrect.');
+          err.status = 401;
+          throw err;
+        }
+        const secret = getSigningSecretLocked();
+        const expiresAt = getNow() + 12 * 3600_000;
+        const token = signToken({ role: 'admin', sub: 'admin', exp: expiresAt }, secret);
+        appendAudit('admin_login', 'admin', {});
+        await persistState();
+        return { ok: true, token, expiresAt: new Date(expiresAt).toISOString() };
+      });
+    },
+
+    async changeAdminPassword(newPassword) {
+      return withLock(async () => {
+        await ensureLoaded();
+        if (String(process.env.ADMIN_PASSWORD || '').trim()) {
+          const err = new Error('Le mot de passe est verrouillé par la variable d’environnement ADMIN_PASSWORD.');
+          err.status = 400;
+          throw err;
+        }
+        const raw = String(newPassword || '').trim();
+        if (raw.length < 8) {
+          const err = new Error('Le mot de passe doit contenir au moins 8 caractères.');
+          err.status = 400;
+          throw err;
+        }
+        state.adminAuth.passwordHash = hashPasswordScrypt(raw);
+        appendAudit('admin_password_changed', 'admin', {});
+        await persistState();
+        return { ok: true };
+      });
+    },
+
+    async verifyAdminRequest(req) {
+      return withLock(async () => {
+        await ensureLoaded();
+        const auth = String(req.get?.('Authorization') || req.headers?.authorization || '');
+        const match = auth.match(/^Bearer\s+(.+)$/i);
+        if (!match) return null;
+        const token = match[1].trim();
+        return verifyToken(token, getSigningSecretLocked());
+      });
+    },
+
+    async getStatus() {
+      const sbStatus = await trySupabaseStatus();
+      if (sbStatus) {
+        const { _supabaseReservations, ...publicView } = sbStatus;
+        return publicView;
+      }
+      return withLock(async () => {
+        await ensureLoaded();
+        if (sweepExpiredLocked()) {
+          await persistState();
+        }
+        return computeStatusLocked();
+      });
+    },
+
+    async getAdminOverview() {
+      const sbStatus = await trySupabaseStatus();
+      return withLock(async () => {
+        await ensureLoaded();
+        if (sweepExpiredLocked()) {
+          await persistState();
+        }
+        const status = sbStatus
+          ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
+          : computeStatusLocked();
+        const reservations = sbStatus?._supabaseReservations
+          ? sbStatus._supabaseReservations.map(r => ({
+              id: r.id,
+              orderId: r.order_id,
+              status: r.status,
+              customerName: r.customer_name,
+              customerPhone: r.customer_phone,
+              city: r.city,
+              quartier: r.quartier,
+              address: r.address,
+              subtotal: r.subtotal,
+              normalDeliveryFee: r.normal_delivery_fee,
+              appliedDeliveryFee: r.applied_delivery_fee,
+              giftFee: r.gift_fee,
+              promoDiscount: r.promo_discount,
+              total: r.total,
+              paymentProvider: r.payment_provider,
+              paymentRef: r.payment_ref,
+              reservedAt: r.reserved_at,
+              expiresAt: r.expires_at,
+              confirmedAt: r.confirmed_at,
+              releasedAt: r.released_at,
+              releaseReason: r.release_reason
+            }))
+          : state.reservations;
+
+        return {
+          campaign: status,
+          reservations: [...reservations].sort(
+            (a, b) => new Date(b.reservedAt || 0).getTime() - new Date(a.reservedAt || 0).getTime()
+          ),
+          auditLogs: state.auditLogs.slice(0, 50)
+        };
+      });
+    },
+
+    async setCampaignEnabled({ enabled, actor = 'admin', reason = '' } = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        const nextEnabled = Boolean(enabled);
+        const nowIso = new Date(getNow()).toISOString();
+
+        const client = getSupabaseClient?.();
+        if (client && supabaseSchemaReady !== false) {
+          const { error } = await client
+            .from('promo_campaigns')
+            .update({ enabled: nextEnabled, updated_at: nowIso, updated_by: actor })
+            .eq('id', CAMPAIGN_ID);
+          if (!error) {
+            await client.from('promo_audit_logs').insert({
+              campaign_id: CAMPAIGN_ID,
+              action: nextEnabled ? 'campaign_enabled' : 'campaign_disabled',
+              actor,
+              details: { reason }
+            });
+          }
+        }
+
+        state.campaign.enabled = nextEnabled;
+        state.campaign.updatedAt = nowIso;
+        state.campaign.updatedBy = actor;
+        appendAudit(nextEnabled ? 'campaign_enabled' : 'campaign_disabled', actor, { reason });
+        await persistState();
+        return computeStatusLocked();
+      });
+    },
+
+    async reserveSlot(input = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        sweepExpiredLocked();
+
+        const orderId = String(input.orderId || input.reference || '').trim() || `EMIL-${getNow()}`;
+        const idempotencyKey = String(input.idempotencyKey || orderId).trim();
+        const city = String(input.city || 'Douala').trim() || 'Douala';
+        const quartier = String(input.quartier || '').trim();
+        const normalDeliveryFee = resolveNormalDeliveryFee({ city, quartier });
+        const subtotal = Math.max(0, Math.round(Number(input.subtotal || 0)));
+        const giftFee = Math.max(0, Math.round(Number(input.giftFee || 0)));
+        const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount || 0)));
+        const nowMs = getNow();
+        const nowIso = new Date(nowMs).toISOString();
+
+        const client = getSupabaseClient?.();
+        if (client && supabaseSchemaReady === true) {
+          const reservationId = `res_${crypto.randomUUID()}`;
+          const { data: rpcRes, error: rpcErr } = await client.rpc('reserve_free_delivery_slot', {
+            p_campaign_id: CAMPAIGN_ID,
+            p_reservation_id: reservationId,
+            p_order_id: orderId,
+            p_idempotency_key: idempotencyKey,
+            p_customer_name: String(input.customerName || input.name || '').trim(),
+            p_customer_phone: String(input.customerPhone || input.phone || '').trim(),
+            p_city: city,
+            p_quartier: quartier,
+            p_address: String(input.address || '').trim(),
+            p_subtotal: subtotal,
+            p_normal_delivery_fee: normalDeliveryFee,
+            p_gift_fee: giftFee,
+            p_promo_discount: promoDiscount,
+            p_ttl_minutes: Math.round(reservationTtlMs / 60_000)
+          });
+          if (!rpcErr && rpcRes) {
+            return rpcRes;
+          }
+        }
+
+        // Idempotent hit for active reserved or confirmed order
+        const existing = state.reservations.find(
+          r => r.orderId === orderId || (idempotencyKey && r.idempotencyKey === idempotencyKey && (r.status === 'reserved' || r.status === 'confirmed'))
+        );
+        if (existing && (existing.status === 'reserved' || existing.status === 'confirmed')) {
+          return {
+            eligible: true,
+            idempotent: true,
+            status: existing.status,
+            reservationId: existing.id,
+            orderId: existing.orderId,
+            appliedDeliveryFee: 0,
+            normalDeliveryFee: existing.normalDeliveryFee,
+            expiresAt: existing.expiresAt,
+            total: existing.total,
+            campaign: computeStatusLocked()
+          };
+        }
+
+        const current = computeStatusLocked();
+        const clientRequestedFree = input.deliveryFee !== undefined && Number(input.deliveryFee) === 0;
+        if (!current.eligibleNow) {
+          const standardTotal = Math.max(0, subtotal - promoDiscount + giftFee + normalDeliveryFee);
+          if (clientRequestedFree && normalDeliveryFee > 0) {
+            appendAudit('client_delivery_tamper_rejected', 'checkout-api', {
+              orderId,
+              reason: current.status,
+              clientDeliveryFee: Number(input.deliveryFee),
+              enforcedDeliveryFee: normalDeliveryFee
+            });
+            await persistState();
+          }
+          return {
+            eligible: false,
+            reason: current.status,
+            orderId,
+            appliedDeliveryFee: normalDeliveryFee,
+            normalDeliveryFee,
+            total: standardTotal,
+            standardTotal,
+            campaign: current
+          };
+        }
+
+        const totalFree = Math.max(0, subtotal - promoDiscount + giftFee);
+        const standardTotal = totalFree + normalDeliveryFee;
+        const expiresAt = new Date(nowMs + reservationTtlMs).toISOString();
+        const reservation = {
+          id: `res_${crypto.randomUUID()}`,
+          campaignId: CAMPAIGN_ID,
+          orderId,
+          idempotencyKey,
+          status: 'reserved',
+          customerName: String(input.customerName || input.name || '').trim(),
+          customerPhone: String(input.customerPhone || input.phone || '').trim(),
+          city,
+          quartier,
+          address: String(input.address || '').trim(),
+          subtotal,
+          normalDeliveryFee,
+          appliedDeliveryFee: 0,
+          giftFee,
+          promoDiscount,
+          total: totalFree,
+          paymentProvider: String(input.paymentProvider || input.method || '').trim() || null,
+          paymentRef: null,
+          reservedAt: nowIso,
+          expiresAt,
+          confirmedAt: null,
+          releasedAt: null,
+          releaseReason: null
+        };
+
+        // Replace stale/released entry for same orderId if re-attempted while campaign open
+        const prevIdx = state.reservations.findIndex(r => r.orderId === orderId);
+        if (prevIdx >= 0) state.reservations[prevIdx] = reservation;
+        else state.reservations.push(reservation);
+
+        appendAudit('slot_reserved', 'checkout', {
+          orderId,
+          reservationId: reservation.id,
+          city,
+          quartier,
+          normalDeliveryFee
+        });
+        await persistState();
+
+        const updatedStatus = computeStatusLocked();
+        return {
+          eligible: true,
+          status: 'reserved',
+          reservationId: reservation.id,
+          orderId,
+          expiresAt,
+          appliedDeliveryFee: 0,
+          normalDeliveryFee,
+          total: totalFree,
+          standardTotal,
+          campaign: updatedStatus
+        };
+      });
+    },
+
+    async confirmOrder(input = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        sweepExpiredLocked();
+
+        const orderId = String(input.orderId || input.id || input.reference || '').trim();
+        if (!orderId) {
+          const err = new Error('orderId obligatoire.');
+          err.status = 400;
+          throw err;
+        }
+        const city = String(input.city || 'Douala').trim() || 'Douala';
+        const quartier = String(input.quartier || '').trim();
+        const normalDeliveryFee = resolveNormalDeliveryFee({ city, quartier });
+        const subtotal = Math.max(0, Math.round(Number(input.subtotal || 0)));
+        const giftFee = Math.max(0, Math.round(Number(input.giftFee || input.giftPrice || 0)));
+        const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount || input.promoSavings || 0)));
+        const markConfirmed = input.confirmPayment !== false; // false ONLY for unconfirmed WhatsApp pre-orders
+        const nowIso = new Date(getNow()).toISOString();
+
+        const client = getSupabaseClient?.();
+        if (client && supabaseSchemaReady === true && markConfirmed) {
+          const { data: rpcConfirm, error: cErr } = await client.rpc('confirm_free_delivery_slot', {
+            p_campaign_id: CAMPAIGN_ID,
+            p_order_id: orderId,
+            p_payment_provider: String(input.paymentProvider || input.method || '').trim() || null,
+            p_payment_ref: String(input.paymentRef || orderId).trim()
+          });
+          if (!cErr && rpcConfirm) {
+            const okFree = Boolean(rpcConfirm.confirmed);
+            const appliedFee = okFree ? 0 : normalDeliveryFee;
+            const totalComputed = Math.max(0, subtotal - promoDiscount + giftFee + appliedFee);
+            await client.from('orders').upsert({
+              id: orderId,
+              reference: orderId,
+              customer_name: String(input.name || input.customerName || '').trim(),
+              customer_phone: String(input.phone || input.customerPhone || '').trim(),
+              city,
+              quartier,
+              address: String(input.address || '').trim(),
+              notes: String(input.notes || '').trim(),
+              items: Array.isArray(input.items) ? input.items : [],
+              subtotal,
+              normal_delivery_fee: normalDeliveryFee,
+              delivery_fee: appliedFee,
+              promo_free_delivery: okFree,
+              promo_campaign_id: okFree ? CAMPAIGN_ID : null,
+              gift_fee: giftFee,
+              promo_discount: promoDiscount,
+              total: totalComputed,
+              method: String(input.method || '').trim(),
+              payment_provider: String(input.paymentProvider || '').trim(),
+              payment_status: 'complete',
+              payment_ref: String(input.paymentRef || orderId).trim(),
+              status: 'Validé',
+              updated_at: nowIso
+            }, { onConflict: 'id' });
+          }
+        }
+
+        // Check existing order idempotency
+        const existingOrder = state.orders.find(o => o.id === orderId || o.reference === orderId);
+        let reservation = state.reservations.find(r => r.orderId === orderId);
+
+        let promoFreeDelivery = false;
+        let appliedDeliveryFee = normalDeliveryFee;
+        let promoReason = 'not_applied';
+        let idempotent = false;
+        let tamperCorrected = false;
+
+        if (reservation && reservation.status === 'confirmed') {
+          promoFreeDelivery = true;
+          appliedDeliveryFee = 0;
+          promoReason = 'confirmed';
+          idempotent = true;
+        } else {
+          const status = computeStatusLocked();
+          const deadlineMs = new Date(state.campaign.deadlineAt).getTime();
+          const isExpired = Number.isFinite(deadlineMs) ? getNow() > deadlineMs : false;
+
+          if (markConfirmed) {
+            if (reservation && reservation.status === 'reserved') {
+              // Convert held slot to confirmed — still guard strict maxSlots + deadline + enabled!
+              if (!state.campaign.enabled) {
+                promoReason = 'disabled';
+              } else if (isExpired) {
+                promoReason = 'expired';
+              } else if (status.confirmedCount >= status.maxSlots) {
+                promoReason = 'sold_out';
+              } else {
+                reservation.status = 'confirmed';
+                reservation.confirmedAt = nowIso;
+                reservation.paymentProvider = String(input.paymentProvider || input.method || reservation.paymentProvider || '').trim() || null;
+                reservation.paymentRef = String(input.paymentRef || orderId).trim();
+                reservation.appliedDeliveryFee = 0;
+                promoFreeDelivery = true;
+                appliedDeliveryFee = 0;
+                promoReason = 'confirmed';
+                appendAudit('slot_confirmed', input.actor || 'payment-confirm', {
+                  orderId,
+                  reservationId: reservation.id,
+                  confirmedCount: status.confirmedCount + 1
+                });
+              }
+            } else if (status.eligibleNow && status.confirmedCount < status.maxSlots) {
+              // Direct confirmation when slots are still genuinely free
+              reservation = {
+                id: `res_${crypto.randomUUID()}`,
+                campaignId: CAMPAIGN_ID,
+                orderId,
+                idempotencyKey: String(input.idempotencyKey || orderId),
+                status: 'confirmed',
+                customerName: String(input.name || input.customerName || '').trim(),
+                customerPhone: String(input.phone || input.customerPhone || '').trim(),
+                city,
+                quartier,
+                address: String(input.address || '').trim(),
+                subtotal,
+                normalDeliveryFee,
+                appliedDeliveryFee: 0,
+                giftFee,
+                promoDiscount,
+                total: Math.max(0, subtotal - promoDiscount + giftFee),
+                paymentProvider: String(input.paymentProvider || input.method || '').trim() || null,
+                paymentRef: String(input.paymentRef || orderId).trim(),
+                reservedAt: nowIso,
+                expiresAt: nowIso,
+                confirmedAt: nowIso,
+                releasedAt: null,
+                releaseReason: null
+              };
+              state.reservations.push(reservation);
+              promoFreeDelivery = true;
+              appliedDeliveryFee = 0;
+              promoReason = 'confirmed';
+              appendAudit('slot_confirmed_direct', input.actor || 'payment-confirm', {
+                orderId,
+                reservationId: reservation.id,
+                confirmedCount: status.confirmedCount + 1
+              });
+            } else {
+              promoReason = status.status;
+            }
+          } else {
+            // Pending order (e.g. unconfirmed WhatsApp submission): hold a reserved slot if open
+            if (reservation && reservation.status === 'reserved') {
+              promoFreeDelivery = true;
+              appliedDeliveryFee = 0;
+              promoReason = 'reserved_pending';
+            } else if (status.eligibleNow) {
+              reservation = {
+                id: `res_${crypto.randomUUID()}`,
+                campaignId: CAMPAIGN_ID,
+                orderId,
+                idempotencyKey: String(input.idempotencyKey || orderId),
+                status: 'reserved',
+                customerName: String(input.name || input.customerName || '').trim(),
+                customerPhone: String(input.phone || input.customerPhone || '').trim(),
+                city,
+                quartier,
+                address: String(input.address || '').trim(),
+                subtotal,
+                normalDeliveryFee,
+                appliedDeliveryFee: 0,
+                giftFee,
+                promoDiscount,
+                total: Math.max(0, subtotal - promoDiscount + giftFee),
+                paymentProvider: String(input.paymentProvider || input.method || 'whatsapp').trim(),
+                paymentRef: null,
+                reservedAt: nowIso,
+                expiresAt: new Date(getNow() + Math.max(reservationTtlMs, 60 * 60_000)).toISOString(),
+                confirmedAt: null,
+                releasedAt: null,
+                releaseReason: null
+              };
+              state.reservations.push(reservation);
+              promoFreeDelivery = true;
+              appliedDeliveryFee = 0;
+              promoReason = 'reserved_pending';
+              appendAudit('slot_reserved_whatsapp', 'whatsapp-checkout', {
+                orderId,
+                reservationId: reservation.id
+              });
+            } else {
+              promoReason = status.status;
+            }
+          }
+        }
+
+        if (!promoFreeDelivery && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
+          tamperCorrected = true;
+          appendAudit('client_delivery_tamper_rejected', 'order-confirm', {
+            orderId,
+            reason: promoReason,
+            clientDeliveryFee: Number(input.deliveryFee),
+            enforcedDeliveryFee: normalDeliveryFee
+          });
+        }
+
+        const finalTotal = Math.max(0, subtotal - promoDiscount + giftFee + appliedDeliveryFee);
+
+        if (reservation) {
+          reservation.normalDeliveryFee = normalDeliveryFee;
+          reservation.appliedDeliveryFee = appliedDeliveryFee;
+          reservation.total = finalTotal;
+        }
+
+        const orderRecord = {
+          ...(existingOrder || {}),
+          id: orderId,
+          reference: orderId,
+          name: String(input.name || input.customerName || existingOrder?.name || '').trim(),
+          phone: String(input.phone || input.customerPhone || existingOrder?.phone || '').trim(),
+          city: quartier && normalizeLabel(city) === 'douala' ? `Douala · ${quartier}` : city,
+          rawCity: city,
+          quartier,
+          address: String(input.address || existingOrder?.address || '').trim(),
+          notes: String(input.notes || existingOrder?.notes || '').trim(),
+          items: Array.isArray(input.items) ? input.items : (existingOrder?.items || []),
+          subtotal,
+          normalDeliveryFee,
+          delivery: appliedDeliveryFee,
+          deliveryFee: appliedDeliveryFee,
+          promoFreeDelivery,
+          promoCampaignId: promoFreeDelivery ? CAMPAIGN_ID : null,
+          promoReason,
+          giftPrice: giftFee,
+          giftFee,
+          promoSavings: promoDiscount,
+          promoDiscount,
+          total: finalTotal,
+          method: String(input.method || existingOrder?.method || '').trim(),
+          paymentProvider: String(input.paymentProvider || existingOrder?.paymentProvider || '').trim(),
+          paymentStatus: markConfirmed ? 'complete' : (existingOrder?.paymentStatus || 'pending'),
+          status: markConfirmed ? 'Validé' : (existingOrder?.status || 'En attente'),
+          date: existingOrder?.date || nowIso,
+          updatedAt: nowIso
+        };
+
+        if (existingOrder) {
+          Object.assign(existingOrder, orderRecord);
+        } else {
+          state.orders.unshift(orderRecord);
+        }
+
+        await persistState();
+
+        return {
+          ok: true,
+          idempotent,
+          tamperCorrected,
+          promoFreeDelivery,
+          promoReason,
+          order: orderRecord,
+          campaign: computeStatusLocked()
+        };
+      });
+    },
+
+    async releaseSlot({ orderId, reason = 'cancelled', status = 'released', actor = 'checkout' } = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        sweepExpiredLocked();
+
+        const targetId = String(orderId || '').trim();
+        if (!targetId) {
+          return { released: false, reason: 'missing_order_id', campaign: computeStatusLocked() };
+        }
+
+        const validReleaseStatus = ['released', 'failed', 'cancelled'].includes(status) ? status : 'released';
+        const client = getSupabaseClient?.();
+        if (client && supabaseSchemaReady === true) {
+          await client
+            .from('promo_reservations')
+            .update({
+              status: validReleaseStatus,
+              released_at: new Date(getNow()).toISOString(),
+              release_reason: String(reason || validReleaseStatus)
+            })
+            .eq('campaign_id', CAMPAIGN_ID)
+            .eq('order_id', targetId)
+            .eq('status', 'reserved');
+        }
+        const res = state.reservations.find(r => r.orderId === targetId);
+        if (!res) {
+          return { released: false, reason: 'not_found', campaign: computeStatusLocked() };
+        }
+        if (res.status === 'confirmed') {
+          // Only explicit admin release or webhook refund/failed reversal should release, never accidental close
+          return { released: false, reason: 'already_confirmed', campaign: computeStatusLocked() };
+        }
+        if (res.status !== 'reserved') {
+          return { released: false, idempotent: true, status: res.status, campaign: computeStatusLocked() };
+        }
+
+        const nowIso = new Date(getNow()).toISOString();
+        res.status = validReleaseStatus;
+        res.releasedAt = nowIso;
+        res.releaseReason = String(reason || validReleaseStatus);
+
+        const order = state.orders.find(o => o.id === targetId);
+        if (order && order.paymentStatus !== 'complete') {
+          order.status = 'Annulé';
+          order.paymentStatus = validReleaseStatus;
+          order.promoFreeDelivery = false;
+          order.delivery = order.normalDeliveryFee ?? order.delivery;
+          order.deliveryFee = order.normalDeliveryFee ?? order.deliveryFee;
+          order.updatedAt = nowIso;
+        }
+
+        appendAudit(`slot_${validReleaseStatus}`, actor, { orderId: targetId, reason: res.releaseReason });
+        await persistState();
+
+        return {
+          released: true,
+          status: res.status,
+          orderId: targetId,
+          campaign: computeStatusLocked()
+        };
+      });
+    },
+
+    async listOrders() {
+      return withLock(async () => {
+        await ensureLoaded();
+        return state.orders;
+      });
+    }
+  };
+}
