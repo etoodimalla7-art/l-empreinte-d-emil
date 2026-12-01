@@ -52,7 +52,7 @@ try {
 } catch (error) { console.warn('[Supabase] Initialisation indisponible :', error); }
 window.supabaseClient = supabaseClient;
 
-const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.includes('l-empreinte-d-emil-1')))
+const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
   ? ''
   : 'https://l-empreinte-d-emil-1.onrender.com';
 function emilApiUrl(path) {
