@@ -256,6 +256,20 @@ BEGIN
       applied_delivery_fee = 0,
       total = EXCLUDED.total;
 
+  INSERT INTO public.promo_audit_logs (campaign_id, action, actor, details)
+  VALUES (
+    p_campaign_id,
+    'slot_reserved',
+    'checkout-rpc',
+    jsonb_build_object(
+      'orderId', p_order_id,
+      'reservationId', p_reservation_id,
+      'city', p_city,
+      'quartier', p_quartier,
+      'normalDeliveryFee', COALESCE(p_normal_delivery_fee, 0)
+    )
+  );
+
   RETURN jsonb_build_object(
     'eligible', TRUE,
     'status', 'reserved',
@@ -288,6 +302,7 @@ DECLARE
   v_res public.promo_reservations%ROWTYPE;
   v_confirmed INTEGER := 0;
   v_now TIMESTAMPTZ := NOW();
+  v_new_id TEXT;
 BEGIN
   SELECT * INTO v_campaign
   FROM public.promo_campaigns
@@ -298,21 +313,32 @@ BEGIN
     RETURN jsonb_build_object('confirmed', FALSE, 'reason', 'not_found');
   END IF;
 
+  -- Expire stale locks first so slot #10 is never blocked by abandoned holds
+  UPDATE public.promo_reservations
+  SET status = 'expired', released_at = v_now, release_reason = 'ttl_expired'
+  WHERE campaign_id = p_campaign_id
+    AND status = 'reserved'
+    AND expires_at <= v_now;
+
   SELECT * INTO v_res
   FROM public.promo_reservations
   WHERE campaign_id = p_campaign_id AND order_id = p_order_id
   FOR UPDATE;
 
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('confirmed', FALSE, 'reason', 'reservation_missing');
-  END IF;
-
-  IF v_res.status = 'confirmed' THEN
-    RETURN jsonb_build_object('confirmed', TRUE, 'idempotent', TRUE, 'appliedDeliveryFee', 0, 'reservationId', v_res.id);
+  IF FOUND AND v_res.status = 'confirmed' THEN
+    RETURN jsonb_build_object(
+      'confirmed', TRUE,
+      'idempotent', TRUE,
+      'appliedDeliveryFee', 0,
+      'reservationId', v_res.id
+    );
   END IF;
 
   IF NOT v_campaign.enabled OR v_now > v_campaign.deadline_at THEN
-    RETURN jsonb_build_object('confirmed', FALSE, 'reason', CASE WHEN NOT v_campaign.enabled THEN 'disabled' ELSE 'expired' END);
+    RETURN jsonb_build_object(
+      'confirmed', FALSE,
+      'reason', CASE WHEN NOT v_campaign.enabled THEN 'disabled' ELSE 'expired' END
+    );
   END IF;
 
   SELECT COUNT(*) INTO v_confirmed
@@ -320,18 +346,66 @@ BEGIN
   WHERE campaign_id = p_campaign_id AND status = 'confirmed';
 
   IF v_confirmed >= v_campaign.max_slots THEN
-    RETURN jsonb_build_object('confirmed', FALSE, 'reason', 'sold_out');
+    RETURN jsonb_build_object(
+      'confirmed', FALSE,
+      'reason', 'sold_out',
+      'confirmedCount', v_confirmed
+    );
   END IF;
 
-  UPDATE public.promo_reservations
-  SET status = 'confirmed',
-      confirmed_at = v_now,
-      payment_provider = COALESCE(p_payment_provider, payment_provider),
-      payment_ref = COALESCE(p_payment_ref, payment_ref),
-      applied_delivery_fee = 0
-  WHERE id = v_res.id;
+  IF FOUND AND v_res.status IN ('reserved', 'expired', 'released', 'cancelled', 'failed') THEN
+    UPDATE public.promo_reservations
+    SET status = 'confirmed',
+        confirmed_at = v_now,
+        released_at = NULL,
+        release_reason = NULL,
+        payment_provider = COALESCE(p_payment_provider, payment_provider),
+        payment_ref = COALESCE(p_payment_ref, payment_ref),
+        applied_delivery_fee = 0
+    WHERE id = v_res.id;
 
-  RETURN jsonb_build_object('confirmed', TRUE, 'appliedDeliveryFee', 0, 'reservationId', v_res.id, 'confirmedCount', v_confirmed + 1);
+    INSERT INTO public.promo_audit_logs (campaign_id, action, actor, details)
+    VALUES (
+      p_campaign_id,
+      'slot_confirmed',
+      'confirm-rpc',
+      jsonb_build_object('orderId', p_order_id, 'reservationId', v_res.id, 'confirmedCount', v_confirmed + 1)
+    );
+
+    RETURN jsonb_build_object(
+      'confirmed', TRUE,
+      'appliedDeliveryFee', 0,
+      'reservationId', v_res.id,
+      'confirmedCount', v_confirmed + 1
+    );
+  END IF;
+
+  v_new_id := 'res_' || replace(gen_random_uuid()::text, '-', '');
+  INSERT INTO public.promo_reservations (
+    id, campaign_id, order_id, idempotency_key, status,
+    applied_delivery_fee, payment_provider, payment_ref,
+    reserved_at, expires_at, confirmed_at
+  )
+  VALUES (
+    v_new_id, p_campaign_id, p_order_id, p_order_id, 'confirmed',
+    0, p_payment_provider, p_payment_ref,
+    v_now, v_now, v_now
+  );
+
+  INSERT INTO public.promo_audit_logs (campaign_id, action, actor, details)
+  VALUES (
+    p_campaign_id,
+    'slot_confirmed_direct',
+    'confirm-rpc',
+    jsonb_build_object('orderId', p_order_id, 'reservationId', v_new_id, 'confirmedCount', v_confirmed + 1)
+  );
+
+  RETURN jsonb_build_object(
+    'confirmed', TRUE,
+    'appliedDeliveryFee', 0,
+    'reservationId', v_new_id,
+    'confirmedCount', v_confirmed + 1
+  );
 END;
 $$;
 

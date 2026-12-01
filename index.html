@@ -229,6 +229,7 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 /* ===== REVIEWS ===== */
 .reviews-section{padding:76px 0;background:linear-gradient(180deg,var(--noir) 0%,#0E0E0E 100%);border-top:1px solid rgba(201,168,76,.08);border-bottom:1px solid rgba(201,168,76,.08)}
 .reviews-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:22px}
+@media(max-width:640px){.reviews-grid{grid-template-columns:1fr;gap:16px}}
 .review-card{background:#121212;border:1px solid rgba(201,168,76,.18);border-radius:4px;padding:24px 22px;transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease;position:relative;overflow:hidden;display:flex;flex-direction:column}
 .review-card::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
 .review-card:hover{border-color:rgba(201,168,76,.42);transform:translateY(-2px);box-shadow:0 14px 32px rgba(0,0,0,.38)}
@@ -237,6 +238,7 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 .star{font-size:14px;line-height:1}
 .star.filled{color:var(--gold)}
 .star.empty{color:rgba(245,240,232,.14)}
+.review-photo{display:block;width:100%;aspect-ratio:4/3;max-height:220px;object-fit:cover;border-radius:3px;margin:0 0 14px;border:1px solid rgba(201,168,76,.18);background:var(--dark-3)}
 .review-text{font-family:var(--font-display);font-size:16px;font-weight:400;color:var(--light);line-height:1.65;margin-bottom:16px;font-style:italic;letter-spacing:.01em}
 .review-author{display:flex;align-items:center;gap:11px;border-top:1px solid rgba(245,240,232,.07);padding-top:13px;margin-top:auto}
 .review-avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--gold-dark),var(--gold));display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--noir);flex-shrink:0}
@@ -276,6 +278,10 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 body.free-delivery-banner-active{--promo-ribbon-h:30px}
 #free-delivery-banner{display:none;height:30px;background:linear-gradient(90deg,#090909 0%,#14110A 50%,#090909 100%);border-bottom:1px solid rgba(201,168,76,.28);color:var(--gold-light);overflow:hidden;position:relative;align-items:center}
 #free-delivery-banner.is-active{display:flex}
+#free-delivery-banner.is-ended{display:flex;background:#100E0C;border-bottom-color:rgba(201,168,76,.16);color:var(--muted);justify-content:center;padding:0 12px}
+#free-delivery-banner.is-ended .fdb-track{animation:none!important;width:100%;justify-content:center}
+#free-delivery-banner.is-ended .fdb-copy-dup{display:none!important}
+#free-delivery-banner.is-ended .fdb-copy{padding-right:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .fdb-track{display:flex;width:max-content;align-items:center;will-change:transform;animation:emilMarquee 26s linear infinite}
 #free-delivery-banner:hover .fdb-track,#free-delivery-banner:focus-within .fdb-track{animation-play-state:paused}
 .fdb-copy{display:inline-flex;align-items:center;gap:14px;padding-right:42px;font-family:var(--font-body);font-size:10.5px;font-weight:500;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap;color:var(--gold-light);font-variant-numeric:tabular-nums}
@@ -4753,14 +4759,13 @@ const SYNC_CONFIG = {
   autoSync: 30
 };
 
-// Hébergement d’images sans Firebase Storage. Cloudinary unsigned est utilisé
-// par défaut : le nom du cloud et l’upload preset doivent être configurés dans
-// le tableau de bord Cloudinary. Ne jamais mettre une clé secrète côté client.
+// Hébergement d’images sans Firebase Storage : ImgBB passe obligatoirement par
+// le proxy serveur /api/upload (IMGBB_API_KEY côté serveur uniquement).
 const IMAGE_HOSTING_CONFIG = {
   provider: 'imgbb',
   cloudName: 'A_CONFIGURER',
   uploadPreset: 'A_CONFIGURER',
-  imgbbApiKey: 'f9a5d4676da2957c171a035913a5de9a'
+  imgbbApiKey: ''
 };
 
 function loadSyncConfig() { /* Hardcoded */ }
@@ -4788,6 +4793,144 @@ const SHARED_KEYS = [
 
 // Le nœud Firebase des avis est stocké dans l’espace partagé : storedData/reviews.
 // Toutes les lectures et écritures d’avis utilisent ce chemin unique.
+window.__emilReviewSources = window.__emilReviewSources || { firebase: null, supabase: null };
+window.__emilHasRemoteReviews = window.__emilHasRemoteReviews || false;
+window.__emilFailedImages = window.__emilFailedImages || new Set();
+
+window.emilHandleImgError = function(img, originalSrc) {
+  try {
+    const failedUrl = String(originalSrc || img?.getAttribute('data-orig-src') || img?.getAttribute('src') || '').trim();
+    if (failedUrl && !failedUrl.startsWith('data:image/')) {
+      window.__emilFailedImages.add(failedUrl);
+    }
+    if (!img || img.dataset.fallbackApplied === '1') return;
+    img.dataset.fallbackApplied = '1';
+    img.src = window.PRODUCT_IMAGE_FALLBACK || '';
+  } catch (_) {}
+};
+
+function normalizeReviewRecord(review, index = 0) {
+  const r = review && typeof review === 'object' ? review : { comment: String(review ?? '') };
+  const stars = Math.max(1, Math.min(5, Number(r.stars ?? r.rating ?? 5) || 5));
+  const rawComment = String(r.comment ?? r.textFR ?? r.text ?? r.review ?? '').trim();
+  const rawTextFR = String(r.textFR ?? r.comment ?? r.text ?? r.review ?? '').trim();
+  const rawTextEN = String(r.textEN ?? '').trim();
+  const statusVal = String(r.status ?? r.state ?? r.moderationStatus ?? '').trim().toLowerCase();
+  const isPend = r.approved === false || r.pending === true || ['pending','waiting','en attente','en_attente','awaiting','rejected','refused','draft'].includes(statusVal);
+  return {
+    ...r,
+    id: String(r.id || r.review_id || ('rev_' + index)),
+    name: String(r.name || r.authorName || r.author_name || 'Client'),
+    authorName: String(r.authorName || r.author_name || r.name || 'Client'),
+    productId: (r.productId && r.productId !== 'general') ? String(r.productId) : ((r.product_id && r.product_id !== 'general') ? String(r.product_id) : ''),
+    stars,
+    rating: stars,
+    textFR: rawTextFR,
+    textEN: rawTextEN,
+    comment: rawComment || rawTextFR,
+    imageUrl: String(r.imageUrl || r.image_url || r.photoUrl || r.photo_url || ''),
+    photoUrl: String(r.photoUrl || r.photo_url || r.imageUrl || r.image_url || ''),
+    date: r.date || r.created_at || r.createdAt || '',
+    created_at: r.created_at || r.createdAt || r.date || '',
+    status: statusVal || (isPend ? 'pending' : 'approved'),
+    approved: !isPend,
+    pending: isPend,
+    verified: Boolean(r.verified),
+    verifiedOrderId: r.verifiedOrderId || r.order_id || null
+  };
+}
+
+function reviewDedupeKey(r) {
+  const author = String(r.name || r.authorName || '').trim().toLowerCase();
+  const text = String(r.comment || r.textFR || r.textEN || '').trim().toLowerCase().slice(0, 80);
+  return `${author}|${text}`;
+}
+
+window.isGenuineVerifiedReview = function(r) {
+  if (!r || typeof r !== 'object') return false;
+  if (r.verifiedOrderId) return true;
+  if (!r.verified || r.verifiedBy === 'admin_blind') return false;
+  const localOrders = Array.isArray(window.orders) ? window.orders : (typeof orders !== 'undefined' && Array.isArray(orders) ? orders : []);
+  const author = String(r.name || r.authorName || '').trim().toLowerCase();
+  if (localOrders.some(o => (o.paymentStatus === 'complete' || o.status === 'Validé') && String(o.name || '').trim().toLowerCase() === author)) {
+    return true;
+  }
+  return Boolean(r.verified === true && r.verifiedSource !== 'blind');
+};
+
+window.reconcileReviews = function(source, incomingValue) {
+  const incoming = reviewRows(incomingValue).map((r, i) => normalizeReviewRecord(r, i));
+  window.__emilReviewSources[source] = incoming;
+
+  const existingRaw = Array.isArray(window.reviews) && window.reviews.length
+    ? window.reviews
+    : (typeof reviews !== 'undefined' && Array.isArray(reviews) ? reviews : []);
+  const defaultIds = new Set((typeof DEFAULT_REVIEWS !== 'undefined' ? DEFAULT_REVIEWS : []).map(r => String(r.id)));
+  const existingNonDefault = existingRaw
+    .map((r, i) => normalizeReviewRecord(r, i))
+    .filter(r => !defaultIds.has(String(r.id)) || window.__emilHasRemoteReviews);
+
+  // Critical data protection rule: empty remote response or failed Supabase must NEVER wipe valid Firebase/existing reviews.
+  if (!incoming.length && existingNonDefault.length) {
+    return existingNonDefault;
+  }
+
+  if (incoming.length) {
+    window.__emilHasRemoteReviews = true;
+  }
+
+  const fbRows = Array.isArray(window.__emilReviewSources.firebase) ? window.__emilReviewSources.firebase : [];
+  const sbRows = Array.isArray(window.__emilReviewSources.supabase) ? window.__emilReviewSources.supabase : [];
+  const combinedSource = fbRows.length || sbRows.length ? [...fbRows, ...sbRows] : [...existingNonDefault, ...incoming];
+
+  const byId = new Map();
+  const seenContent = new Map();
+  for (const item of combinedSource) {
+    const idKey = String(item.id);
+    const contentKey = reviewDedupeKey(item);
+    const prevById = byId.get(idKey);
+    if (prevById) {
+      // Preserve verified metadata and latest moderation status cleanly
+      const merged = {
+        ...item,
+        ...prevById,
+        status: (item.status && prevById.status === 'pending' && item.status === 'approved') ? 'approved' : (prevById.status || item.status),
+        approved: (item.status === 'approved' || prevById.approved !== false),
+        pending: prevById.pending && item.status !== 'approved',
+        imageUrl: prevById.imageUrl || item.imageUrl || '',
+        photoUrl: prevById.photoUrl || item.photoUrl || '',
+        verified: Boolean(prevById.verified || item.verified),
+        verifiedOrderId: prevById.verifiedOrderId || item.verifiedOrderId || null
+      };
+      byId.set(idKey, merged);
+      seenContent.set(contentKey, idKey);
+      continue;
+    }
+    if (contentKey !== '|' && seenContent.has(contentKey)) {
+      continue;
+    }
+    byId.set(idKey, item);
+    if (contentKey !== '|') seenContent.set(contentKey, idKey);
+  }
+
+  const mergedList = [...byId.values()];
+  if (!mergedList.length && !window.__emilHasRemoteReviews) {
+    return existingRaw;
+  }
+
+  reviews = mergedList;
+  pendingReviews = mergedList.filter(reviewIsPending);
+  window.reviews = reviews;
+  window.pendingReviews = pendingReviews;
+  try { cacheSet('reviews', mergedList); } catch (_) {}
+
+  if (typeof window.updatePendingReviewBadge === 'function') window.updatePendingReviewBadge();
+  if (typeof renderHomeReviews === 'function') renderHomeReviews();
+  if (typeof renderReviewsPage === 'function' && currentPage === 'reviews') renderReviewsPage();
+  if (typeof adminLoggedIn !== 'undefined' && adminLoggedIn && typeof renderAdminReviews === 'function') renderAdminReviews();
+  return mergedList;
+};
+
 function reviewRows(value) {
   const source = Array.isArray(value) ? value.filter(Boolean) : (value ? Object.values(value) : []);
   return source
@@ -4799,30 +4942,10 @@ function escapeReviewHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 }
 
-// Mode diagnostic volontairement sans filtre : tout avis reçu à la racine est rendu.
 function renderReviewsDirect(data) {
-  const reviewsArray = Array.isArray(data) ? data.filter(Boolean) : (data ? Object.values(data) : []);
-  console.log("Données brutes Firebase:", data);
-  console.log("Avis convertis:", reviewsArray);
-  const container = document.getElementById('reviews-container');
-  if (!container) return reviewsArray;
-  if (!reviewsArray.length) {
-    container.innerHTML = '<p>Aucun avis pour le moment.</p>';
-    return reviewsArray;
-  }
-  container.innerHTML = reviewsArray.map((review, index) => {
-    const r = review && typeof review === 'object' ? review : { comment: String(review ?? '') };
-    const text = r.comment || r.text || r.textFR || r.textEN || '';
-    const name = r.name || r.authorName || 'Client Anonyme';
-    const rating = Math.max(0, Math.min(5, Number(r.stars ?? r.rating) || 0));
-    const stars = rating ? '★'.repeat(rating) + '☆'.repeat(5 - rating) : '';
-    return `<div class="review-card" data-review-id="${escapeReviewHTML(r.id || index)}">
-      ${stars ? `<div class="review-stars" aria-label="${rating} étoiles">${stars}</div>` : ''}
-      <p class="review-text">"${escapeReviewHTML(text)}"</p>
-      <p class="review-author">- ${escapeReviewHTML(name)}</p>
-    </div>`;
-  }).join('');
-  return reviewsArray;
+  if (data) window.reconcileReviews('firebase', data);
+  if (typeof renderHomeReviews === 'function') renderHomeReviews();
+  return Array.isArray(window.reviews) ? window.reviews : [];
 }
 
 function reviewStatus(review) {
@@ -4985,8 +5108,6 @@ function initFirebase() {
         const reviewsArray = Array.isArray(rawData)
           ? rawData.filter(Boolean)
           : (rawData && typeof rawData === 'object' ? Object.values(rawData).filter(Boolean) : []);
-        console.log('Données brutes Firebase:', rawData);
-        console.log('Avis convertis:', reviewsArray);
         window.__rawFirebaseReviews = rawData;
         if (typeof window.reconcileReviews === 'function') {
           window.reconcileReviews('firebase', reviewsArray);
@@ -5013,7 +5134,7 @@ function initFirebase() {
 function handleKeyUpdate(key, value) {
   if (key === 'ft_' && typeof value === 'object') {
     Object.entries(value).forEach(([ftKey, ftVal]) => cacheSet(ftKey, ftVal));
-  } else {
+  } else if (key !== 'reviews') {
     cacheSet(key, value);
   }
   
@@ -5022,10 +5143,14 @@ function handleKeyUpdate(key, value) {
   else if (key === 'products') products = value;
   else if (key === 'settings') settings = value;
   else if (key === 'reviews') {
-    reviews = reviewRows(value);
-    pendingReviews = reviews.filter(reviewIsPending);
-    window.reviews = reviews;
-    window.pendingReviews = pendingReviews;
+    if (typeof window.reconcileReviews === 'function') {
+      window.reconcileReviews('firebase', value);
+    } else {
+      reviews = reviewRows(value);
+      pendingReviews = reviews.filter(reviewIsPending);
+      window.reviews = reviews;
+      window.pendingReviews = pendingReviews;
+    }
   }
   else if (key === 'orders') orders = value;
   else if (key === 'deliveryFees') deliveryFees = value;
@@ -5840,11 +5965,16 @@ function sanitizeData() {
 function getProductDisplayImage(product) {
   if (!product || typeof product !== 'object') return '';
   const toList = value => Array.isArray(value) ? value : (value && typeof value === 'object' ? Object.values(value) : []);
+  const failed = window.__emilFailedImages || new Set();
   const candidates = [product.image, product.imageUrl, product.img, product.image_url,
     product.supabaseStorageUrl, product.supabase_storage_url, product.storageUrl,
     product.storage_url, product.publicUrl, product.public_url,
     ...toList(product.images), ...toList(product.imgs)];
-  return candidates.find(value => typeof value === 'string' && value.trim()) || '';
+  return candidates.find(value => {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    return Boolean(trimmed) && !failed.has(trimmed);
+  }) || '';
 }
 
 // Fallback inline : il est disponible même lorsque le réseau, Cloudinary,
@@ -5861,10 +5991,10 @@ function renderProductCard(p, cardIndex = 99) {
   const idxNum = Number(cardIndex);
   const isPriority = Number.isFinite(idxNum) && idxNum >= 0 && idxNum < 4;
   return `
-    <div class="product-card" onclick="openProduct('${p.id}')">
+    <div class="product-card" onclick="openProduct('${esc(p.id)}')">
       ${p.type==='bundle'?`<div class="product-badge bundle">${t('bundle_badge')}</div>`:isNew?`<div class="product-badge">${t('new_badge')}</div>`:''}
       <div class="product-img">
-        <img src="${esc(firstImg)}" alt="${esc(prodName(p))}" class="product-card-img prod-img-tag" loading="${isPriority?'eager':'lazy'}" fetchpriority="${isPriority?'high':'auto'}" referrerpolicy="no-referrer" decoding="async" onerror="if(this.dataset.fallbackApplied){return;}this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK||'${PRODUCT_IMAGE_FALLBACK}'">
+        <img src="${esc(firstImg)}" data-orig-src="${esc(firstImg)}" alt="${esc(prodName(p))}" class="product-card-img prod-img-tag" loading="${isPriority?'eager':'lazy'}" fetchpriority="${isPriority?'high':'auto'}" referrerpolicy="no-referrer" decoding="async" onerror="emilHandleImgError(this)">
       </div>
       <div class="product-info">
         <div class="product-cat">${cat?catName(cat):''}</div>
@@ -5872,8 +6002,8 @@ function renderProductCard(p, cardIndex = 99) {
         <div class="product-desc">${prodDesc(p)}</div>
         <div class="product-price">${fmt(p.price || 0)}</div>
         <div class="product-card-actions">
-          <button class="btn-add-cart" onclick="event.stopPropagation();addToCart('${p.id}')">${t('add_cart')}</button>
-          <button class="btn-view" onclick="event.stopPropagation();openProduct('${p.id}')">${t('view_product')}</button>
+          <button class="btn-add-cart" onclick="event.stopPropagation();addToCart('${esc(p.id)}')">${t('add_cart')}</button>
+          <button class="btn-view" onclick="event.stopPropagation();openProduct('${esc(p.id)}')">${t('view_product')}</button>
         </div>
       </div>
     </div>`;
@@ -6159,17 +6289,18 @@ function openProduct(id) {
   pmQty = 1;
   document.getElementById('pm-title').textContent = prodName(p);
 
+  const failed = window.__emilFailedImages || new Set();
   const rawImgs = Array.isArray(p.imgs) ? p.imgs : (p.imgs && typeof p.imgs === 'object' ? Object.values(p.imgs) : []);
   const rawImages = Array.isArray(p.images) ? p.images : (p.images && typeof p.images === 'object' ? Object.values(p.images) : []);
   const primaryImg = getProductDisplayImage(p);
-  const imgs = [...new Set([primaryImg, ...rawImages, ...rawImgs].filter(Boolean))];
+  const imgs = [...new Set([primaryImg, ...rawImages, ...rawImgs].filter(u => typeof u === 'string' && u.trim() && !failed.has(u.trim())))];
   const mainImgHTML = imgs.length
-    ? `<img src="${esc(imgs[0])}" id="pm-main-img" alt="${esc(prodName(p))}" referrerpolicy="no-referrer" loading="eager" decoding="async" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">`
-    : `<span id="pm-main-img" class="product-image-skeleton" aria-label="Image indisponible"></span>`;
+    ? `<img src="${esc(imgs[0])}" data-orig-src="${esc(imgs[0])}" id="pm-main-img" alt="${esc(prodName(p))}" referrerpolicy="no-referrer" loading="eager" decoding="async" onerror="emilHandleImgError(this)">`
+    : `<img src="${PRODUCT_IMAGE_FALLBACK}" id="pm-main-img" alt="${esc(prodName(p))}">`;
 
   const thumbsHTML = imgs.length > 1 ? `
     <div class="product-thumbs">
-      ${imgs.map((img,i)=>`<div class="product-thumb-item ${i===0?'active':''}" onclick="switchImg('${esc(img)}',this)"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;"></div>`).join('')}
+      ${imgs.map((img,i)=>`<div class="product-thumb-item ${i===0?'active':''}" onclick="switchImg('${esc(img)}',this)"><img src="${esc(img)}" data-orig-src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)"></div>`).join('')}
     </div>` : '';
 
   const asList = value => {
@@ -6392,12 +6523,21 @@ function changeQty(id, d, size, color, volume) {
 
 window.__emilFreeDeliveryPromo = window.__emilFreeDeliveryPromo || null;
 
-function isFreeDeliveryPromoActive() {
+window.__emilCurrentReservationOrderId = window.__emilCurrentReservationOrderId || null;
+window.__emilOrderSubmitted = false;
+window.__emilActiveReservation = null;
+window.__emilReservationPromise = null;
+
+function isFreeDeliveryPromoActive(forCheckout = false) {
   const s = window.__emilFreeDeliveryPromo;
-  if (!s || s.enabled === false || !s.eligibleNow || s.status !== 'active') return false;
-  if (Number(s.remainingSlots ?? 0) <= 0) return false;
+  if (!s || s.enabled === false) return false;
   const deadlineMs = Date.parse(s.deadlineAt || '2027-01-02T23:59:59+01:00');
   if (Number.isFinite(deadlineMs) && Date.now() > deadlineMs) return false;
+  if (forCheckout && window.__emilActiveReservation && window.__emilActiveReservation.orderId === window.__emilCurrentReservationOrderId && window.__emilActiveReservation.freeDelivery === true && Number(s.confirmedCount || 0) < Number(s.maxSlots || 10)) {
+    return true;
+  }
+  if (!s.eligibleNow || s.status !== 'active') return false;
+  if (Number(s.remainingSlots ?? 0) <= 0) return false;
   return true;
 }
 window.isFreeDeliveryPromoActive = isFreeDeliveryPromoActive;
@@ -6408,22 +6548,35 @@ function updateFreeDeliveryBanner() {
   const dupEl = document.getElementById('free-delivery-banner-text-dup');
   if (!banner || !txtEl) return;
   const s = window.__emilFreeDeliveryPromo;
-  const active = isFreeDeliveryPromoActive();
-  if (!active || !s) {
-    banner.classList.remove('is-active');
-    document.body.classList.remove('free-delivery-banner-active');
-    txtEl.innerHTML = '';
-    if (dupEl) dupEl.innerHTML = '';
+  const active = isFreeDeliveryPromoActive(false);
+  if (active && s) {
+    const rem = Math.max(0, Number(s.remainingSlots ?? (Number(s.maxSlots || 10) - Number(s.confirmedCount || 0) - Number(s.reservedCount || 0))));
+    const copy = (typeof lang === 'undefined' || lang === 'fr')
+      ? `LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ${s.maxSlots || 10} PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ${rem} PLACE${rem > 1 ? 'S' : ''} DISPONIBLE${rem > 1 ? 'S' : ''} JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN`
+      : `FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ${s.maxSlots || 10} CONFIRMED ORDERS · ONLY ${rem} SLOT${rem > 1 ? 'S' : ''} LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON`;
+    txtEl.innerHTML = copy;
+    if (dupEl) dupEl.innerHTML = copy;
+    banner.classList.remove('is-ended');
+    banner.classList.add('is-active');
+    document.body.classList.add('free-delivery-banner-active');
     return;
   }
-  const rem = Math.max(0, Number(s.remainingSlots ?? (Number(s.maxSlots || 10) - Number(s.confirmedCount || 0) - Number(s.reservedCount || 0))));
-  const copy = (typeof lang === 'undefined' || lang === 'fr')
-    ? `LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ${s.maxSlots || 10} PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ${rem} PLACE${rem > 1 ? 'S' : ''} DISPONIBLE${rem > 1 ? 'S' : ''} JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN`
-    : `FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ${s.maxSlots || 10} CONFIRMED ORDERS · ONLY ${rem} SLOT${rem > 1 ? 'S' : ''} LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON`;
-  txtEl.innerHTML = copy;
-  if (dupEl) dupEl.innerHTML = copy;
-  banner.classList.add('is-active');
-  document.body.classList.add('free-delivery-banner-active');
+  if (s && s.enabled !== false && (s.status === 'sold_out' || s.status === 'held_full')) {
+    const maxSlots = Number(s.maxSlots || 10);
+    const endedCopy = (typeof lang === 'undefined' || lang === 'fr')
+      ? `OFFRE LIVRAISON OFFERTE TERMINÉE · LES ${maxSlots} PLACES ONT ÉTÉ ATTRIBUÉES · TARIFS STANDARDS EN VIGUEUR`
+      : `FREE DELIVERY CAMPAIGN ENDED · ALL ${maxSlots} SLOTS CLAIMED · STANDARD DELIVERY RATES APPLY`;
+    txtEl.textContent = endedCopy;
+    if (dupEl) dupEl.textContent = '';
+    banner.classList.remove('is-active');
+    banner.classList.add('is-ended');
+    document.body.classList.add('free-delivery-banner-active');
+    return;
+  }
+  banner.classList.remove('is-active', 'is-ended');
+  document.body.classList.remove('free-delivery-banner-active');
+  txtEl.innerHTML = '';
+  if (dupEl) dupEl.innerHTML = '';
 }
 window.updateFreeDeliveryBanner = updateFreeDeliveryBanner;
 
@@ -6518,18 +6671,18 @@ function renderCart() {
 	    const variantStr = [item.size, item.color, item.volume].filter(Boolean).join(' / ');
 	    return `
 	      <div class="cart-item">
-        <div class="cart-item-img">${firstImg?`<img src="${esc(firstImg)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
+        <div class="cart-item-img">${firstImg?`<img src="${esc(firstImg)}" data-orig-src="${esc(firstImg)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
 	        <div class="cart-item-body">
-	          <div class="cart-item-name">${prodName(p)}</div>
+	          <div class="cart-item-name">${esc(prodName(p))}</div>
 	          <div class="cart-item-type">
-	            ${variantStr ? `<span style="color:var(--gold)">${variantStr}</span> · ` : ''}
+	            ${variantStr ? `<span style="color:var(--gold)">${esc(variantStr)}</span> · ` : ''}
 	            ${p.type==='bundle'?t('bundle_badge'):(lang==='fr'?'Produit':'Product')}
 	          </div>
 	          <div class="cart-item-controls">
-	            <button class="qty-btn" onclick="changeQty('${p.id}',-1,'${item.size||''}','${item.color||''}','${item.volume||''}')">−</button>
+	            <button class="qty-btn" onclick="changeQty('${esc(p.id)}',-1,'${esc(item.size||'')}','${esc(item.color||'')}','${esc(item.volume||'')}')">−</button>
 	            <span class="qty-num">${item.qty}</span>
-	            <button class="qty-btn" onclick="changeQty('${p.id}',1,'${item.size||''}','${item.color||''}','${item.volume||''}')">+</button>
-	            <button class="cart-item-remove" onclick="removeFromCart('${p.id}','${item.size || ''}','${item.color || ''}','${item.volume||''}')">🗑</button>
+	            <button class="qty-btn" onclick="changeQty('${esc(p.id)}',1,'${esc(item.size||'')}','${esc(item.color||'')}','${esc(item.volume||'')}')">+</button>
+	            <button class="cart-item-remove" onclick="removeFromCart('${esc(p.id)}','${esc(item.size || '')}','${esc(item.color || '')}','${esc(item.volume||'')}')">🗑</button>
 	          </div>
 	        </div>
 	        <div class="cart-item-price">${fmt(sub)}</div>
@@ -6722,6 +6875,9 @@ function onCityChange() {
     qGroup.style.display = 'none';
   }
   updateDeliveryFee();
+  if (document.getElementById('checkout-modal')?.classList.contains('open') && typeof reserveCheckoutPromoSlot === 'function') {
+    reserveCheckoutPromoSlot({ city });
+  }
 }
 
 function populateQuartiersSelect() {
@@ -6734,9 +6890,9 @@ function populateQuartiersSelect() {
     const qs = quartiers.filter(q=>q.zone===z);
     if (!qs.length) return;
     const zLabel = lang==='fr' ? `Zone ${z}` : `Zone ${z}`;
-    html += `<optgroup label="📍 ${zLabel} — ${qs[0].fee.toLocaleString('fr-FR')} FCFA">`;
+    html += `<optgroup label="📍 ${esc(zLabel)} — ${qs[0].fee.toLocaleString('fr-FR')} FCFA">`;
     qs.forEach(q => {
-      html += `<option value="${q.name}" data-fee="${q.fee}" data-zone="${q.zone}" data-dist="${q.distKm}">${q.name} (${q.distKm} km)</option>`;
+      html += `<option value="${esc(q.name)}" data-fee="${Number(q.fee||0)}" data-zone="${esc(q.zone)}" data-dist="${Number(q.distKm||0)}">${esc(q.name)} (${Number(q.distKm||0)} km)</option>`;
     });
     html += '</optgroup>';
   });
@@ -6757,7 +6913,7 @@ function updateDeliveryFee() {
       zone = opt?.getAttribute('data-zone') || 'A';
       const zoneInfo = ZONE_INFO[lang]?.[zone] || '';
       const infoEl = document.getElementById('quartier-info');
-      const freeActive = isFreeDeliveryPromoActive();
+      const freeActive = isFreeDeliveryPromoActive(true);
       if (infoEl) {
         infoEl.textContent = freeActive
           ? `🗺️ ${zoneInfo} · ${lang==='fr'?'Tarif normal':'Regular fee'}: ${normalFee.toLocaleString('fr-FR')} FCFA → ${lang==='fr'?'Livraison offerte (0 FCFA)':'Free delivery (0 FCFA)'}`
@@ -6768,7 +6924,7 @@ function updateDeliveryFee() {
     normalFee = getDeliveryFee(city);
   }
 
-  const freeActive = isFreeDeliveryPromoActive();
+  const freeActive = isFreeDeliveryPromoActive(true);
   const activeFee = freeActive ? 0 : normalFee;
   window.__emilCheckoutNormalDelivery = normalFee;
   window.__emilCheckoutDeliveryFee = activeFee;
@@ -6796,8 +6952,8 @@ function updateDeliveryFee() {
     if (freeActive) {
       const rem = Math.max(0, Number(window.__emilFreeDeliveryPromo?.remainingSlots || 0));
       coDelNote.textContent = lang === 'fr'
-        ? `Livraison offerte — Offre spéciale (${rem} place${rem > 1 ? 's' : ''} restante${rem > 1 ? 's' : ''})`
-        : `Free delivery — Special offer (${rem} slot${rem > 1 ? 's' : ''} left)`;
+        ? (rem > 0 ? `Livraison offerte — Offre spéciale (${rem} place${rem > 1 ? 's' : ''} restante${rem > 1 ? 's' : ''})` : 'Livraison offerte — Place réservée pour votre commande')
+        : (rem > 0 ? `Free delivery — Special offer (${rem} slot${rem > 1 ? 's' : ''} left)` : 'Free delivery — Slot reserved for your order');
       coDelNote.style.display = 'block';
     } else {
       coDelNote.textContent = '';
@@ -6807,9 +6963,95 @@ function updateDeliveryFee() {
   if (coTot) coTot.textContent = fmt(total);
 }
 
+async function reserveCheckoutPromoSlot(extra = {}) {
+  const orderId = window.__emilCurrentReservationOrderId || ('EMIL-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase());
+  window.__emilCurrentReservationOrderId = orderId;
+  const city = extra.city || document.getElementById('c-city')?.value || 'Douala';
+  const quartier = extra.quartier !== undefined ? extra.quartier : (city === 'Douala' ? (document.getElementById('c-quartier')?.value || '') : '');
+  const totals = calcCartTotals(city);
+  const giftFee = extra.giftFee !== undefined ? Number(extra.giftFee || 0) : ((typeof giftSelected !== 'undefined' && giftSelected && typeof giftSettings !== 'undefined') ? Number(giftSettings.price || 0) : 0);
+  const promoCode = document.getElementById('promo-code')?.value || '';
+  const promoDiscount = extra.promoDiscount !== undefined ? Number(extra.promoDiscount || 0) : (typeof promoDiscountFor === 'function' ? promoDiscountFor(promoCode, totals.subtotal) : 0);
+
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(emilApiUrl('/api/promo/free-delivery/reserve'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          orderId,
+          idempotencyKey: orderId,
+          name: extra.name || document.getElementById('c-name')?.value.trim() || '',
+          phone: extra.phone || (typeof window.getFullPhone === 'function' ? window.getFullPhone() : document.getElementById('c-phone')?.value || '').replace(/\s/g, ''),
+          city,
+          quartier,
+          address: extra.address || document.getElementById('c-address')?.value.trim() || '',
+          subtotal: extra.subtotal !== undefined ? Number(extra.subtotal || 0) : Number(totals.subtotal || 0),
+          giftFee,
+          promoDiscount,
+          deliveryFee: window.__emilCheckoutDeliveryFee
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && data.ok) {
+        if (data.campaign) window.__emilFreeDeliveryPromo = data.campaign;
+        window.__emilActiveReservation = {
+          orderId,
+          freeDelivery: Boolean(data.freeDelivery),
+          deliveryFee: Number(data.deliveryFee ?? 0),
+          normalDeliveryFee: Number(data.normalDeliveryFee ?? 0)
+        };
+        if (typeof data.normalDeliveryFee === 'number') window.__emilCheckoutNormalDelivery = data.normalDeliveryFee;
+        if (typeof data.deliveryFee === 'number') window.__emilCheckoutDeliveryFee = data.deliveryFee;
+        updateFreeDeliveryBanner();
+        updateDeliveryFee();
+      }
+      return data;
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  window.__emilReservationPromise = reqPromise;
+  return reqPromise;
+}
+window.reserveCheckoutPromoSlot = reserveCheckoutPromoSlot;
+
+async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
+  const orderId = window.__emilCurrentReservationOrderId;
+  window.__emilActiveReservation = null;
+  if (!orderId || window.__emilOrderSubmitted) {
+    window.__emilCurrentReservationOrderId = null;
+    return null;
+  }
+  window.__emilCurrentReservationOrderId = null;
+  try {
+    const res = await fetch(emilApiUrl('/api/promo/free-delivery/release'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ orderId, reason })
+    });
+    const data = await res.json().catch(() => null);
+    if (data && data.campaign) {
+      window.__emilFreeDeliveryPromo = data.campaign;
+      updateFreeDeliveryBanner();
+    } else {
+      refreshFreeDeliveryPromo();
+    }
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+window.releaseCheckoutPromoSlot = releaseCheckoutPromoSlot;
+
 function openCheckout() {
   if (!cart.length) return;
   closeCart();
+
+  window.__emilOrderSubmitted = false;
+  window.__emilActiveReservation = null;
+  window.__emilCurrentReservationOrderId = 'EMIL-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
 
   // Build summary
   let sum = `<h4>${lang==='fr'?'Récapitulatif':'Summary'}</h4>`;
@@ -6820,15 +7062,15 @@ function openCheckout() {
     sum += `
       <div class="checkout-item-row" style="flex-direction:column;align-items:flex-start;gap:2px">
         <div style="display:flex;justify-content:space-between;width:100%">
-          <strong>${prodName(p)} × ${item.qty}</strong>
+          <strong>${esc(prodName(p))} × ${item.qty}</strong>
           <span>${fmt(itemPrice * item.qty)}</span>
         </div>
-        ${variantStr ? `<div style="font-size:10px;color:var(--gold)">${variantStr}</div>` : ''}
+        ${variantStr ? `<div style="font-size:10px;color:var(--gold)">${esc(variantStr)}</div>` : ''}
       </div>`;
   });
   document.getElementById('checkout-summary').innerHTML = sum;
 
-  document.getElementById('delivery-note').textContent = isFreeDeliveryPromoActive()
+  document.getElementById('delivery-note').textContent = isFreeDeliveryPromoActive(true)
     ? (lang==='fr'
       ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
       : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.')
@@ -6846,19 +7088,24 @@ function openCheckout() {
     { city:'Douala', fee:500, label: lang==='fr'?'Douala (selon quartier)':'Douala (by neighbourhood)' },
     ...deliveryFees.filter(r=>r.city!=='Douala').map(r=>({ city:r.city, fee:r.fee, label:`${r.city} (${fmt(r.fee)})` }))
   ];
-  sel.innerHTML = doualaFirst.map(r=>`<option value="${r.city}">${r.label}</option>`).join('');
+  sel.innerHTML = doualaFirst.map(r=>`<option value="${esc(r.city)}">${esc(r.label)}</option>`).join('');
 
   // Show quartier selector for Douala (default)
   document.getElementById('quartier-group').style.display = 'block';
   populateQuartiersSelect();
 
   updateDeliveryFee();
-  refreshFreeDeliveryPromo().then(() => {
+  refreshFreeDeliveryPromo().then(async () => {
+    await reserveCheckoutPromoSlot({});
     const noteEl = document.getElementById('delivery-note');
-    if (noteEl && isFreeDeliveryPromoActive()) {
-      noteEl.textContent = lang==='fr'
-        ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
-        : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.';
+    if (noteEl) {
+      noteEl.textContent = isFreeDeliveryPromoActive(true)
+        ? (lang==='fr'
+          ? '✨ Livraison OFFERTE (0 FCFA) sur cette commande (offre limitée aux 10 premières commandes confirmées). Sélectionnez tout de même votre ville et quartier pour l’expédition.'
+          : '✨ FREE DELIVERY (0 FCFA) applied to this order (first 10 confirmed orders). Please still select your city and neighbourhood for dispatch.')
+        : (lang==='fr'
+          ? '📍 Livraison à Douala dès 500 FCFA selon votre quartier · Autres villes à partir de 1500 FCFA'
+          : '📍 Delivery in Douala from 500 FCFA by neighbourhood · Other cities from 1500 FCFA');
     }
     updateDeliveryFee();
   });
@@ -7051,24 +7298,24 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
 	    let bundle = '';
 	    if (p.type==='bundle' && p.bundleItems?.length) {
 	      bundle = `<div style="font-size:11px;color:#888;margin-top:4px;padding-left:10px">
-	        📦 ${lang==='fr'?'Contenu':'Contents'}: ${p.bundleItems.join(', ')}
+	        📦 ${lang==='fr'?'Contenu':'Contents'}: ${p.bundleItems.map(bi => esc(bi)).join(', ')}
 	      </div>`;
 	    }
 	    const variants = [];
 	    if (item.size) variants.push(`${lang==='fr'?'Taille':'Size'}: ${item.size}`);
 	    if (item.color) variants.push(`${lang==='fr'?'Couleur':'Color'}: ${item.color}`);
 	    if (item.volume) variants.push(`${lang==='fr'?'Contenance':'Volume'}: ${item.volume}`);
-	    const variantStr = variants.length > 0 ? `<div style="font-size:11px;color:var(--gold);margin-top:2px">${variants.join(' - ')}</div>` : '';
+	    const variantStr = variants.length > 0 ? `<div style="font-size:11px;color:var(--gold);margin-top:2px">${esc(variants.join(' - '))}</div>` : '';
 
 	    const itemPrice = item.price !== undefined ? item.price : p.price;
 	    return `
 	      <tr>
 	        <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;font-size:13px">
-	          ${prodName(p)}${variantStr}${bundle}
+	          ${esc(prodName(p))}${variantStr}${bundle}
 	        </td>
-        <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;text-align:center;font-size:12px;color:#666">${item.qty}</td>
+        <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;text-align:center;font-size:12px;color:#666">${Number(item.qty || 0)}</td>
         <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:13px;font-weight:500">${fmt(itemPrice || 0)}</td>
-        <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:13px;color:#9A7530;font-weight:600">${fmt(itemPrice * item.qty)}</td>
+        <td style="padding:8px 6px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:13px;color:#9A7530;font-weight:600">${fmt((itemPrice || 0) * (item.qty || 0))}</td>
       </tr>`;
   }).join('');
 
@@ -7077,7 +7324,7 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${lang==='fr'?'Reçu':'Receipt'} ${orderId} — L'EMPREINTE D'EMIL</title>
+<title>${lang==='fr'?'Reçu':'Receipt'} ${esc(orderId)} — L'EMPREINTE D'EMIL</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Georgia',serif;background:#f8f4ed;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
@@ -7122,9 +7369,9 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
       <div class="brand-sub">Douala, Cameroun · Boutique de Luxe</div>
     </div>
     <div class="receipt-meta">
-      <strong>${lang==='fr'?'REÇU':'RECEIPT'} #${orderId}</strong>
-      <div>${dateStr}</div>
-      <div>${timeStr}</div>
+      <strong>${lang==='fr'?'REÇU':'RECEIPT'} #${esc(orderId)}</strong>
+      <div>${esc(dateStr)}</div>
+      <div>${esc(timeStr)}</div>
     </div>
   </div>
   <div class="gold-bar"></div>
@@ -7150,8 +7397,8 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
 	        <span>${fmt(subtotal)}</span>
 	      </div>
       <div class="fee-row">
-        <span>${lang==='fr'?'Frais de livraison':'Delivery fee'} (${city})</span>
-        <span>${fmt(fee)}</span>
+        <span>${lang==='fr'?'Frais de livraison':'Delivery fee'} (${esc(city)})</span>
+        <span>${(promoFreeDelivery || (Number(fee) === 0 && Number(normalDeliveryFee || 0) > 0)) ? `<strong style="color:#1b6e35">${lang==='fr'?'GRATUIT — 0 FCFA':'FREE — 0 FCFA'}</strong>${Number(normalDeliveryFee||0)>0?` <span style="text-decoration:line-through;color:#aaa">${fmt(normalDeliveryFee)}</span>`:''}` : fmt(fee)}</span>
       </div>
       <div class="total-row">
         <span>${lang==='fr'?'TOTAL':'TOTAL'}</span>
@@ -7161,9 +7408,9 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
 
     <div class="section-head" style="margin-top:28px">${lang==='fr'?'Informations client':'Customer Information'}</div>
     <div class="customer-box">
-      <div class="customer-row"><span class="customer-icon">👤</span><span><strong>${name}</strong></span></div>
-      <div class="customer-row"><span class="customer-icon">📞</span><span>${phone}</span></div>
-      <div class="customer-row"><span class="customer-icon">📍</span><span>${address}, ${city}</span></div>
+      <div class="customer-row"><span class="customer-icon">👤</span><span><strong>${esc(name)}</strong></span></div>
+      <div class="customer-row"><span class="customer-icon">📞</span><span>${esc(phone)}</span></div>
+      <div class="customer-row"><span class="customer-icon">📍</span><span>${esc(address)}, ${esc(city)}</span></div>
     </div>
 
     <div class="alert-box">
@@ -7179,7 +7426,7 @@ function buildAndOpenReceipt(name, phone, city, address, items, subtotal, fee, t
     </div>
   </div>
   <div class="doc-footer">
-    <div class="slogan">"${slogan}"</div>
+    <div class="slogan">"${esc(slogan)}"</div>
     <div class="thanks">© L'Empreinte D'Emil · ${lang==='fr'?'Merci pour votre confiance !':'Thank you for your trust!'}</div>
   </div>
 </div>
@@ -7367,10 +7614,23 @@ function sanitizeData() {
 }
 
 // ============================================================
-function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.remove('open');
+  if (id === 'checkout-modal' && !window.__emilOrderSubmitted) {
+    releaseCheckoutPromoSlot('checkout_closed');
+  }
+}
 
 document.querySelectorAll('.modal-overlay').forEach(ov=>{
-  ov.addEventListener('click', function(e){ if (e.target===this) this.classList.remove('open'); });
+  ov.addEventListener('click', function(e){
+    if (e.target === this) {
+      this.classList.remove('open');
+      if (this.id === 'checkout-modal' && !window.__emilOrderSubmitted) {
+        releaseCheckoutPromoSlot('checkout_backdrop_closed');
+      }
+    }
+  });
 });
 
 
@@ -7421,9 +7681,9 @@ const el_search_input = document.getElementById('search-input'); if (el_search_i
   dd.innerHTML = res.map(p=>{
     const cat=getCat(p.catId);
     const fi=getProductDisplayImage(p);
-    return `<div class="search-result-item" onclick="openProduct('${p.id}');document.getElementById('search-input').value='';document.getElementById('search-dropdown').classList.remove('show')">
-      <div class="search-result-img">${fi?`<img src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
-      <div><div style="font-size:13px">${prodName(p)}</div><div style="font-size:11px;color:var(--gold)">${fmt(p.price || 0)}</div></div>
+    return `<div class="search-result-item" onclick="openProduct('${esc(p.id)}');document.getElementById('search-input').value='';document.getElementById('search-dropdown').classList.remove('show')">
+      <div class="search-result-img">${fi?`<img src="${esc(fi)}" data-orig-src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
+      <div><div style="font-size:13px">${esc(prodName(p))}</div><div style="font-size:11px;color:var(--gold)">${fmt(p.price || 0)}</div></div>
     </div>`;
   }).join('');
   dd.classList.add('show');
@@ -7490,6 +7750,7 @@ function showAdminPanel() {
   loadAdminSettings();
   loadAdminColors();
   populateProdCatSelect();
+  if (typeof loadAdminPromoDelivery === 'function') loadAdminPromoDelivery();
 }
 
 function closeAdmin() {
@@ -7534,10 +7795,10 @@ function renderAdminDashboard() {
     <div class="stat-card"><div class="stat-label">Épuisés</div><div class="stat-value" style="color:var(--danger)">${outOfStock}</div><div class="stat-sub">produits hors stock</div></div><div class="stat-card" id="admin-pending-reviews-card" role="button" tabindex="0" onclick="openPendingReviewsAdmin()" onkeydown="if(event.key==='Enter'||event.key===' ')openPendingReviewsAdmin()" style="cursor:pointer"><div class="stat-label">Avis à modérer</div><div class="stat-value" id="admin-pending-reviews-count">${(Array.isArray(window.pendingReviews)?window.pendingReviews:[]).filter(r => String(r?.status || '').toLowerCase() === 'pending').length}</div><div class="stat-sub">Ouvrir l'onglet En attente</div></div>`;
 
   document.getElementById('orders-dash-table').innerHTML = orders.slice(0, 6).map(o => `
-    <tr class="order-row-clickable" onclick="openOrderDetail('${o.id}')">
-      <td style="color:var(--muted);font-size:10px">${o.id.slice(0, 16)}...</td>
-      <td><strong>${o.name}</strong></td>
-      <td style="color:var(--muted)">${o.city}</td>
+    <tr class="order-row-clickable" onclick="openOrderDetail('${esc(o.id)}')">
+      <td style="color:var(--muted);font-size:10px">${esc(String(o.id || '').slice(0, 16))}...</td>
+      <td><strong>${esc(o.name)}</strong></td>
+      <td style="color:var(--muted)">${esc(o.city)}</td>
       <td>${Array.isArray(o.items) ? o.items.length : 0}</td>
       <td style="color:var(--gold)">${fmt(o.total)}</td>
       <td style="color:var(--muted);font-size:10px">${new Date(o.date).toLocaleDateString('fr-FR')}</td>
@@ -7546,7 +7807,7 @@ function renderAdminDashboard() {
   document.getElementById('stock-grid').innerHTML = validCategories.map(c => {
     const categoryProducts = validProducts.filter(p => p.catId === c.id);
     const categoryInStock = categoryProducts.filter(p => Number(p.stock || 0) > 0).length;
-    return `<div class="stat-card"><div class="stat-label">${c.icon} ${getCatName(c)}</div><div class="stat-value">${categoryInStock}/${categoryProducts.length}</div><div class="stat-sub">en stock</div></div>`;
+    return `<div class="stat-card"><div class="stat-label">${esc(c.icon)} ${esc(getCatName(c))}</div><div class="stat-value">${categoryInStock}/${categoryProducts.length}</div><div class="stat-sub">en stock</div></div>`;
   }).join('');
 }
 
@@ -7561,9 +7822,9 @@ function renderAdminProducts() {
     const cat=getCat(p.catId);
     const fi=getProductDisplayImage(p);
     return `<tr>
-      <td><div class="product-thumb-admin">${fi?`<img src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div></td>
-      <td>${prodName(p)}</td>
-      <td>${cat?`${cat.icon} ${getCatName(cat)}`:'—'}</td>
+      <td><div class="product-thumb-admin">${fi?`<img src="${esc(fi)}" data-orig-src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div></td>
+      <td>${esc(prodName(p))}</td>
+      <td>${cat?`${esc(cat.icon)} ${esc(getCatName(cat))}`:'—'}</td>
       <td style="color:var(--gold)">${fmt(p.price || 0)}</td>
 	      <td>
 	        <span class="badge ${p.type==='bundle'?'badge-gold':'badge-muted'}">${p.type==='bundle'?'Pack':'Simple'}</span>
@@ -7571,8 +7832,8 @@ function renderAdminProducts() {
 	      </td>
       <td><span class="badge ${p.stock>0?'badge-success':'badge-danger'}">${p.stock>0?p.stock+' stock':'Épuisé'}</span></td>
       <td style="display:flex;gap:5px">
-        <button class="admin-btn admin-btn-sm" onclick="editProduct('${p.id}')">✏️</button>
-        <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteProduct('${p.id}')">🗑</button>
+        <button class="admin-btn admin-btn-sm" onclick="editProduct('${esc(p.id)}')">✏️</button>
+        <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteProduct('${esc(p.id)}')">🗑</button>
       </td></tr>`;
   }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">Aucun produit</td></tr>';
 }
@@ -7687,25 +7948,26 @@ async function uploadImageToExternalHost(dataUrl, productId, index) {
     }
     publicUrl = result.secure_url;
   } else if (provider === 'imgbb') {
-    const apiKey = IMAGE_HOSTING_CONFIG.imgbbApiKey;
-    if (!apiKey || apiKey === 'A_CONFIGURER') {
-      throw new Error('ImgBB non configuré : renseignez imgbbApiKey.');
-    }
-    const formData = new FormData();
-    formData.append('key', apiKey);
-    formData.append('image', dataUrl.split(',')[1]);
-    const response = await fetch('https://api.imgbb.com/1/upload', { method: 'POST', body: formData });
+    const response = await fetch(emilApiUrl('/api/upload'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(window.__emilAdminToken ? { Authorization: 'Bearer ' + window.__emilAdminToken } : {})
+      },
+      body: JSON.stringify({ dataUrl, folder: 'products', name: `${productId}-${index}` })
+    });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success || !result.data?.display_url) {
-      throw new Error('ImgBB upload failed: ' + (result.error?.message || response.status));
+    if (!response.ok || (!result.imageUrl && !result.url && !result.dataUrl)) {
+      throw new Error(result.error || 'Upload serveur impossible (' + response.status + ').');
     }
-    publicUrl = result.data.display_url;
+    publicUrl = result.imageUrl || result.url || result.dataUrl;
   } else {
     throw new Error('Fournisseur d’images inconnu : ' + provider);
   }
 
-  if (!/^https:\/\//i.test(publicUrl)) {
-    throw new Error('L’hébergeur n’a pas retourné une URL HTTPS publique.');
+  if (!/^(https:\/\/|data:image\/)/i.test(publicUrl)) {
+    throw new Error('L’hébergeur n’a pas retourné une image publique valide.');
   }
   return publicUrl;
 }
@@ -8029,8 +8291,8 @@ function renderAdminOrders() {
       ? `<span style="color:#4ADE80">0 FCFA</span>${Number(o.normalDeliveryFee||0)>0?`<br><span style="font-size:10px;text-decoration:line-through;color:var(--muted)">${fmt(o.normalDeliveryFee)}</span>`:''}`
       : fmt(delVal);
     return `
-    <tr class="order-row-clickable" onclick="openOrderDetail('${o.id}')">
-      <td style="color:var(--muted);font-size:10px">${o.id.slice(0,16)}...</td>
+    <tr class="order-row-clickable" onclick="openOrderDetail('${esc(o.id)}')">
+      <td style="color:var(--muted);font-size:10px">${esc(String(o.id || '').slice(0,16))}...</td>
       <td><strong>${esc(o.name)}</strong></td>
       <td>${esc(o.phone)}</td>
       <td style="color:var(--muted)">${esc(o.city)}</td>
@@ -8039,10 +8301,182 @@ function renderAdminOrders() {
       <td style="color:var(--muted)">${delDisplay}</td>
       <td style="color:var(--gold);font-family:var(--font-display)">${fmt(o.total)}</td>
       <td style="font-size:10px;color:var(--muted)">${new Date(o.date).toLocaleDateString('fr-FR')}</td>
-      <td><button class="admin-btn admin-btn-sm" onclick="event.stopPropagation();openOrderDetail('${o.id}')">👁 Voir</button></td>
+      <td><button class="admin-btn admin-btn-sm" onclick="event.stopPropagation();openOrderDetail('${esc(o.id)}')">👁 Voir</button></td>
     </tr>`;
   }).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px">Aucune commande</td></tr>';
 }
+
+window.__emilAdminPromoOverview = null;
+
+function promoStatusTagClass(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'active' || s === 'confirmed') return 'active';
+  if (s === 'reserved' || s === 'held_full') return 'reserved';
+  if (s === 'sold_out') return 'sold_out';
+  return 'released';
+}
+
+function promoStatusLabel(status) {
+  const map = {
+    active: 'Actif',
+    confirmed: 'Confirmée',
+    reserved: 'Réservée (en attente)',
+    sold_out: 'Épuisée (10/10)',
+    held_full: 'Toutes places réservées',
+    disabled: 'Désactivée',
+    expired: 'Expirée',
+    released: 'Libérée',
+    cancelled: 'Annulée',
+    failed: 'Échouée'
+  };
+  return map[String(status || '').toLowerCase()] || String(status || 'Inconnu');
+}
+
+async function loadAdminPromoDelivery() {
+  const badgeEl = document.getElementById('promo-admin-status-badge');
+  const deadlineEl = document.getElementById('promo-admin-deadline');
+  const toggleBtn = document.getElementById('promo-toggle-btn');
+  const kpiGrid = document.getElementById('promo-kpi-grid');
+  const resBody = document.getElementById('promo-reservations-tbody');
+  const auditBody = document.getElementById('promo-audit-tbody');
+  if (!window.__emilAdminToken) {
+    if (badgeEl) badgeEl.innerHTML = '<span class="promo-status-tag released">Connexion requise</span>';
+    return null;
+  }
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery'), {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      cache: 'no-store'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Chargement promo impossible');
+    window.__emilAdminPromoOverview = data;
+    const c = data.campaign || {};
+    window.__emilFreeDeliveryPromo = c;
+    updateFreeDeliveryBanner();
+
+    if (badgeEl) {
+      badgeEl.innerHTML = `<span class="promo-status-tag ${promoStatusTagClass(c.status)}">${esc(promoStatusLabel(c.status))}</span>`;
+    }
+    if (deadlineEl) {
+      deadlineEl.textContent = `Échéance : 02/01/2027 23:59 (${c.timezone || 'Africa/Douala'})`;
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = c.enabled ? "Désactiver l'offre" : "Activer l'offre";
+    }
+    if (kpiGrid) {
+      const rem = Math.max(0, Number(c.remainingSlots ?? 0));
+      kpiGrid.innerHTML = `
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Statut</div><div class="promo-kpi-val" style="font-size:20px">${esc(c.eligibleNow ? 'Actif' : promoStatusLabel(c.status))}</div><div class="promo-kpi-sub">${c.enabled ? 'Campagne ouverte' : 'Suspendue manuellement'}</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Capacité</div><div class="promo-kpi-val">${Number(c.maxSlots || 10)}</div><div class="promo-kpi-sub">Commandes max</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Confirmées</div><div class="promo-kpi-val" style="color:#4ADE80">${Number(c.confirmedCount || 0)}</div><div class="promo-kpi-sub">Places consommées</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">En attente</div><div class="promo-kpi-val">${Number(c.reservedCount || 0)}</div><div class="promo-kpi-sub">Réservations actives</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Places restantes</div><div class="promo-kpi-val">${rem}</div><div class="promo-kpi-sub">Disponibles immédiatement</div></div>
+        <div class="promo-kpi-card"><div class="promo-kpi-label">Échéance</div><div class="promo-kpi-val" style="font-size:20px">02/01/2027</div><div class="promo-kpi-sub">${esc(c.timezone || 'Africa/Douala')}</div></div>
+      `;
+    }
+
+    const reservations = Array.isArray(data.reservations) ? data.reservations : [];
+    if (resBody) {
+      resBody.innerHTML = reservations.length ? reservations.map(r => {
+        const ts = r.confirmedAt || r.expiresAt || r.releasedAt || r.reservedAt || '';
+        const dateTxt = ts ? new Date(ts).toLocaleString('fr-FR') : '—';
+        const loc = [r.city, r.quartier].filter(Boolean).join(' · ') || '—';
+        const canAct = r.status === 'reserved';
+        return `<tr>
+          <td style="font-size:11px"><strong>${esc(r.orderId || r.id)}</strong><div style="color:var(--muted)">${esc(r.paymentProvider || '')}</div></td>
+          <td><div>${esc(r.customerName || 'Client')}</div><div style="font-size:11px;color:var(--muted)">${esc(loc)}</div></td>
+          <td><span class="promo-status-tag ${promoStatusTagClass(r.status)}">${esc(promoStatusLabel(r.status))}</span></td>
+          <td style="color:var(--muted)">${fmt(Number(r.normalDeliveryFee || 0))}</td>
+          <td style="color:${Number(r.appliedDeliveryFee || 0) === 0 ? '#4ADE80' : 'var(--gold)'}">${fmt(Number(r.appliedDeliveryFee || 0))}</td>
+          <td style="font-size:11px;color:var(--muted)">${esc(dateTxt)}</td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap">${canAct
+            ? `<button class="admin-btn admin-btn-sm admin-btn-success" onclick="adminConfirmPromoOrder('${esc(r.orderId)}')">✅ Confirmer</button><button class="admin-btn admin-btn-sm admin-btn-danger" onclick="adminReleasePromoSlot('${esc(r.orderId)}')">🔓 Libérer</button>`
+            : `<span style="font-size:11px;color:var(--muted)">${esc(r.releaseReason || '—')}</span>`
+          }</td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">Aucune réservation promotionnelle enregistrée</td></tr>';
+    }
+
+    const logs = Array.isArray(data.auditLogs) ? data.auditLogs : [];
+    if (auditBody) {
+      auditBody.innerHTML = logs.length ? logs.map(l => {
+        const details = l.details && typeof l.details === 'object' ? l.details : {};
+        const summary = Object.entries(details).filter(([k]) => k !== 'orderId').map(([k, v]) => `${k}: ${v}`).join(' · ') || (l.actor || '—');
+        return `<tr>
+          <td style="font-size:11px;color:var(--muted)">${l.createdAt ? esc(new Date(l.createdAt).toLocaleString('fr-FR')) : '—'}</td>
+          <td><strong>${esc(l.action)}</strong></td>
+          <td style="font-size:11px">${esc(details.orderId || '—')}</td>
+          <td style="font-size:11px;color:var(--muted)">${esc(summary)}</td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:18px">Aucun événement enregistré</td></tr>';
+    }
+    return data;
+  } catch (e) {
+    console.warn('[PromoAdmin]', e);
+    if (badgeEl) badgeEl.innerHTML = `<span class="promo-status-tag released">${esc(e.message || 'Erreur')}</span>`;
+    return null;
+  }
+}
+window.loadAdminPromoDelivery = loadAdminPromoDelivery;
+
+async function toggleFreeDeliveryCampaign() {
+  if (!window.__emilAdminToken) { showToast('Session admin requise', '⚠️'); return; }
+  const currentEnabled = window.__emilAdminPromoOverview?.campaign?.enabled !== false;
+  const reason = document.getElementById('promo-toggle-reason')?.value.trim() || '';
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/toggle'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      body: JSON.stringify({ enabled: !currentEnabled, reason })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Action impossible');
+    if (document.getElementById('promo-toggle-reason')) document.getElementById('promo-toggle-reason').value = '';
+    showToast(!currentEnabled ? 'Campagne livraison offerte activée' : 'Campagne livraison offerte désactivée', '✅');
+    await loadAdminPromoDelivery();
+  } catch (e) {
+    showToast(e.message || 'Erreur campagne', '❌');
+  }
+}
+window.toggleFreeDeliveryCampaign = toggleFreeDeliveryCampaign;
+
+async function adminConfirmPromoOrder(orderId) {
+  if (!window.__emilAdminToken || !orderId) return;
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/confirm'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      body: JSON.stringify({ orderId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Confirmation impossible');
+    showToast('Commande confirmée et place attribuée', '✅');
+    await loadAdminPromoDelivery();
+  } catch (e) {
+    showToast(e.message || 'Erreur confirmation', '❌');
+  }
+}
+window.adminConfirmPromoOrder = adminConfirmPromoOrder;
+
+async function adminReleasePromoSlot(orderId) {
+  if (!window.__emilAdminToken || !orderId) return;
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/release'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      body: JSON.stringify({ orderId, reason: 'admin_released' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Libération impossible');
+    showToast('Place libérée avec succès', '🔓');
+    await loadAdminPromoDelivery();
+  } catch (e) {
+    showToast(e.message || 'Erreur libération', '❌');
+  }
+}
+window.adminReleasePromoSlot = adminReleasePromoSlot;
 
 // DELIVERY ADMIN
 function renderAdminDelivery() {
@@ -8422,18 +8856,20 @@ function renderStatsBlock(revList) {
 
 // ---- Review card ----
 function renderReviewCard(r) {
-  const p = r.productId ? getProd(r.productId) : null;
+  const p = r.productId && r.productId !== 'general' ? getProd(r.productId) : null;
   const productTag = p
-    ? `<div class="review-product-tag">${prodName(p)}</div>`
-    : `<div class="review-product-tag">${t('general_review')}</div>`;
+    ? `<div class="review-product-tag">${esc(prodName(p))}</div>`
+    : `<div class="review-product-tag">${esc(t('general_review'))}</div>`;
   const text = lang==='fr' ? (r.textFR||r.textEN||r.comment||'') : (r.textEN||r.textFR||r.comment||'');
-  const initial = (r.name||r.authorName||'?')[0].toUpperCase();
+  const authorName = String(r.name||r.authorName||'Client');
+  const initial = (authorName[0]||'?').toUpperCase();
   const dateStr = r.date ? new Date(r.date).toLocaleDateString(lang==='fr'?'fr-FR':'en-US',{year:'numeric',month:'short',day:'numeric'}) : '';
-  const verified = r.verified
-    ? `<div class="review-verified">✔ ${t('verified_purchase')}</div>` : '';
+  const isVerified = typeof window.isGenuineVerifiedReview === 'function' ? window.isGenuineVerifiedReview(r) : false;
+  const verified = isVerified
+    ? `<div class="review-verified">✔ ${esc(t('verified_purchase'))}</div>` : '';
   const photo = r.imageUrl || r.photoUrl || '';
   const photoHtml = /^(https?:\/\/|data:image\/)/i.test(photo)
-    ? `<img class="review-photo" src="${esc(photo)}" alt="Photo jointe à l’avis" loading="eager" fetchpriority="high" decoding="sync">`
+    ? `<img class="review-photo" src="${esc(photo)}" data-orig-src="${esc(photo)}" alt="Photo jointe à l’avis" loading="lazy" decoding="async" onerror="emilHandleImgError(this)">`
     : '';
 
   return `
@@ -8445,8 +8881,8 @@ function renderReviewCard(r) {
       <div class="review-author">
         <div class="review-avatar">${esc(initial)}</div>
         <div class="review-author-info">
-          <div class="review-author-name">${esc(r.name||r.authorName||'Client')}</div>
-          <div class="review-author-meta">${esc(dateStr)}</div>
+          <div class="review-author-name">${esc(authorName)}</div>
+          <div class="review-author-meta">${esc(dateStr || (lang==='fr'?'Publié après modération':'Published after moderation'))}</div>
         </div>
         ${verified}
       </div>
@@ -8456,7 +8892,8 @@ function renderReviewCard(r) {
 // ---- Home reviews ----
 function renderHomeReviews() {
   const approvedReviews = reviewRows(reviews)
-    .sort((a,b)=>(b.stars||b.rating||0)-(a.stars||a.rating||0));
+    .filter(reviewIsPublic)
+    .sort((a,b)=>(b.stars||b.rating||0)-(a.stars||a.rating||0) || new Date(b.date||0)-new Date(a.date||0));
   const statsEl = document.getElementById('home-reviews-stats');
   const gridEl = document.getElementById('reviews-container') || document.getElementById('home-reviews-grid');
   if (statsEl) statsEl.innerHTML = renderStatsBlock(approvedReviews);
@@ -8472,17 +8909,19 @@ function renderReviewsPage() {
   // Populate filter
   const catSel = document.getElementById('reviews-cat-filter');
   if (catSel) {
-    const prodOptions = getValidProducts().map(p=>`<option value="${p.id}">${prodName(p)}</option>`).join('');
+    const prevVal = catSel.value;
+    const prodOptions = getValidProducts().map(p=>`<option value="${esc(p.id)}">${esc(prodName(p))}</option>`).join('');
     catSel.innerHTML = `<option value="">${t('all_reviews')}</option>` + prodOptions;
+    if (prevVal) catSel.value = prevVal;
   }
 
   const catF = document.getElementById('reviews-cat-filter')?.value || '';
   const starsF = parseInt(document.getElementById('reviews-stars-filter')?.value||'0');
 
-  let filtered = reviewRows(reviews).map(r=>({...r, stars:r.stars||r.rating||0}));
+  let filtered = reviewRows(reviews).filter(reviewIsPublic).map(r=>({...r, stars:r.stars||r.rating||0}));
   if (catF) filtered = filtered.filter(r => r.productId === catF);
   if (starsF) filtered = filtered.filter(r => r.stars >= starsF);
-  filtered.sort((a,b) => new Date(b.date) - new Date(a.date));
+  filtered.sort((a,b) => new Date(b.date||0) - new Date(a.date||0));
 
   const statsEl = document.getElementById('page-reviews-stats');
   const gridEl = document.getElementById('page-reviews-grid');
@@ -8509,7 +8948,7 @@ function handleStarPick(e) {
 function populateReviewProductSelect() {
   const sel = document.getElementById('rv-product'); if (!sel) return;
   sel.innerHTML = `<option value="">— ${lang==='fr'?'Boutique en général':'Store in general'} —</option>`
-    + getValidProducts().map(p=>`<option value="${p.id}">${prodName(p)}</option>`).join('');
+    + getValidProducts().map(p=>`<option value="${esc(p.id)}">${esc(prodName(p))}</option>`).join('');
 }
 
 async function saveReview() {
@@ -8517,19 +8956,27 @@ async function saveReview() {
   const textFR = document.getElementById('rv-text-fr').value.trim();
   if (!name || !textFR) { showToast('Nom et avis (FR) obligatoires','⚠️'); return false; }
   const editingId = document.getElementById('editing-review-id').value;
+  const existing = editingId ? reviews.find(r=>String(r.id)===String(editingId)) : null;
   const rv = {
+    ...(existing || {}),
     id: editingId || 'rev'+Date.now(),
     name,
+    authorName: name,
     productId: document.getElementById('rv-product').value,
     stars: parseInt(document.getElementById('rv-stars').value)||5,
     textFR,
     textEN: document.getElementById('rv-text-en').value.trim(),
+    comment: textFR,
     date: document.getElementById('rv-date').value || new Date().toISOString().slice(0,10),
-    verified: true,
+    status: 'approved',
+    approved: true,
+    pending: false,
+    verified: Boolean(existing?.verified),
+    verifiedOrderId: existing?.verifiedOrderId || null
   };
   const nextReviews = [...reviews];
   if (editingId) {
-    const idx = nextReviews.findIndex(r=>r.id===editingId);
+    const idx = nextReviews.findIndex(r=>String(r.id)===String(editingId));
     if (idx > -1) nextReviews[idx] = rv;
     else { showToast('Avis introuvable.', '❌'); return false; }
   } else {
@@ -8605,27 +9052,27 @@ function renderAdminReviews() {
     // Les avis explicitement en attente restent ici ; les avis sans statut sont publiés.
     let prv = reviewRows(reviews).filter(reviewIsPending).filter(r => !q || String(r.name||r.authorName||'').toLowerCase().includes(q) || (r.textFR||r.textEN||r.comment||'').toLowerCase().includes(q));
     el.innerHTML = prv.length ? prv.map(r => {
-      const p = r.productId ? getProd(r.productId) : null;
-      const text = r.textFR||r.textEN||'';
+      const p = r.productId && r.productId !== 'general' ? getProd(r.productId) : null;
+      const text = r.textFR||r.textEN||r.comment||'';
       const dateStr = r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '—';
       return `<div class="review-admin-card" style="border-color:rgba(230,126,34,.3)">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
           <div>
-            <div style="font-size:14px;font-weight:500">${r.name}
+            <div style="font-size:14px;font-weight:500">${esc(r.name||r.authorName||'Client')}
               <span class="review-pending-badge">En attente</span>
-              <span style="font-size:11px;color:var(--muted);font-weight:400;margin-left:6px">${dateStr}</span>
+              <span style="font-size:11px;color:var(--muted);font-weight:400;margin-left:6px">${esc(dateStr)}</span>
             </div>
             <div style="display:flex;gap:6px;margin-top:4px;align-items:center">
-              <div style="display:flex;gap:2px">${renderStars(r.stars,'13px')}</div>
-              ${p ? `<span style="font-size:10px;color:var(--gold);border:1px solid rgba(201,168,76,.3);padding:1px 6px;border-radius:10px">${prodName(p)}</span>` : `<span style="font-size:10px;color:var(--muted)">Boutique</span>`}
+              <div style="display:flex;gap:2px">${renderStars(r.stars||r.rating||0,'13px')}</div>
+              ${p ? `<span style="font-size:10px;color:var(--gold);border:1px solid rgba(201,168,76,.3);padding:1px 6px;border-radius:10px">${esc(prodName(p))}</span>` : `<span style="font-size:10px;color:var(--muted)">Boutique</span>`}
             </div>
           </div>
           <div style="display:flex;gap:6px">
-            <button class="admin-btn admin-btn-sm admin-btn-success" onclick="approveReview('${r.id}')">✅ Approuver</button>
-            <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="rejectReview('${r.id}')">🗑 Rejeter</button>
+            <button class="admin-btn admin-btn-sm admin-btn-success" onclick="approveReview('${esc(r.id)}')">✅ Approuver</button>
+            <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="rejectReview('${esc(r.id)}')">🗑 Rejeter</button>
           </div>
         </div>
-        <div style="font-size:12px;color:var(--muted);font-style:italic">"${text.slice(0,120)}${text.length>120?'...':''}"</div>
+        <div style="font-size:12px;color:var(--muted);font-style:italic">"${esc(text.slice(0,120))}${text.length>120?'...':''}"</div>
       </div>`;
     }).join('') : `<div style="color:var(--muted);font-size:13px;text-align:center;padding:32px">${lang==='fr'?'Aucun avis en attente':'No pending reviews'}</div>`;
     return;
@@ -8634,27 +9081,29 @@ function renderAdminReviews() {
   // Publiés : statut approuvé/published ou statut absent par défaut.
   let rv = reviewRows(reviews).filter(reviewIsPublic).filter(r => !q || String(r.name||r.authorName||'').toLowerCase().includes(q) || (r.textFR||r.textEN||r.comment||'').toLowerCase().includes(q));
   el.innerHTML = rv.length ? rv.map(r => {
-    const p = r.productId ? getProd(r.productId) : null;
+    const p = r.productId && r.productId !== 'general' ? getProd(r.productId) : null;
     const dateStr = r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '—';
-    const shortText = (r.textFR||'').slice(0,80) + ((r.textFR||'').length>80?'...':'');
+    const rawT = r.textFR||r.textEN||r.comment||'';
+    const shortText = rawT.slice(0,80) + (rawT.length>80?'...':'');
+    const isVer = typeof window.isGenuineVerifiedReview === 'function' ? window.isGenuineVerifiedReview(r) : false;
     return `<div class="review-admin-card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
         <div>
-          <div style="font-size:14px;font-weight:500">${r.name}
-            <span style="font-size:11px;color:var(--muted);font-weight:400;margin-left:8px">${dateStr}</span>
+          <div style="font-size:14px;font-weight:500">${esc(r.name||r.authorName||'Client')}
+            <span style="font-size:11px;color:var(--muted);font-weight:400;margin-left:8px">${esc(dateStr)}</span>
           </div>
           <div style="display:flex;gap:6px;margin-top:4px;align-items:center">
-            <div style="display:flex;gap:2px">${renderStars(r.stars,'13px')}</div>
-            ${p ? `<span style="font-size:10px;color:var(--gold);border:1px solid rgba(201,168,76,.3);padding:1px 6px;border-radius:10px">${prodName(p)}</span>` : `<span style="font-size:10px;color:var(--muted)">Boutique</span>`}
-            ${r.verified?`<span style="font-size:10px;color:var(--success)">✔ Vérifié</span>`:''}
+            <div style="display:flex;gap:2px">${renderStars(r.stars||r.rating||0,'13px')}</div>
+            ${p ? `<span style="font-size:10px;color:var(--gold);border:1px solid rgba(201,168,76,.3);padding:1px 6px;border-radius:10px">${esc(prodName(p))}</span>` : `<span style="font-size:10px;color:var(--muted)">Boutique</span>`}
+            ${isVer?`<span style="font-size:10px;color:var(--success)">✔ Vérifié</span>`:''}
           </div>
         </div>
         <div style="display:flex;gap:6px">
-          <button class="admin-btn admin-btn-sm" onclick="editReview('${r.id}')">✏️</button>
-          <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteReview('${r.id}')">🗑</button>
+          <button class="admin-btn admin-btn-sm" onclick="editReview('${esc(r.id)}')">✏️</button>
+          <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteReview('${esc(r.id)}')">🗑</button>
         </div>
       </div>
-      <div style="font-size:12px;color:var(--muted);font-style:italic">"${shortText}"</div>
+      <div style="font-size:12px;color:var(--muted);font-style:italic">"${esc(shortText)}"</div>
     </div>`;
   }).join('') : `<div style="color:var(--muted);font-size:13px;text-align:center;padding:32px">${t('reviews_empty')}</div>`;
 }
@@ -8806,13 +9255,13 @@ function renderLookDuMoment() {
   el.innerHTML = prods.length ? prods.map(p => {
     const cat = getCat(p.catId);
     const fi = getProductDisplayImage(p);
-    return `<div class="look-item" onclick="openProduct('${p.id}')">
-      <div class="look-item-img">${fi?`<img src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
+    return `<div class="look-item" onclick="openProduct('${esc(p.id)}')">
+      <div class="look-item-img">${fi?`<img src="${esc(fi)}" data-orig-src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)">`:`<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
       <div style="flex:1">
-        <div class="look-item-name">${prodName(p)}</div>
+        <div class="look-item-name">${esc(prodName(p))}</div>
         <div class="look-item-price">${fmt(p.price || 0)}</div>
       </div>
-      <button class="btn-add-cart" style="padding:6px 12px;font-size:10px" onclick="event.stopPropagation();addToCart('${p.id}')" data-i18n="add_cart">${t('add_cart')}</button>
+      <button class="btn-add-cart" style="padding:6px 12px;font-size:10px" onclick="event.stopPropagation();addToCart('${esc(p.id)}')" data-i18n="add_cart">${t('add_cart')}</button>
     </div>`;
   }).join('') : `<div style="color:var(--muted);font-size:13px;text-align:center;padding:24px">${lang==='fr'?'Aucun produit sélectionné':'No products selected'}</div>`;
 }
@@ -9434,13 +9883,13 @@ function openOrderDetail(orderId) {
     const subtotal = p.price * item.qty;
     let bundleRows = '';
     if (p.type === 'bundle' && p.bundleItems?.length) {
-      bundleRows = `<div style="margin-top:4px;font-size:11px;color:var(--gold)">📦 ${p.bundleItems.join(' · ')}</div>`;
+      bundleRows = `<div style="margin-top:4px;font-size:11px;color:var(--gold)">📦 ${p.bundleItems.map(bi => esc(bi)).join(' · ')}</div>`;
     }
     return `<div class="order-item-row">
-      <div class="order-item-thumb">${fi ? `<img src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallbackApplied)return;this.dataset.fallbackApplied='1';this.src=window.PRODUCT_IMAGE_FALLBACK;">` : `<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
+      <div class="order-item-thumb">${fi ? `<img src="${esc(fi)}" data-orig-src="${esc(fi)}" alt="${esc(prodName(p))}" loading="lazy" referrerpolicy="no-referrer" onerror="emilHandleImgError(this)">` : `<span class="product-image-skeleton" aria-label="Image indisponible"></span>`}</div>
       <div class="order-item-info">
-        <div class="order-item-name">${prodName(p)}</div>
-        <div class="order-item-meta">${cat ? catName(cat) : ''} · ${p.type === 'bundle' ? (lang==='fr'?'Pack':'Pack') : (lang==='fr'?'Produit simple':'Single product')} · ${lang==='fr'?'Qté':'Qty'}: ${item.qty}</div>
+        <div class="order-item-name">${esc(prodName(p))}</div>
+        <div class="order-item-meta">${cat ? esc(catName(cat)) : ''} · ${p.type === 'bundle' ? (lang==='fr'?'Pack':'Pack') : (lang==='fr'?'Produit simple':'Single product')} · ${lang==='fr'?'Qté':'Qty'}: ${Number(item.qty || 0)}</div>
         ${bundleRows}
       </div>
       <div class="order-item-price">${fmt(subtotal)}</div>
@@ -9454,12 +9903,12 @@ function openOrderDetail(orderId) {
     : fmt(oDelivery);
 
   // WhatsApp replay message
-  const waMsg = (lang==='fr'?'Bonjour':'Hello') + ' ' + o.name + ',\n\n' +
+  const waMsg = (lang==='fr'?'Bonjour':'Hello') + ' ' + (o.name||'') + ',\n\n' +
     (lang==='fr'?'Votre commande':'Your order') + ' #' + o.id + '\n' +
     (lang==='fr'?'a bien été reçue.':'has been received.') + '\n\n' +
     (lang==='fr'?'Total':'Total') + ': ' + fmt(o.total) + '\n' +
     (lang==='fr'?'Livraison':'Delivery') + ': ' + oDeliveryText + '\n' +
-    (lang==='fr'?'Adresse':'Address') + ': ' + o.address + ', ' + o.city + '\n\n' +
+    (lang==='fr'?'Adresse':'Address') + ': ' + (o.address||'') + ', ' + (o.city||'') + '\n\n' +
     (lang==='fr'?'Merci pour votre confiance !':'Thank you for your trust!');
 
   const waUrl = 'https://wa.me/' + (o.phone||'').replace(/[^0-9]/g,'') + '?text=' + encodeURIComponent(waMsg);
@@ -9470,29 +9919,29 @@ function openOrderDetail(orderId) {
       <div class="order-client-grid">
         <div class="order-client-field">
           <div class="order-client-label">👤 ${lang==='fr'?'Nom complet':'Full name'}</div>
-          <div class="order-client-value">${o.name}</div>
+          <div class="order-client-value">${esc(o.name)}</div>
         </div>
         <div class="order-client-field">
           <div class="order-client-label">📞 Téléphone</div>
-          <div class="order-client-value">${o.phone||'—'}</div>
+          <div class="order-client-value">${esc(o.phone||'—')}</div>
         </div>
         <div class="order-client-field">
           <div class="order-client-label">📍 ${lang==='fr'?'Adresse de livraison':'Delivery address'}</div>
-          <div class="order-client-value">${o.address||'—'}</div>
+          <div class="order-client-value">${esc(o.address||'—')}</div>
         </div>
         <div class="order-client-field">
           <div class="order-client-label">🌍 ${lang==='fr'?'Ville / Quartier':'City / Neighbourhood'}</div>
-          <div class="order-client-value">${o.city||'—'}</div>
+          <div class="order-client-value">${esc(o.city||'—')}</div>
         </div>
         ${o.notes ? `<div class="order-client-field" style="grid-column:1/-1">
           <div class="order-client-label">💬 ${lang==='fr'?'Notes':'Notes'}</div>
-          <div class="order-client-value" style="color:var(--muted)">${o.notes}</div>
+          <div class="order-client-value" style="color:var(--muted)">${esc(o.notes)}</div>
         </div>` : ''}
       </div>
     </div>
 
     <div class="order-detail-section">
-      <div class="order-detail-section-title">${lang==='fr'?'Produits commandés':'Ordered products'} <span style="color:var(--muted);font-weight:400">(${o.items.length} ${lang==='fr'?'article(s)':'item(s)'})</span></div>
+      <div class="order-detail-section-title">${lang==='fr'?'Produits commandés':'Ordered products'} <span style="color:var(--muted);font-weight:400">(${(o.items||[]).length} ${lang==='fr'?'article(s)':'item(s)'})</span></div>
       ${itemsHTML || `<div style="color:var(--muted);font-size:13px;padding:16px 0">${lang==='fr'?'Aucun article trouvé':'No items found'}</div>`}
     </div>
 
@@ -9505,7 +9954,7 @@ function openOrderDetail(orderId) {
         </div>
         <div class="order-total-row">
           <span>${lang==='fr'?'Frais de livraison':'Delivery fee'} (${esc(o.city)})</span>
-          <span>${oDeliveryText}</span>
+          <span>${esc(oDeliveryText)}</span>
         </div>
         <div class="order-total-row final">
           <span>TOTAL</span>
@@ -9517,17 +9966,17 @@ function openOrderDetail(orderId) {
     <div class="order-detail-section">
       <div class="order-detail-section-title">${lang==='fr'?'Informations commande':'Order information'}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <div class="order-status-badge confirmed">✅ ${lang==='fr'?'Commande reçue':'Order received'}</div>
-        <div style="font-size:12px;color:var(--muted)">${dateStr} ${lang==='fr'?'à':'at'} ${timeStr}</div>
+        <div class="order-status-badge confirmed">✅ ${esc(o.status || (lang==='fr'?'Commande reçue':'Order received'))}</div>
+        <div style="font-size:12px;color:var(--muted)">${esc(dateStr)} ${lang==='fr'?'à':'at'} ${esc(timeStr)}</div>
       </div>
     </div>
 
     <div class="order-detail-section" style="margin-bottom:0">
       <div class="order-detail-section-title">${lang==='fr'?'Actions':'Actions'}</div>
-      ${o.phone ? `<button class="order-wa-btn" onclick="window.open('${waUrl}','_blank')">
+      ${o.phone ? `<button class="order-wa-btn" onclick="window.open('${esc(waUrl)}','_blank')">
         <span>💬</span> ${lang==='fr'?'Contacter le client sur WhatsApp':'Contact client on WhatsApp'}
       </button>` : ''}
-      <button class="order-print-btn" onclick="printOrderDetail('${o.id}')">
+      <button class="order-print-btn" onclick="printOrderDetail('${esc(o.id)}')">
         <span>📄</span> ${lang==='fr'?'Imprimer / Exporter PDF':'Print / Export PDF'}
       </button>
     </div>
@@ -9566,18 +10015,18 @@ function printOrderDetail(orderId) {
     if (!p) return '';
     let bundle = '';
     if (p.type === 'bundle' && p.bundleItems?.length) {
-      bundle = `<div style="font-size:11px;color:#888;margin-top:3px">📦 ${p.bundleItems.join(', ')}</div>`;
+      bundle = `<div style="font-size:11px;color:#888;margin-top:3px">📦 ${p.bundleItems.map(bi => esc(bi)).join(', ')}</div>`;
     }
     return `<tr>
-      <td style="padding:8px;border-bottom:1px solid #f0ebe0;font-size:13px">${prodName(p)}${bundle}</td>
-      <td style="padding:8px;border-bottom:1px solid #f0ebe0;text-align:center;font-size:12px;color:#666">${item.qty}</td>
+      <td style="padding:8px;border-bottom:1px solid #f0ebe0;font-size:13px">${esc(prodName(p))}${bundle}</td>
+      <td style="padding:8px;border-bottom:1px solid #f0ebe0;text-align:center;font-size:12px;color:#666">${Number(item.qty || 0)}</td>
       <td style="padding:8px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:12px;color:#666">${fmt(p.price || 0)}</td>
-      <td style="padding:8px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:13px;color:#9A7530;font-weight:600">${fmt(p.price*item.qty)}</td>
+      <td style="padding:8px;border-bottom:1px solid #f0ebe0;text-align:right;font-size:13px;color:#9A7530;font-weight:600">${fmt((p.price||0)*(item.qty||0))}</td>
     </tr>`;
   }).join('');
 
   const html = `<!DOCTYPE html><html lang="${lang}"><head><meta charset="UTF-8">
-<title>Commande ${o.id}</title>
+<title>Commande ${esc(o.id)}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:Georgia,serif;background:#f8f4ed;padding:20px}
@@ -9605,16 +10054,16 @@ function printOrderDetail(orderId) {
 <body><div class="doc">
   <div class="header">
     <div><div class="brand">L'EMPREINTE D'EMIL</div><div class="brand-sub">Douala, Cameroun</div></div>
-    <div class="meta"><strong>${lang==='fr'?'BON DE COMMANDE':'ORDER FORM'} #${o.id.slice(0,16)}</strong><div>${dateStr}</div></div>
+    <div class="meta"><strong>${lang==='fr'?'BON DE COMMANDE':'ORDER FORM'} #${esc(String(o.id||'').slice(0,16))}</strong><div>${esc(dateStr)}</div></div>
   </div>
   <div class="gold-bar"></div>
   <div class="section-title">${lang==='fr'?'Informations client':'Customer information'}</div>
   <div class="client-grid">
-    <div class="client-field"><div class="client-label">👤 ${lang==='fr'?'Nom':'Name'}</div><div class="client-value">${o.name}</div></div>
-    <div class="client-field"><div class="client-label">📞 Téléphone</div><div class="client-value">${o.phone||'—'}</div></div>
-    <div class="client-field"><div class="client-label">🌍 ${lang==='fr'?'Ville':'City'}</div><div class="client-value">${o.city}</div></div>
-    <div class="client-field"><div class="client-label">📍 ${lang==='fr'?'Adresse':'Address'}</div><div class="client-value">${o.address||'—'}</div></div>
-    ${o.notes?`<div class="client-field" style="grid-column:1/-1"><div class="client-label">💬 Note</div><div class="client-value" style="color:#666">${o.notes}</div></div>`:''}
+    <div class="client-field"><div class="client-label">👤 ${lang==='fr'?'Nom':'Name'}</div><div class="client-value">${esc(o.name)}</div></div>
+    <div class="client-field"><div class="client-label">📞 Téléphone</div><div class="client-value">${esc(o.phone||'—')}</div></div>
+    <div class="client-field"><div class="client-label">🌍 ${lang==='fr'?'Ville':'City'}</div><div class="client-value">${esc(o.city)}</div></div>
+    <div class="client-field"><div class="client-label">📍 ${lang==='fr'?'Adresse':'Address'}</div><div class="client-value">${esc(o.address||'—')}</div></div>
+    ${o.notes?`<div class="client-field" style="grid-column:1/-1"><div class="client-label">💬 Note</div><div class="client-value" style="color:#666">${esc(o.notes)}</div></div>`:''}
   </div>
   <div class="section-title">${lang==='fr'?'Produits commandés':'Ordered products'}</div>
   <table><thead><tr><th>${lang==='fr'?'Produit':'Product'}</th><th style="text-align:center">${lang==='fr'?'Qté':'Qty'}</th><th style="text-align:right">${lang==='fr'?'Prix unit.':'Unit price'}</th><th style="text-align:right">${lang==='fr'?'Sous-total':'Subtotal'}</th></tr></thead>
@@ -9624,7 +10073,7 @@ function printOrderDetail(orderId) {
     <div class="fee-row"><span>${lang==='fr'?'Livraison':'Delivery'} (${esc(o.city)})</span><span>${(o.promoFreeDelivery===true || (Number(o.delivery ?? o.deliveryFee ?? 0) === 0 && Number(o.normalDeliveryFee || 0) > 0)) ? `0 FCFA (${lang==='fr'?'Livraison offerte — tarif normal':'Free delivery — regular'} ${fmt(o.normalDeliveryFee||0)})` : fmt(o.delivery ?? o.deliveryFee ?? 0)}</span></div>
     <div class="total-row"><span>TOTAL</span><span>${fmt(o.total)}</span></div>
   </div>
-  <div class="footer"><div style="font-style:italic;color:#9A7530;font-size:14px">"${slogan}"</div><div style="margin-top:6px">${lang==='fr'?'Merci pour votre confiance !':'Thank you for your trust!'} — L'Empreinte D'Emil</div></div>
+  <div class="footer"><div style="font-style:italic;color:#9A7530;font-size:14px">"${esc(slogan)}"</div><div style="margin-top:6px">${lang==='fr'?'Merci pour votre confiance !':'Thank you for your trust!'} — L'Empreinte D'Emil</div></div>
   <div class="no-print"><button class="print-btn" onclick="window.print()">${lang==='fr'?'🖨️ Imprimer / Sauvegarder PDF':'🖨️ Print / Save PDF'}</button></div>
 </div>
 
@@ -13454,40 +13903,81 @@ let adminSessionStart = null;
 let adminSessionTimer = null;
 // No auto-timeout — just require password on every open
 
+window.__emilAdminNeedsSetup = false;
+
 async function loginAdmin() {
-  const pwd   = document.getElementById('admin-pwd').value;
-  const saved = DB.get('admin_pwd','admin123');
-  let supabaseLoginOk = false;
-  if (window.supabaseClient?.auth && ADMIN_EMAIL) {
-    try {
-      const { error } = await window.supabaseClient.auth.signInWithPassword({ email: ADMIN_EMAIL, password: pwd });
-      if (!error) supabaseLoginOk = true;
-    } catch (error) { console.warn('[Admin] Connexion Supabase indisponible :', error); }
+  const pwdInput = document.getElementById('admin-pwd');
+  const confirmInput = document.getElementById('admin-pwd-setup-confirm');
+  const pwd = pwdInput?.value || '';
+  if (!pwd) {
+    showToast('Veuillez saisir le mot de passe administrateur', '⚠️');
+    return;
   }
-  if (supabaseLoginOk || pwd === saved) {
+
+  try {
+    let endpoint = '/api/admin/login';
+    if (window.__emilAdminNeedsSetup) {
+      if (pwd.trim().length < 8) {
+        showToast('Le mot de passe initial doit contenir au moins 8 caractères.', '⚠️');
+        return;
+      }
+      if ((confirmInput?.value || '') !== pwd) {
+        showToast('Les deux mots de passe ne correspondent pas.', '⚠️');
+        return;
+      }
+      endpoint = '/api/admin/auth/setup';
+    }
+
+    const res = await fetch(emilApiUrl(endpoint), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ password: pwd })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (res.status === 428 || data.needsSetup) {
+      window.__emilAdminNeedsSetup = true;
+      await openAdmin();
+      showToast('Initialisez votre mot de passe administrateur avant la première connexion.', '⚠️');
+      return;
+    }
+
+    if (!res.ok || !data.ok || !data.token) {
+      throw new Error(data.error || 'Mot de passe administrateur incorrect');
+    }
+
+    window.__emilAdminToken = data.token;
+    window.__emilAdminNeedsSetup = false;
     adminLoggedIn = true;
     adminSessionStart = Date.now();
-    DB.set('adminSession', { token: 'sess_' + Date.now(), expiry: Date.now() + 999999999 }); // No timeout
+    DB.set('adminSession', { active: true, expiresAt: data.expiresAt || null });
+
+    if (window.supabaseClient?.auth && ADMIN_EMAIL) {
+      window.supabaseClient.auth.signInWithPassword({ email: ADMIN_EMAIL, password: pwd }).catch(() => {});
+    }
+
     document.getElementById('admin-login').style.display = 'none';
     showAdminPanel();
     startAdminSessionTimer();
-  } else {
-    showToast('Mot de passe administrateur incorrect', '❌');
-    document.getElementById('admin-pwd').value = '';
-    // Shake effect
+  } catch (err) {
+    window.__emilAdminToken = null;
+    adminLoggedIn = false;
+    showToast(err?.message || 'Mot de passe administrateur incorrect', '❌');
+    if (pwdInput) pwdInput.value = '';
+    if (confirmInput) confirmInput.value = '';
     const box = document.querySelector('.login-box');
     if (box) { box.style.animation = 'none'; requestAnimationFrame(() => { box.style.animation = 'shake .4s ease'; }); }
   }
 }
 
 function startAdminSessionTimer() {
-  // No auto-timeout timer needed
   const timeEl = document.getElementById('admin-session-time');
   if (timeEl) timeEl.textContent = '';
 }
 
 function logoutAdmin() {
   if (window.supabaseClient?.auth) window.supabaseClient.auth.signOut().catch(error => console.warn('[Admin] Déconnexion Supabase impossible :', error));
+  window.__emilAdminToken = null;
   adminLoggedIn = false;
   adminSessionStart = null;
   clearInterval(adminSessionTimer);
@@ -13499,8 +13989,10 @@ function logoutAdmin() {
   // Reset login form
   const loginEl = document.getElementById('admin-login');
   const pwdEl   = document.getElementById('admin-pwd');
+  const confirmEl = document.getElementById('admin-pwd-setup-confirm');
   if (loginEl) loginEl.style.display = '';
   if (pwdEl)   pwdEl.value = '';
+  if (confirmEl) confirmEl.value = '';
   // Go straight to home page
   currentPage = 'home';
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -13512,21 +14004,43 @@ function logoutAdmin() {
 }
 
 function checkAdminSession() {
-  const session = DB.get('adminSession', null);
-  if (session && session.expiry > Date.now()) {
-    return true;
-  }
-  DB.set('adminSession', null);
-  return false;
+  return Boolean(window.__emilAdminToken && adminLoggedIn);
 }
 
-// Override openAdmin to require fresh login every time
-function openAdmin() {
-  // Always show login — no persistent session
+// Override openAdmin to require fresh server-verified login every time
+async function openAdmin() {
+  window.__emilAdminToken = null;
+  adminLoggedIn = false;
   document.getElementById('admin-login').style.display = '';
   document.getElementById('admin-panel').classList.add('open');
   const pwdEl = document.getElementById('admin-pwd');
+  const confirmWrap = document.getElementById('admin-setup-confirm-wrap');
+  const confirmEl = document.getElementById('admin-pwd-setup-confirm');
+  const subEl = document.getElementById('admin-login-subtitle');
+  const hintEl = document.getElementById('admin-login-hint');
+  const btnEl = document.getElementById('admin-login-btn');
   if (pwdEl) { pwdEl.value = ''; setTimeout(() => pwdEl.focus(), 200); }
+  if (confirmEl) confirmEl.value = '';
+
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/auth/status'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const st = await res.json().catch(() => ({}));
+    const needsSetup = Boolean(st?.needsSetup);
+    window.__emilAdminNeedsSetup = needsSetup;
+    if (confirmWrap) confirmWrap.style.display = needsSetup ? 'block' : 'none';
+    if (subEl) subEl.textContent = needsSetup ? 'Configuration initiale administrateur' : "Panneau d'administration";
+    if (hintEl) {
+      hintEl.style.display = needsSetup ? 'block' : 'none';
+      hintEl.textContent = needsSetup ? 'Définissez le mot de passe administrateur serveur (minimum 8 caractères).' : '';
+    }
+    if (btnEl) btnEl.textContent = needsSetup ? 'Initialiser le mot de passe' : 'Se connecter';
+  } catch (_) {
+    window.__emilAdminNeedsSetup = false;
+    if (confirmWrap) confirmWrap.style.display = 'none';
+    if (hintEl) hintEl.style.display = 'none';
+    if (subEl) subEl.textContent = "Panneau d'administration";
+    if (btnEl) btnEl.textContent = 'Se connecter';
+  }
 }
 
 // Override closeAdmin to do a proper logout
@@ -13902,12 +14416,13 @@ async function sendAdminPushNotification(){
     pushAdminStatus('Envoi de la notification à OneSignal…');
 
     const response=await fetchWithTimeout(
-      EMIL_PUSH_API_ENDPOINT,
+      emilApiUrl(EMIL_PUSH_API_ENDPOINT),
       {
         method:'POST',
         headers:{
           'Content-Type':'application/json',
-          'Accept':'application/json'
+          'Accept':'application/json',
+          ...(window.__emilAdminToken ? { Authorization: 'Bearer ' + window.__emilAdminToken } : {})
         },
         credentials:'same-origin',
         body:JSON.stringify(payload)
@@ -14190,51 +14705,80 @@ window.addEventListener('load', function() {
 </script>
 <script>
 (() => {
-  const compress = file => new Promise((resolve, reject) => { const img = new Image(); const reader = new FileReader(); reader.onload = () => { img.onload = () => { const max = 1400, ratio = Math.min(1, max / Math.max(img.width, img.height)); const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(img.width * ratio)); canvas.height = Math.max(1, Math.round(img.height * ratio)); canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); resolve({ base64: canvas.toDataURL('image/jpeg', .78), mime: 'image/jpeg' }); }; img.onerror = reject; img.src = reader.result; }; reader.onerror = reject; reader.readAsDataURL(file); });
-  const base64ToBytes = value => { const padding = '='.repeat((4 - value.length % 4) % 4); const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...raw].map(char => char.charCodeAt(0))); };
+  const compress = file => new Promise((resolve, reject) => { const img = new Image(); const reader = new FileReader(); reader.onload = () => { img.onload = () => { const max = 1000, ratio = Math.min(1, max / Math.max(img.width, img.height)); const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(img.width * ratio)); canvas.height = Math.max(1, Math.round(img.height * ratio)); canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); resolve({ base64: canvas.toDataURL('image/jpeg', .76), mime: 'image/jpeg' }); }; img.onerror = reject; img.src = reader.result; }; reader.onerror = reject; reader.readAsDataURL(file); });
+  async function uploadReviewPhoto(file, productId) {
+    if (!file) return null;
+    if (!file.type.startsWith('image/') || file.size > 8 * 1024 * 1024) {
+      throw new Error('La photo doit être une image de 8 Mo maximum.');
+    }
+    if (window.supabaseClient && typeof window.uploadSupabaseMedia === 'function') {
+      try { return await window.uploadSupabaseMedia(file, 'review-images', productId || 'general'); } catch (_) {}
+    }
+    if (typeof firebase !== 'undefined' && firebase.apps.length && typeof firebase.storage === 'function') {
+      try {
+        const storage = firebase.storage(firebase.app());
+        const safeName = file.name.replace(/[^a-z0-9._-]/gi, '-');
+        const snap = await storage.ref().child(`reviews/${productId || 'general'}/${Date.now()}-${safeName}`).put(file, { contentType: file.type, cacheControl: 'public,max-age=31536000' });
+        return await snap.ref.getDownloadURL();
+      } catch (_) {}
+    }
+    const compressed = await compress(file);
+    const uploadRes = await fetch(emilApiUrl('/api/upload'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ dataUrl: compressed.base64, folder: 'reviews', name: productId || 'general' })
+    });
+    const uploadJson = await uploadRes.json().catch(() => ({}));
+    if (!uploadRes.ok || (!uploadJson.imageUrl && !uploadJson.url && !uploadJson.dataUrl)) {
+      throw new Error(uploadJson.error || 'Téléversement photo impossible.');
+    }
+    return uploadJson.imageUrl || uploadJson.url || uploadJson.dataUrl;
+  }
+  window.__emilUploadReviewPhoto = uploadReviewPhoto;
+
   async function submitReview(productId, prefix) {
     const name=document.getElementById(prefix+'-name')?.value.trim();
     const comment=document.getElementById(prefix+'-text')?.value.trim();
     const rating=Number(document.getElementById(prefix+'-stars')?.value||0);
     const file=document.getElementById(prefix+'-photo')?.files?.[0];
     if(!name||!comment||!rating){ if(window.showToast)window.showToast('Nom, note et commentaire requis','⚠️'); return false; }
-    if(file && (!file.type.startsWith('image/') || file.size>8*1024*1024)){ if(window.showToast)window.showToast('La photo doit être une image de 8 Mo maximum.','⚠️'); return false; }
     try {
-      let imageUrl=null;
-      if(file){
-        if(window.supabaseClient) imageUrl=await window.uploadSupabaseMedia(file,'review-images',productId||'general');
-        else {
-          if(typeof firebase==='undefined' || !firebase.apps.length) throw new Error('Firebase indisponible.');
-          const storage=typeof firebase.storage==='function' ? firebase.storage(firebase.app()) : null;
-          if(!storage) throw new Error('Storage indisponible pour cette image.');
-          const safeName=file.name.replace(/[^a-z0-9._-]/gi,'-');
-          const snap=await storage.ref().child(`reviews/${productId||'general'}/${Date.now()}-${safeName}`).put(file,{contentType:file.type,cacheControl:'public,max-age=31536000'});
-          imageUrl=await snap.ref.getDownloadURL();
-        }
-      }
-      const review={name,authorName:name,productId:productId||'general',rating,stars:rating,comment,textFR:comment,textEN:'',imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),approved:false,pending:true,verified:false};
+      const imageUrl = file ? await uploadReviewPhoto(file, productId) : null;
+      const review={name,authorName:name,productId:productId||'general',rating,stars:rating,comment,textFR:comment,textEN:'',imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false};
       const pending=Array.isArray(window.pendingReviews)?window.pendingReviews:[];
       const current=Array.isArray(window.reviews)?window.reviews:[];
       const savedReview={...review,id:'rv'+Date.now()};
       pending.unshift(savedReview);
       window.pendingReviews=pending;
-      window.reviews=[...current, savedReview];
-      if(window.supabaseClient) await window.saveReviewToSupabase(savedReview);
-      else {
-        if(typeof firebaseDb==='undefined'||!firebaseDb) throw new Error('Realtime Database indisponible.');
-        await firebaseDb.ref('storedData/reviews').set([...current, savedReview]);
+      window.reviews=[savedReview, ...current];
+      let persistedRemote = false;
+      if(window.supabaseClient && typeof window.saveReviewToSupabase === 'function') {
+        try { await window.saveReviewToSupabase(savedReview); persistedRemote = true; } catch (_) {}
       }
-      if(typeof DB!=='undefined')DB.set('reviews',[...current, savedReview]);
+      if(typeof firebaseDb!=='undefined' && firebaseDb) {
+        try { await firebaseDb.ref('storedData/reviews').set(window.reviews); persistedRemote = true; } catch (_) {}
+      }
+      if(!persistedRemote) throw new Error('Aucun backend de sauvegarde disponible.');
+      if(typeof DB!=='undefined')DB.set('reviews', window.reviews);
       if(typeof window.resetPublicReviewForm==='function')window.resetPublicReviewForm(prefix);
       if(window.showToast)window.showToast('Avis soumis pour modération','✅');
       return true;
     } catch(e) {
       console.error('[Reviews] Upload error:',e);
-      if(window.showToast)window.showToast('Avis non envoyé : vérifiez la configuration Supabase.','❌');
+      if(window.showToast)window.showToast(e?.message || 'Avis non envoyé : vérifiez la connexion.','❌');
       return false;
     }
   }
-  async function renderProductReviews(productId, target) { try { const rows=(Array.isArray(window.reviews)?window.reviews:[]).filter(r=>(r.productId||r.productId==='general')===productId); target.innerHTML = rows.length ? '<div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin:10px 0">Avis</div>' + rows.map(r => `<div class="review-card" style="margin-bottom:10px"><div class="review-stars">${'★'.repeat(Number(r.rating)||0)}<span class="star empty">${'★'.repeat(5-(Number(r.rating)||0))}</span></div>${r.imageUrl||r.photoUrl?`<img src="${String(r.imageUrl||r.photoUrl).replace(/[<>]/g,'')}" alt="Photo jointe à l’avis" loading="eager" fetchpriority="high" decoding="sync" style="width:100%;max-height:220px;object-fit:cover;border-radius:6px;margin:0 0 12px;border:1px solid rgba(201,168,76,.18)">`:''}<div class="review-text">${String(r.comment||'').replace(/[<>]/g,'')}</div><div class="review-author"><div class="review-avatar">${String(r.authorName||r.name||'?').slice(0,1).toUpperCase()}</div><div class="review-author-info"><div class="review-author-name">${String(r.authorName||r.name||'Client').replace(/[<>]/g,'')}</div><div class="review-author-meta">Avis vérifié après modération</div></div></div></div>`).join('') : '<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>'; } catch {} }
+  async function renderProductReviews(productId, target) {
+    try {
+      const source = Array.isArray(window.reviews) ? window.reviews : [];
+      const rows = source.filter(r => (typeof reviewIsPublic === 'function' ? reviewIsPublic(r) : r?.approved !== false && r?.pending !== true) && String(r.productId || '') === String(productId || ''));
+      if (!target) return;
+      target.innerHTML = rows.length
+        ? '<div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin:10px 0">Avis</div>' + rows.map(r => (typeof renderReviewCard === 'function' ? renderReviewCard(r) : '')).join('')
+        : '<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>';
+    } catch {}
+  }
 function injectProductReview(productId) { const body = document.getElementById('pm-body'); if (!body || body.querySelector('.emil-product-review')) return; const box = document.createElement('section'); box.className = 'emil-product-review public-review-form'; box.innerHTML = `<h3>Votre expérience</h3><p>Partagez votre avis sur ce produit. Il sera publié après modération.</p><div class="pub-star-picker" id="product-rv-picker"><span class="pub-star" data-v="1">★</span><span class="pub-star" data-v="2">★</span><span class="pub-star" data-v="3">★</span><span class="pub-star" data-v="4">★</span><span class="pub-star" data-v="5">★</span></div><input type="hidden" id="product-rv-stars" value="0"><input class="form-input" id="product-rv-name" placeholder="Votre nom" style="margin-bottom:8px;width:100%;box-sizing:border-box;"><textarea class="form-textarea" id="product-rv-text" placeholder="Votre avis" style="margin-bottom:8px;width:100%;box-sizing:border-box;"></textarea><label for="product-rv-photo" id="product-rv-photo-label" style="display:flex;align-items:center;gap:clamp(12px,3vw,18px);width:100%;min-height:100px;margin-bottom:12px;padding:clamp(15px,4vw,24px);background:#1f1f1f;border:1px solid rgba(201,163,75,.45);border-radius:12px;cursor:pointer;transition:all .3s ease;box-sizing:border-box;overflow:hidden;"><div style="width:clamp(48px,12vw,58px);height:clamp(48px,12vw,58px);min-width:clamp(48px,12vw,58px);border-radius:50%;background:rgba(201,163,75,.12);display:flex;align-items:center;justify-content:center;color:#d5ad4e;font-size:clamp(24px,6vw,30px);flex-shrink:0;">✦</div><div style="display:flex;flex-direction:column;gap:5px;min-width:0;flex:1;"><span id="product-rv-photo-title" style="font-family:Georgia,serif;font-size:clamp(17px,4vw,20px);color:#d5ad4e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Ajouter une photo</span><span id="product-rv-photo-info" style="font-size:clamp(12px,3.5vw,14px);color:#9ca3af;line-height:1.5;">Cliquez pour sélectionner · JPG, PNG ou WebP</span></div></label><input id="product-rv-photo" type="file" accept="image/jpeg,image/png,image/webp" style="display:none"><button class="btn-primary" id="product-rv-submit" style="max-width:100%;box-sizing:border-box;">Soumettre mon avis</button><div class="emil-product-approved-reviews"></div>`; body.appendChild(box); const photoInput = box.querySelector('#product-rv-photo'); const photoLabel = box.querySelector('#product-rv-photo-label'); photoInput.addEventListener('change', () => { if (photoInput.files && photoInput.files[0]) { box.querySelector('#product-rv-photo-title').textContent = photoInput.files[0].name; box.querySelector('#product-rv-photo-info').textContent = 'Photo sélectionnée avec succès ✓'; } }); photoLabel.addEventListener('dragover', e => { e.preventDefault(); photoLabel.style.borderColor = '#d5ad4e'; photoLabel.style.background = 'rgba(201,163,75,.08)'; }); photoLabel.addEventListener('dragleave', () => { photoLabel.style.borderColor = 'rgba(201,163,75,.45)'; photoLabel.style.background = '#1f1f1f'; }); photoLabel.addEventListener('drop', e => { e.preventDefault(); photoLabel.style.borderColor = 'rgba(201,163,75,.45)'; photoLabel.style.background = '#1f1f1f'; const file = e.dataTransfer.files[0]; if (file && ['image/jpeg','image/png','image/webp'].includes(file.type)) { const dt = new DataTransfer(); dt.items.add(file); photoInput.files = dt.files; box.querySelector('#product-rv-photo-title').textContent = file.name; box.querySelector('#product-rv-photo-info').textContent = 'Photo sélectionnée avec succès ✓'; } }); box.querySelectorAll('.pub-star').forEach(star => star.addEventListener('click', () => { const n = Number(star.dataset.v); document.getElementById('product-rv-stars').value = n; box.querySelectorAll('.pub-star').forEach(s => s.classList.toggle('active', Number(s.dataset.v) <= n)); })); box.querySelector('#product-rv-submit').addEventListener('click', () => submitReview(productId, 'product-rv')); renderProductReviews(productId, box.querySelector('.emil-product-approved-reviews')); }  function addPhotoField() { if (document.getElementById('pub-rv-photo')) return; const text = document.getElementById('pub-rv-text'); if (!text) return; const wrap = document.createElement('div'); wrap.style.cssText = 'margin-bottom:14px'; wrap.innerHTML = '<label class="form-label">Photo optionnelle</label><input class="form-input" id="pub-rv-photo" type="file" accept="image/jpeg,image/png,image/webp">'; text.parentElement.after(wrap); }
   function installHooks() { addPhotoField(); const oldSubmit = window.submitPublicReview; window.submitPublicReview = async function() { const productId = document.getElementById('pub-rv-product')?.value || 'general'; try { await submitReview(productId, 'pub-rv'); document.getElementById('pub-rv-sent')?.classList.add('show'); } catch (e) { if (window.showToast) window.showToast(e.message, '❌'); } return false; }; const originalOpen = window.openProduct; if (typeof originalOpen === 'function') window.openProduct = function(id) { originalOpen(id); setTimeout(() => injectProductReview(id), 250); }; }
   window.addEventListener('load', () => setTimeout(installHooks, 500));
@@ -14381,32 +14925,109 @@ window.addEventListener('load', () => setTimeout(() => {
     const country=q('#c-phone-country')?.value||'+237';if(country!=='+237')throw new Error('Le paiement local nécessite le pays Cameroun (+237).');const method=q('input[name="emil-pay"]:checked')?.value||'mtn_momo';if(!['mtn_momo','orange_money'].includes(method))throw new Error('Pour le paiement local, choisissez MTN Mobile Money ou Orange Money.');return {method,paymentScope:'local'};
   }
   function getCheckoutData(){
-    const name=q('#c-name')?.value.trim(), phone=(typeof window.getFullPhone==='function'?window.getFullPhone():q('#c-phone')?.value||'').replace(/\s/g,''); const city=q('#c-city')?.value||''; const address=q('#c-address')?.value.trim(); const notes=q('#c-msg')?.value.trim()||'';
+    const name=q('#c-name')?.value.trim(), phone=(typeof window.getFullPhone==='function'?window.getFullPhone():q('#c-phone')?.value||'').replace(/\s/g,''); const city=q('#c-city')?.value||'Douala'; const quartier=city==='Douala'?(q('#c-quartier')?.value||''):''; const address=q('#c-address')?.value.trim(); const notes=q('#c-msg')?.value.trim()||'';
     if(!name||!address||((window.__emilPaymentScope||'local')==='local'&&!phone)) throw new Error('Veuillez renseigner votre nom, votre téléphone et votre adresse.');
-    const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0}; const fee=Number((q('#co-delivery')?.textContent||'').replace(/\D/g,''))||0; const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0; const promo=renderCheckoutPromo(); const payment=checkoutPaymentState();
-    return {name,phone,city,address,notes,subtotal:Number(totals.subtotal||0),promoCode:promo.code||null,promoDiscount:Number(promo.discount||0),deliveryFee:fee,giftFee:gift,total:Math.max(0,Number(totals.subtotal||0)-Number(promo.discount||0)+fee+gift),reference:'EMIL-'+Date.now(),...payment};
+    const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0};
+    const fee=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:(Number((q('#co-delivery')?.textContent||'').replace(/\D/g,''))||0);
+    const normalFee=(typeof window.__emilCheckoutNormalDelivery==='number')?window.__emilCheckoutNormalDelivery:fee;
+    const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0;
+    const promo=renderCheckoutPromo(); const payment=checkoutPaymentState();
+    const orderId=window.__emilCurrentReservationOrderId||('EMIL-'+Date.now()+'-'+Math.random().toString(36).slice(2,6).toUpperCase());
+    window.__emilCurrentReservationOrderId=orderId;
+    return {orderId,reference:orderId,name,phone,city,quartier,address,notes,subtotal:Number(totals.subtotal||0),promoCode:promo.code||null,promoDiscount:Number(promo.discount||0),deliveryFee:fee,normalDeliveryFee:normalFee,promoFreeDelivery:Boolean(window.__emilCheckoutFreeDelivery),giftFee:gift,total:Math.max(0,Number(totals.subtotal||0)-Number(promo.discount||0)+fee+gift),...payment};
   }
   window.proceedSecurePayment=async function(){
     let data; try{data=getCheckoutData();}catch(e){return toast(e.message,'⚠️');}
     const button=q('.btn-secure-payment'); if(button){button.disabled=true;button.querySelector('span:last-child').textContent='Connexion sécurisée…';}
     try{
       if(data.promoCode){ const consumed=await consumePromoCode(data.promoCode); if(!consumed.ok) throw new Error('Ce code de réduction est invalide ou déjà utilisé.'); }
-      const order={...data,id:data.reference,status:'En attente',date:new Date().toISOString(),items:[...(typeof cart!=='undefined'?cart:(window.cart||[]))],paymentProvider:'notchpay',paymentStatus:'pending'};
+      if(typeof window.reserveCheckoutPromoSlot==='function'){ await window.reserveCheckoutPromoSlot(data); }
+      const freshFee=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:data.deliveryFee;
+      const items=[...(typeof cart!=='undefined'?cart:(window.cart||[]))];
+      const createRes=await fetch(emilApiUrl('/api/orders'),{
+        method:'POST',
+        headers:{'Content-Type':'application/json',Accept:'application/json'},
+        body:JSON.stringify({
+          orderId:data.orderId,
+          reference:data.reference,
+          name:data.name,
+          phone:data.phone,
+          city:data.city,
+          quartier:data.quartier,
+          address:data.address,
+          notes:data.notes,
+          items,
+          subtotal:data.subtotal,
+          giftFee:data.giftFee,
+          promoCode:data.promoCode,
+          promoDiscount:data.promoDiscount,
+          deliveryFee:freshFee,
+          method:data.method,
+          paymentScope:data.paymentScope,
+          paymentProvider:'notchpay',
+          channel:'notchpay'
+        })
+      });
+      const createJson=await createRes.json().catch(()=>({}));
+      if(!createRes.ok||!createJson.ok||!createJson.order) throw new Error(createJson.error||'Impossible de créer la commande sur le serveur.');
+      if(createJson.campaign){ window.__emilFreeDeliveryPromo=createJson.campaign; if(typeof updateFreeDeliveryBanner==='function')updateFreeDeliveryBanner(); }
+      if(createJson.tamperCorrected || Number(createJson.order.deliveryFee)!==Number(freshFee)){
+        window.__emilCheckoutDeliveryFee=Number(createJson.order.deliveryFee||0);
+        window.__emilCheckoutNormalDelivery=Number(createJson.order.normalDeliveryFee||0);
+        window.__emilCheckoutFreeDelivery=Boolean(createJson.order.promoFreeDelivery);
+        if(typeof updateDeliveryFee==='function')updateDeliveryFee();
+        if(Number(createJson.order.deliveryFee)!==Number(freshFee)){
+          throw new Error(lang==='fr'?'La promotion livraison offerte vient de se terminer. Le total a été mis à jour avec les frais standards.':'Free delivery offer just ended. Order total updated with standard delivery.');
+        }
+      }
+      const order={...data,...createJson.order,id:createJson.order.id||data.orderId,date:createJson.order.date||new Date().toISOString()};
+      const existingIdx=orders.findIndex(o=>o.id===order.id);
+      if(existingIdx>=0)orders[existingIdx]=order; else orders.unshift(order);
+      DB.set('orders',orders); lastOrderData=order; window.currentOrder=order;
       if(!NOTCHPAY_CONFIG.createPaymentEndpoint){
         if(!NOTCHPAY_CONFIG.publicKey) throw new Error('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey pour ouvrir le paiement client-side.');
-        orders.unshift(order); DB.set('orders',orders); lastOrderData=order; window.currentOrder=order; await window.openClientSideNotchPay(data.total,'XAF',{name:data.name,phone:data.phone,email:data.email||'',mode:data.paymentScope||data.method},data.reference); return;
+        window.__emilOrderSubmitted=true;
+        await window.openClientSideNotchPay(order.total,'XAF',{name:order.name,phone:order.phone,email:data.email||'',mode:data.paymentScope||data.method},order.id);
+        return;
       }
-      const response=await fetch(NOTCHPAY_CONFIG.createPaymentEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order,customer:{name:data.name,email:data.email||'',phone:data.phone,mode:data.paymentScope||data.method},callbackUrl:NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname})});
+      const response=await fetch(NOTCHPAY_CONFIG.createPaymentEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order,customer:{name:order.name,email:data.email||'',phone:order.phone,mode:data.paymentScope||data.method},callbackUrl:NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname})});
       const result=await response.json().catch(()=>({}));
       if(!response.ok||(!result.checkoutUrl&&!result.paymentId&&!result.payment?.transaction?.id)) throw new Error(result.message||'Impossible d’initialiser le paiement sécurisé.');
-      orders.unshift(order); DB.set('orders',orders); lastOrderData=order; window.currentOrder=order;
       const paymentId=result.paymentId||result.payment?.transaction?.id; const client=initNotchPayClient();
-      if(client&&paymentId){ client.checkout({paymentId,onSuccess:tx=>{window.location.href=(NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname)+'?reference='+encodeURIComponent(tx.reference||order.id)},onError:err=>toast(err?.message||'Paiement refusé','❌'),onClose:()=>toast('Checkout Notch Pay fermé.','ℹ️')}); }
-      else if(result.checkoutUrl) location.href=result.checkoutUrl; else throw new Error('SDK Notch Pay indisponible ou clé publique absente.');
-    }catch(e){ toast(e.message||'Paiement indisponible','❌'); }
+      if(client&&paymentId){
+        window.__emilOrderSubmitted=true;
+        client.checkout({paymentId,onSuccess:tx=>{window.location.href=(NOTCHPAY_CONFIG.callbackUrl||location.origin+location.pathname)+'?reference='+encodeURIComponent(tx.reference||order.id)},onError:err=>{window.__emilOrderSubmitted=false;if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_error');toast(err?.message||'Paiement refusé','❌');},onClose:()=>{if(typeof window.releaseCheckoutPromoSlot==='function')window.releaseCheckoutPromoSlot('notchpay_closed');toast('Checkout Notch Pay fermé.','ℹ️');}});
+      }
+      else if(result.checkoutUrl){ window.__emilOrderSubmitted=true; location.href=result.checkoutUrl; }
+      else throw new Error('SDK Notch Pay indisponible ou clé publique absente.');
+    }catch(e){
+      if(!window.__emilOrderSubmitted && typeof window.releaseCheckoutPromoSlot==='function') window.releaseCheckoutPromoSlot('notchpay_failed');
+      toast(e.message||'Paiement indisponible','❌');
+    }
     finally{ if(button){button.disabled=false;button.querySelector('span:last-child').textContent='Procéder au paiement sécurisé';} }
   };
-  async function handleNotchPayReturn(){ const params=new URLSearchParams(location.search); const reference=params.get('reference')||params.get('trxref'); if(!reference||!NOTCHPAY_CONFIG.verifyPaymentEndpoint)return; try{ const response=await fetch(NOTCHPAY_CONFIG.verifyPaymentEndpoint+'?reference='+encodeURIComponent(reference),{headers:{'Accept':'application/json'}}); const result=await response.json().catch(()=>({})); if(!response.ok||result.status!=='complete') return toast('Paiement non confirmé. Aucun reçu ne sera validé.','⚠️'); const rows=monitoringOrders(); const found=rows.find(o=>o.id===reference||o.reference===reference); if(found){found.status='Validé';found.paymentStatus='complete';DB.set('orders',rows);window.currentOrder=found;lastOrderData=found;if(typeof openReceiptModal==='function')openReceiptModal(found);} toast('Paiement confirmé.','✅'); }catch(e){ console.warn('[Notch Pay] Vérification impossible',e); toast('Vérification du paiement indisponible.','⚠️'); } }
+  async function handleNotchPayReturn(){
+    const params=new URLSearchParams(location.search);
+    const reference=params.get('reference')||params.get('trxref');
+    if(!reference) return;
+    const verifyUrl=NOTCHPAY_CONFIG.verifyPaymentEndpoint || emilApiUrl('/api/payments/notchpay/verify');
+    try{
+      const response=await fetch(verifyUrl,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({orderId:reference,paymentRef:reference})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok||result.verified!==true) return toast(result.error||'Paiement non confirmé. Aucun reçu ne sera validé.','⚠️');
+      const rows=monitoringOrders();
+      const idx=rows.findIndex(o=>o.id===reference||o.reference===reference);
+      const savedOrder=result.order || (idx>=0?rows[idx]:null);
+      if(savedOrder){
+        savedOrder.status='Validé'; savedOrder.paymentStatus='complete';
+        if(idx>=0) rows[idx]=savedOrder; else rows.unshift(savedOrder);
+        DB.set('orders',rows); window.currentOrder=savedOrder; lastOrderData=savedOrder;
+        if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
+      }
+      if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
+      toast('Paiement confirmé.','✅');
+    }catch(e){ console.warn('[Notch Pay] Vérification impossible',e); toast('Vérification du paiement indisponible.','⚠️'); }
+  }
   function whatsappProductFor(item){ const list=Array.isArray(products)?products:[]; return list.find(p=>String(p.id)===String(item?.id))||null; }
   function whatsappVariantLines(item,product){
     const variants=[]; const push=(label,value)=>{if(value!==undefined&&value!==null&&String(value).trim()!=='')variants.push(`${label} : ${String(value).trim()}`);};
@@ -14414,14 +15035,75 @@ window.addEventListener('load', () => setTimeout(() => {
     const extra=item?.variants&&typeof item.variants==='object'?item.variants:{}; push('Taille',extra.size??extra.taille); push('Couleur',extra.color??extra.couleur); push('Pointure',extra.pointure??extra.shoeSize); push('Contenance',extra.volume??extra.contenance);
     if(product?.variant&&typeof product.variant==='string'&&!variants.length)push('Variante',product.variant); return variants.length?variants.join(' / '):'Standard';
   }
-  window.openWhatsAppFallback=function(){
-    const name=q('#c-name')?.value.trim()||''; const phone=(typeof window.getFullPhone==='function'?window.getFullPhone():q('#c-phone')?.value||'').replace(/\s/g,''); const city=q('#c-city')?.value||''; const address=q('#c-address')?.value.trim()||''; if(!name||!phone||!address)return toast('Veuillez renseigner votre nom, votre téléphone et votre adresse.','⚠️');
+  window.openWhatsAppFallback=async function(){
+    const name=q('#c-name')?.value.trim()||''; const phone=(typeof window.getFullPhone==='function'?window.getFullPhone():q('#c-phone')?.value||'').replace(/\s/g,''); const city=q('#c-city')?.value||'Douala'; const quartier=city==='Douala'?(q('#c-quartier')?.value||''):''; const address=q('#c-address')?.value.trim()||''; if(!name||!phone||!address)return toast('Veuillez renseigner votre nom, votre téléphone et votre adresse.','⚠️');
     const items=typeof cart!=='undefined'&&Array.isArray(cart)?cart:(Array.isArray(window.cart)?window.cart:[]); if(!items.length)return toast('Votre panier est vide.','⚠️');
-    const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0}; const delivery=Number((q('#co-delivery')?.textContent||'').replace(/\D/g,''))||0; const promo=typeof renderCheckoutPromo==='function'?renderCheckoutPromo():{discount:0}; const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0; const subtotal=Number(totals.subtotal||0); const discount=Number(promo.discount||0); const total=Math.max(0,subtotal-discount+delivery+gift); const amount=v=>Math.round(Number(v||0)).toLocaleString('fr-FR');
-    const lines=[`Bonjour L'Empreinte d'Emil, je souhaite passer une commande :`,'',`📋 INFORMATIONS CLIENT :`,'',`- Nom : ${name}`,`- Téléphone : ${phone}`,`- Adresse de livraison : ${address}${city?', '+city:''}`,'',`🛍️ PRODUITS SÉLECTIONNÉS :`,''];
+    const totals=typeof window.calcCartTotals==='function'?window.calcCartTotals(city):{subtotal:0};
+    let delivery=(typeof window.__emilCheckoutDeliveryFee==='number')?window.__emilCheckoutDeliveryFee:(Number((q('#co-delivery')?.textContent||'').replace(/\D/g,''))||0);
+    let normalDelivery=(typeof window.__emilCheckoutNormalDelivery==='number')?window.__emilCheckoutNormalDelivery:delivery;
+    const promo=typeof renderCheckoutPromo==='function'?renderCheckoutPromo():{code:null,discount:0};
+    const gift=(typeof giftSelected!=='undefined'&&giftSelected&&typeof giftSettings!=='undefined')?Number(giftSettings.price||0):0;
+    const subtotal=Number(totals.subtotal||0); const discount=Number(promo.discount||0);
+    const orderId=window.__emilCurrentReservationOrderId||('EMIL-'+Date.now()+'-'+Math.random().toString(36).slice(2,6).toUpperCase());
+    window.__emilCurrentReservationOrderId=orderId;
+    let savedOrder=null;
+    try{
+      const createRes=await fetch(emilApiUrl('/api/orders'),{
+        method:'POST',
+        headers:{'Content-Type':'application/json',Accept:'application/json'},
+        body:JSON.stringify({
+          orderId,
+          reference:orderId,
+          name,phone,city,quartier,address,
+          notes:q('#c-msg')?.value.trim()||'',
+          items,subtotal,giftFee:gift,
+          promoCode:promo.code||null,
+          promoDiscount:discount,
+          deliveryFee:delivery,
+          method:'whatsapp',
+          paymentProvider:'whatsapp',
+          channel:'whatsapp'
+        })
+      });
+      const createJson=await createRes.json().catch(()=>({}));
+      if(createJson && createJson.campaign){
+        window.__emilFreeDeliveryPromo=createJson.campaign;
+        if(typeof updateFreeDeliveryBanner==='function') updateFreeDeliveryBanner();
+      }
+      if(createRes.ok && createJson.ok && createJson.order){
+        savedOrder=createJson.order;
+        delivery=Number(savedOrder.deliveryFee??savedOrder.delivery??delivery);
+        normalDelivery=Number(savedOrder.normalDeliveryFee??normalDelivery);
+      }
+    }catch(_){}
+    const isFree=Boolean(savedOrder?.promoFreeDelivery ?? (window.__emilCheckoutFreeDelivery && delivery===0));
+    const total=Number(savedOrder?.total ?? Math.max(0,subtotal-discount+delivery+gift));
+    const amount=v=>Math.round(Number(v||0)).toLocaleString('fr-FR');
+    const locationLabel=quartier&&city==='Douala'?`Douala · ${quartier}`:city;
+    if(!savedOrder){
+      savedOrder={id:orderId,reference:orderId,name,phone,city:locationLabel,rawCity:city,quartier,address,notes:q('#c-msg')?.value.trim()||'',items:[...items],subtotal,delivery,deliveryFee:delivery,normalDeliveryFee:normalDelivery,promoFreeDelivery:isFree,giftPrice:gift,giftFee:gift,promoSavings:discount,promoDiscount:discount,total,method:'whatsapp',status:'En attente',date:new Date().toISOString()};
+    }
+    const existingIdx=orders.findIndex(o=>o.id===savedOrder.id);
+    if(existingIdx>=0)orders[existingIdx]=savedOrder; else orders.unshift(savedOrder);
+    DB.set('orders',orders); lastOrderData=savedOrder; window.currentOrder=savedOrder;
+    if(typeof awardLoyaltyPoints==='function') awardLoyaltyPoints(phone,total);
+
+    const lines=[`Bonjour L'Empreinte d'Emil, je souhaite passer une commande (#${savedOrder.id}) :`,'',`📋 INFORMATIONS CLIENT :`,'',`- Nom : ${name}`,`- Téléphone : ${phone}`,`- Adresse de livraison : ${address}${locationLabel?', '+locationLabel:''}`,'',`🛍️ PRODUITS SÉLECTIONNÉS :`,''];
     items.forEach((item,i)=>{ const product=whatsappProductFor(item); const label=product?(typeof prodName==='function'?prodName(product):(product.nameFR||product.name||product.nameEN||'Produit')):(item.name||item.nameFR||item.nameEN||`Produit ${item.id||''}`); const qty=Math.max(1,Number(item.qty||1)); const unit=Number(item.price??product?.price??0); const variant=whatsappVariantLines(item,product); lines.push(`${i+1}. ${label} (${variant}) - ${qty} x ${amount(unit)} FCFA = ${amount(unit*qty)} FCFA`); });
-    lines.push('',`💰 RÉCAPITULATIF FINANCIER :`,'',`- Sous-total : ${amount(subtotal)} FCFA`,`- Frais de livraison : ${amount(delivery)} FCFA`,`- Réduction / Promo : ${discount?'- '+amount(discount)+' FCFA':'Aucun'}`,`- GRAND TOTAL : ${amount(total)} FCFA`,'',`Merci de confirmer ma commande.`);
+    const delLine=isFree?`GRATUIT — 0 FCFA (Offre livraison offerte${normalDelivery>0?' ; tarif normal '+amount(normalDelivery)+' FCFA':''})`:`${amount(delivery)} FCFA`;
+    lines.push('',`💰 RÉCAPITULATIF FINANCIER :`,'',`- Sous-total : ${amount(subtotal)} FCFA`,`- Frais de livraison : ${delLine}`,`- Réduction / Promo : ${discount?'- '+amount(discount)+' FCFA':'Aucun'}`,`- GRAND TOTAL : ${amount(total)} FCFA`,'',`Merci de confirmer ma commande.`);
     const wa=(typeof settings!=='undefined'&&settings.waNumber)||'237694092202'; const target='https://wa.me/'+String(wa).replace(/\D/g,'')+'?text='+encodeURIComponent(lines.join('\n')); window.open(target,'_blank','noopener');
+
+    window.__emilOrderSubmitted=true;
+    window.__emilActiveReservation=null;
+    if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
+    if(typeof clearEngravings==='function') clearEngravings();
+    if(typeof giftSelected!=='undefined') giftSelected=false;
+    document.getElementById('gift-toggle-check')?.classList.remove('checked');
+    document.getElementById('gift-fields')?.classList.remove('show');
+    if(typeof closeModal==='function') closeModal('checkout-modal');
+    if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
+    if(typeof window.refreshFreeDeliveryPromo==='function') window.refreshFreeDeliveryPromo();
   };
   window.sendWhatsApp=window.openWhatsAppFallback;
 
@@ -14443,7 +15125,7 @@ window.addEventListener('load', () => setTimeout(() => {
         big_picture: image,
         data: { productId: product?.id || null }
       };
-      const response = await fetch('/api/notifications/product', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, credentials: 'same-origin', body: JSON.stringify(payload) });
+      const response = await fetch(emilApiUrl('/api/notifications/product'), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(window.__emilAdminToken ? { Authorization: 'Bearer ' + window.__emilAdminToken } : {}) }, credentials: 'same-origin', body: JSON.stringify(payload) });
       if (!response.ok) throw new Error('OneSignal broadcast HTTP ' + response.status);
     } catch (error) {
       console.warn('[OneSignal] Broadcast du nouveau produit échoué, création conservée :', error);
@@ -14646,34 +15328,41 @@ window.enableSmartPush=enableSmartPush;
   const notify=(text,icon='✦')=>{if(typeof window.showToast==='function')window.showToast(text,icon)};
 
   function publicCard(r){
-    const product=r.productId&&typeof getProd==='function'?getProd(r.productId):null;
+    if(typeof renderReviewCard === 'function') return renderReviewCard(r);
+    const product=r.productId&&r.productId!=='general'&&typeof getProd==='function'?getProd(r.productId):null;
     const text=(typeof lang==='undefined'||lang==='fr')?(r.textFR||r.textEN):(r.textEN||r.textFR);
     const photo=r.imageUrl||r.photoUrl;
-    return `<div class="review-card">${product?`<div class="review-product-tag">${escapeHtml(typeof prodName==='function'?prodName(product):product.name)}</div>`:'<div class="review-product-tag">Boutique en général</div>'}<div class="review-stars" aria-label="${r.stars} étoiles">${'★'.repeat(r.stars)}<span class="star empty">${'★'.repeat(5-r.stars)}</span></div>${photo&&/^(https?:\/\/|data:image\/)/i.test(photo)?`<img class="review-photo" src="${escapeHtml(photo)}" alt="Photo jointe à l’avis" loading="eager" decoding="async">`:''}<div class="review-text">${escapeHtml(text)}</div><div class="review-author"><div class="review-avatar">${escapeHtml(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-info"><div class="review-author-name">${escapeHtml(r.name)}</div><div class="review-author-meta">${escapeHtml(r.date?new Date(r.date).toLocaleDateString('fr-FR'):'')}</div></div>${r.verified?'<div class="review-verified">✔ Avis vérifié</div>':''}</div></div>`;
+    const verified=typeof window.isGenuineVerifiedReview==='function'?window.isGenuineVerifiedReview(r):false;
+    return `<div class="review-card">${product?`<div class="review-product-tag">${escapeHtml(typeof prodName==='function'?prodName(product):product.name)}</div>`:'<div class="review-product-tag">Boutique en général</div>'}<div class="review-stars" aria-label="${r.stars} étoiles">${'★'.repeat(r.stars)}<span class="star empty">${'★'.repeat(5-r.stars)}</span></div>${photo&&/^(https?:\/\/|data:image\/)/i.test(photo)?`<img class="review-photo" src="${escapeHtml(photo)}" data-orig-src="${escapeHtml(photo)}" alt="Photo jointe à l’avis" loading="lazy" decoding="async" onerror="emilHandleImgError(this)">`:''}<div class="review-text">${escapeHtml(text)}</div><div class="review-author"><div class="review-avatar">${escapeHtml(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-info"><div class="review-author-name">${escapeHtml(r.name)}</div><div class="review-author-meta">${escapeHtml(r.date?new Date(r.date).toLocaleDateString('fr-FR'):'Publié après modération')}</div></div>${verified?'<div class="review-verified">✔ Achat vérifié</div>':''}</div></div>`;
   }
   function renderPublicReviews(){
     const approved=allReviews().filter(isApproved), grids=[$('#reviews-container'),$('#home-reviews-grid')].filter(Boolean);
     grids.forEach(grid=>{grid.innerHTML=approved.length?approved.sort((a,b)=>b.stars-a.stars).map(publicCard).join(''):'<div style="color:var(--muted);font-size:13px;grid-column:1/-1;text-align:center;padding:32px">Aucun avis pour le moment</div>'});
     const stats=$('#home-reviews-stats'); if(stats&&typeof renderStatsBlock==='function')stats.innerHTML=renderStatsBlock(approved);
   }
-  window.renderReviewsDirect=()=>{renderPublicReviews();return allReviews().filter(isApproved)};
+  window.renderReviewsDirect=data=>{ if(data&&typeof window.reconcileReviews==='function')window.reconcileReviews('firebase',data); renderPublicReviews(); return allReviews().filter(isApproved); };
   window.renderHomeReviews=renderPublicReviews;
   window.renderReviews=renderPublicReviews;
 
   async function persist(list){
     const clean=normalise(list);
+    let saved=false;
     if(window.supabaseClient) {
-      const existing = await window.supabaseClient.from('reviews').select('id');
-      if(existing.error) throw existing.error;
-      const keep = new Set(clean.map(review=>String(review.id)));
-      const removed = (existing.data || []).filter(row=>!keep.has(String(row.id)));
-      await Promise.all(removed.map(row=>window.supabaseClient.from('reviews').delete().eq('id', row.id)));
-      await Promise.all(clean.map(review=>window.saveReviewToSupabase(review)));
+      try {
+        const existing = await window.supabaseClient.from('reviews').select('id');
+        if(existing.error) throw existing.error;
+        const keep = new Set(clean.map(review=>String(review.id)));
+        const removed = (existing.data || []).filter(row=>!keep.has(String(row.id)));
+        await Promise.all(removed.map(row=>window.supabaseClient.from('reviews').delete().eq('id', row.id)));
+        await Promise.all(clean.map(review=>window.saveReviewToSupabase(review)));
+        saved=true;
+      } catch(err) { console.warn('[Reviews] Supabase persist warning:', err); }
     }
-    else {
-      if(typeof firebaseDb==='undefined'||!firebaseDb)throw new Error('Realtime Database indisponible.');
+    if(typeof firebaseDb!=='undefined'&&firebaseDb) {
       await firebaseDb.ref('storedData/reviews').set(clean);
+      saved=true;
     }
+    if(!saved) throw new Error('Aucun backend disponible.');
     window.reviews=clean;
     window.pendingReviews=clean.filter(isPending);
     if(typeof reviews!=='undefined')reviews=clean;
@@ -14684,13 +15373,16 @@ window.enableSmartPush=enableSmartPush;
   }
   async function uploadImage(file,productId){
     if(!file)return '';
+    if(typeof window.__emilUploadReviewPhoto==='function') return await window.__emilUploadReviewPhoto(file, productId);
     if(!/^image\/(jpeg|png|webp|gif)$/i.test(file.type)||file.size>8*1024*1024)throw new Error('La photo doit être une image JPG, PNG, WEBP ou GIF de 8 Mo maximum.');
     if(window.supabaseClient) return window.uploadSupabaseMedia(file,'review-images',productId||'general');
-    if(typeof firebaseStorage==='undefined'||!firebaseStorage)throw new Error('Storage indisponible pour cette image.');
-    const safe=file.name.replace(/[^a-z0-9._-]/gi,'-');
-    const ref=firebaseStorage.ref().child(`reviews/${productId||'general'}/${Date.now()}-${safe}`);
-    const snapshot=await ref.put(file,{contentType:file.type,cacheControl:'public,max-age=31536000'});
-    return snapshot.ref.getDownloadURL();
+    if(typeof firebaseStorage!=='undefined'&&firebaseStorage){
+      const safe=file.name.replace(/[^a-z0-9._-]/gi,'-');
+      const ref=firebaseStorage.ref().child(`reviews/${productId||'general'}/${Date.now()}-${safe}`);
+      const snapshot=await ref.put(file,{contentType:file.type,cacheControl:'public,max-age=31536000'});
+      return snapshot.ref.getDownloadURL();
+    }
+    throw new Error('Upload photo indisponible.');
   }
   async function submitReview(){
     const name=$('#pub-rv-name')?.value.trim(),text=$('#pub-rv-text')?.value.trim(),stars=Number($('#pub-rv-stars')?.value||0),productId=$('#pub-rv-product')?.value||'general',file=$('#pub-rv-photo')?.files?.[0];
@@ -14698,11 +15390,11 @@ window.enableSmartPush=enableSmartPush;
     try{const imageUrl=await uploadImage(file,productId);await persist([{id:'rv_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,authorName:name,productId,stars,rating:stars,textFR:text,textEN:'',comment:text,imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false},...allReviews()]);$('#pub-rv-sent')?.classList.add('show');notify('Merci. Votre avis a été envoyé pour modération.','✅');return false}catch(e){console.error('[Reviews] submission failed:',e);notify(e.message||'Avis non envoyé.','❌');return false}
   }
   window.submitPublicReview=submitReview; window.submitReview=submitReview;
-  async function moderate(id,status){const list=allReviews(),index=list.findIndex(r=>String(r.id)===String(id));if(index<0){notify('Avis introuvable.','❌');return false}list[index]={...list[index],status,approved:status==='approved',pending:status!=='approved'};try{await persist(list);notify(status==='approved'?'Avis approuvé et publié.':'Avis supprimé.','✅');return true}catch(e){console.error('[Reviews] moderation failed:',e);notify('Opération refusée : erreur Firebase.','❌');return false}}
+  async function moderate(id,status){const list=allReviews(),index=list.findIndex(r=>String(r.id)===String(id));if(index<0){notify('Avis introuvable.','❌');return false}list[index]={...list[index],status,approved:status==='approved',pending:status!=='approved'};try{await persist(list);notify(status==='approved'?'Avis approuvé et publié.':'Avis supprimé.','✅');return true}catch(e){console.error('[Reviews] moderation failed:',e);notify('Opération refusée : erreur de synchronisation.','❌');return false}}
   window.approveReview=id=>moderate(id,'approved');
   window.rejectReview=id=>window.deleteReview(id);
-  window.deleteReview=async id=>{if(!confirm('Supprimer cet avis ?'))return false;const next=allReviews().filter(r=>String(r.id)!==String(id));try{await persist(next);notify('Avis supprimé.','🗑');return true}catch(e){console.error('[Reviews] delete failed:',e);notify('Suppression refusée : erreur Firebase.','❌');return false}};
-  window.saveReview=async function(){const id=$('#editing-review-id')?.value,name=$('#rv-name')?.value.trim(),text=$('#rv-text-fr')?.value.trim(),stars=Number($('#rv-stars')?.value||5);if(!name||!text){notify('Nom et avis (FR) obligatoires','⚠️');return false}const list=allReviews(),rv={...(list.find(r=>r.id===id)||{}),id:id||'rev'+Date.now(),name,authorName:name,productId:$('#rv-product')?.value||'general',stars,rating:stars,textFR:text,textEN:$('#rv-text-en')?.value.trim()||'',date:$('#rv-date')?.value||new Date().toISOString(),status:'approved',approved:true,pending:false,verified:true,imageUrl:$('#rv-image-url')?.value.trim()||''};const i=list.findIndex(r=>r.id===rv.id);if(i<0)list.unshift(rv);else list[i]=rv;try{await persist(list);if(typeof resetReviewForm==='function')resetReviewForm();notify('Avis enregistré et publié.','✅');return true}catch(e){console.error('[Reviews] admin save failed:',e);notify('Avis non enregistré : erreur Firebase.','❌');return false}};
+  window.deleteReview=async id=>{if(!confirm('Supprimer cet avis ?'))return false;const next=allReviews().filter(r=>String(r.id)!==String(id));try{await persist(next);notify('Avis supprimé.','🗑');return true}catch(e){console.error('[Reviews] delete failed:',e);notify('Suppression refusée : erreur de synchronisation.','❌');return false}};
+  window.saveReview=async function(){const id=$('#editing-review-id')?.value,name=$('#rv-name')?.value.trim(),text=$('#rv-text-fr')?.value.trim(),stars=Number($('#rv-stars')?.value||5);if(!name||!text){notify('Nom et avis (FR) obligatoires','⚠️');return false}const list=allReviews(),prev=id?list.find(r=>String(r.id)===String(id)):null,rv={...(prev||{}),id:id||'rev'+Date.now(),name,authorName:name,productId:$('#rv-product')?.value||'general',stars,rating:stars,textFR:text,textEN:$('#rv-text-en')?.value.trim()||'',comment:text,date:$('#rv-date')?.value||new Date().toISOString(),status:'approved',approved:true,pending:false,verified:Boolean(prev?.verified),verifiedOrderId:prev?.verifiedOrderId||null,imageUrl:$('#rv-image-url')?.value.trim()||prev?.imageUrl||''};const i=list.findIndex(r=>String(r.id)===String(rv.id));if(i<0)list.unshift(rv);else list[i]=rv;try{await persist(list);if(typeof resetReviewForm==='function')resetReviewForm();notify('Avis enregistré et publié.','✅');return true}catch(e){console.error('[Reviews] admin save failed:',e);notify('Avis non enregistré : erreur de synchronisation.','❌');return false}};
 
   function ensureReviewFields(){const text=$('#pub-rv-text');if(text&&!$('#pub-rv-photo')){const wrap=document.createElement('div');wrap.className='emil-review-image-field';wrap.innerHTML='<label class="form-label" for="pub-rv-photo">Photo optionnelle</label><input class="form-input" id="pub-rv-photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">';text.closest('div')?.after(wrap)}const adminText=$('#rv-text-fr');if(adminText&&!$('#rv-image-url')){const wrap=document.createElement('div');wrap.className='emil-review-image-field';wrap.innerHTML='<label class="form-label" for="rv-image-url">URL de l’image (optionnelle)</label><input class="form-input" id="rv-image-url" type="url" placeholder="https://…">';adminText.closest('div')?.after(wrap)}}
   window.renderProductReviews=async function(productId,target){const list=allReviews().filter(r=>isApproved(r)&&r.productId===productId);if(target)target.innerHTML=list.length?list.map(publicCard).join(''):'<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>'};
@@ -14972,7 +15664,9 @@ window.enableSmartPush=enableSmartPush;
     }
     if (window.loadSupabaseReviews && window.supabaseClient) {
       window.loadSupabaseReviews().then(items => {
-        window.reviews = items; window.pendingReviews = items.filter(r => String(r.status || '').toLowerCase() === 'pending'); try { renderHomeReviews(); if (typeof renderAdminReviews === 'function') renderAdminReviews(); } catch (e) { console.warn('[Reviews] Rendu Supabase impossible :', e); }
+        if (typeof window.reconcileReviews === 'function') {
+          window.reconcileReviews('supabase', items);
+        }
       }).catch(error => console.warn('[Reviews] Lecture Supabase impossible :', error));
     }
     if (typeof window.saveProduct === 'function' && !window.saveProduct.__supabaseBridge) {
@@ -15083,29 +15777,48 @@ window.enableSmartPush=enableSmartPush;
     const file = q('#pub-rv-photo')?.files?.[0];
     if (!name || !comment || !rating) { toast('Nom, note et commentaire requis', '⚠️'); return false; }
     try {
-      const imageUrl = file && window.uploadSupabaseMedia ? await window.uploadSupabaseMedia(file, 'review-images', productId) : null;
+      let imageUrl = null;
+      if (file) {
+        if (typeof window.__emilUploadReviewPhoto === 'function') {
+          imageUrl = await window.__emilUploadReviewPhoto(file, productId);
+        } else if (window.uploadSupabaseMedia && window.supabaseClient) {
+          imageUrl = await window.uploadSupabaseMedia(file, 'review-images', productId);
+        }
+      }
       const product = productId !== 'general' && typeof getProd === 'function' ? getProd(productId) : null;
       const review = normalise({ id:'rv_' + Date.now() + '_' + Math.random().toString(36).slice(2,7), name, authorName:name, productId, productTitle:product?.nameFR || 'Boutique en général', rating, comment, imageUrl, status:'pending', approved:false, pending:true, created_at:new Date().toISOString(), verified:false });
-      const saved = await saveRow(review);
-      setState([saved, ...all().filter(item => item.id !== review.id)]);
+      let savedRemote = false;
+      if (window.supabaseClient) {
+        try { await saveRow(review); savedRemote = true; } catch (_) {}
+      }
+      const nextList = [review, ...all().filter(item => item.id !== review.id)];
+      if (typeof firebaseDb !== 'undefined' && firebaseDb) {
+        try { await firebaseDb.ref('storedData/reviews').set(nextList); savedRemote = true; } catch (_) {}
+      }
+      if (!savedRemote) throw new Error('Aucun backend disponible pour enregistrer cet avis.');
+      setState(nextList);
       resetGeneralForm();
       const sent = q('#pub-rv-sent'); if (sent) { sent.classList.add('show'); clearTimeout(sent.__emilTimer); sent.__emilTimer = setTimeout(() => sent.classList.remove('show'), 4000); }
       toast('Merci. Votre avis a été envoyé pour modération.', '✅');
       return false;
-    } catch (error) { console.error('[Reviews] submission failed:', error); toast('Avis non envoyé : vérifiez la configuration Supabase.', '❌'); return false; }
+    } catch (error) { console.error('[Reviews] submission failed:', error); toast(error?.message || 'Avis non envoyé : erreur de connexion.', '❌'); return false; }
   }
   window.submitPublicReview = submitPublicReviewFixed;
   window.submitReview = submitPublicReviewFixed;
 
   window.renderProductReviews = async function (productId, target) {
-    const list = all().filter(r => approved(r) && r.productId === productId);
+    const list = all().filter(r => approved(r) && String(r.productId) === String(productId));
     if (!target) return;
-    target.innerHTML = list.length ? list.map(r => `<div class="review-card"><div class="review-stars">${'★'.repeat(r.rating)}<span class="star empty">${'★'.repeat(5-r.rating)}</span></div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis"></a>` : ''}<div class="review-text">${esc(r.comment)}</div><div class="review-author"><div class="review-avatar">${esc(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-name">${esc(r.name)}</div></div></div>`).join('') : '<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>';
+    target.innerHTML = list.length
+      ? list.map(r => (typeof renderReviewCard === 'function' ? renderReviewCard(r) : `<div class="review-card"><div class="review-stars">${'★'.repeat(r.rating)}<span class="star empty">${'★'.repeat(5-r.rating)}</span></div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" data-orig-src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis" loading="lazy" onerror="emilHandleImgError(this)"></a>` : ''}<div class="review-text">${esc(r.comment)}</div><div class="review-author"><div class="review-avatar">${esc(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-name">${esc(r.name)}</div></div></div>`)).join('')
+      : '<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>';
   };
   window.renderHomeReviews = function () {
-    const list = all().filter(approved).sort((a,b) => new Date(b.created_at) - new Date(a.created_at));
+    const list = all().filter(approved).sort((a,b) => b.rating - a.rating || new Date(b.created_at) - new Date(a.created_at));
     const homeLimit = window.matchMedia && window.matchMedia('(max-width: 767px)').matches ? 3 : 4;
-    const card = r => `<div class="review-card"><div class="review-stars">${'★'.repeat(r.rating)}<span class="star empty">${'★'.repeat(5-r.rating)}</span></div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis"></a>` : ''}<div class="review-text">${esc(r.comment)}</div><div class="review-author"><div class="review-avatar">${esc(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-name">${esc(r.name)}</div></div></div>`;
+    const card = r => (typeof renderReviewCard === 'function' ? renderReviewCard(r) : `<div class="review-card"><div class="review-stars">${'★'.repeat(r.rating)}<span class="star empty">${'★'.repeat(5-r.rating)}</span></div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" data-orig-src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis" loading="lazy" onerror="emilHandleImgError(this)"></a>` : ''}<div class="review-text">${esc(r.comment)}</div><div class="review-author"><div class="review-avatar">${esc(r.name.slice(0,1).toUpperCase())}</div><div class="review-author-name">${esc(r.name)}</div></div></div>`);
+    const statsEl = q('#home-reviews-stats');
+    if (statsEl && typeof renderStatsBlock === 'function') statsEl.innerHTML = renderStatsBlock(list);
     const home = q('#reviews-container');
     if (home) home.innerHTML = list.length ? list.slice(0, homeLimit).map(card).join('') : '<div style="color:var(--muted);font-size:13px;grid-column:1/-1;text-align:center;padding:32px">Aucun avis pour le moment</div>';
     const full = q('#home-reviews-grid');
@@ -15117,9 +15830,24 @@ window.enableSmartPush=enableSmartPush;
     const tab = typeof currentReviewTab !== 'undefined' ? currentReviewTab : 'approved';
     const query = (q('#rv-search')?.value || '').toLowerCase();
     const list = all().filter(r => tab === 'pending' ? pending(r) : approved(r)).filter(r => !query || (r.name + ' ' + r.comment).toLowerCase().includes(query));
-    el.innerHTML = list.length ? list.map(r => `<div class="review-admin-card" style="border-color:${pending(r) ? 'rgba(230,126,34,.3)' : ''}"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><strong>${esc(r.name)}</strong><div style="font-size:11px;color:var(--muted)">${esc(r.productTitle)} · ${new Date(r.created_at).toLocaleDateString('fr-FR')}</div></div><div style="display:flex;gap:6px">${pending(r) ? `<button class="admin-btn admin-btn-sm admin-btn-success" onclick="approveReview('${esc(r.id)}')">✅ Approuver</button>` : ''}<button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteReview('${esc(r.id)}')">🗑 Supprimer</button></div></div><div style="margin-top:10px;font-size:12px;font-style:italic">« ${esc(r.comment)} »</div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis" style="max-width:180px;max-height:130px;object-fit:cover;margin-top:10px"></a>` : ''}</div>`).join('') : '<div style="color:var(--muted);font-size:13px;text-align:center;padding:32px">Aucun avis dans cet onglet.</div>';
+    el.innerHTML = list.length ? list.map(r => {
+      const isVer = typeof window.isGenuineVerifiedReview === 'function' ? window.isGenuineVerifiedReview(r) : false;
+      return `<div class="review-admin-card" style="border-color:${pending(r) ? 'rgba(230,126,34,.3)' : ''}"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><strong>${esc(r.name)}</strong>${isVer ? ' <span style="font-size:10px;color:var(--success)">✔ Achat vérifié</span>' : ''}<div style="font-size:11px;color:var(--muted)">${esc(r.productTitle)} · ${esc(r.created_at ? new Date(r.created_at).toLocaleDateString('fr-FR') : '—')}</div></div><div style="display:flex;gap:6px">${pending(r) ? `<button class="admin-btn admin-btn-sm admin-btn-success" onclick="approveReview('${esc(r.id)}')">✅ Approuver</button>` : ''}<button class="admin-btn admin-btn-sm" onclick="editReview('${esc(r.id)}')">✏️</button><button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deleteReview('${esc(r.id)}')">🗑 Supprimer</button></div></div><div style="margin-top:10px;font-size:12px;font-style:italic">« ${esc(r.comment)} »</div>${r.imageUrl ? `<a href="${esc(r.imageUrl)}" target="_blank" rel="noopener"><img class="review-photo" src="${esc(r.imageUrl)}" data-orig-src="${esc(r.imageUrl)}" alt="Photo jointe à l'avis" style="max-width:180px;max-height:130px;object-fit:cover;margin-top:10px" onerror="emilHandleImgError(this)"></a>` : ''}</div>`;
+    }).join('') : '<div style="color:var(--muted);font-size:13px;text-align:center;padding:32px">Aucun avis dans cet onglet.</div>';
   };
-  async function moderate(id, nextStatus) { const list = all(); const index = list.findIndex(r => r.id === String(id)); if (index < 0) return false; list[index] = {...list[index], status:nextStatus, approved:nextStatus === 'approved', pending:nextStatus === 'pending'}; try { await saveRow(list[index]); setState(list); window.renderAdminReviews(); window.renderHomeReviews(); toast(nextStatus === 'approved' ? 'Avis approuvé et publié.' : 'Avis supprimé.', '✅'); return true; } catch (e) { console.error('[Reviews] moderation failed:', e); toast('Opération refusée : erreur Supabase.', '❌'); return false; } }
+  async function moderate(id, nextStatus) {
+    const list = all(); const index = list.findIndex(r => String(r.id) === String(id)); if (index < 0) return false;
+    list[index] = {...list[index], status:nextStatus, approved:nextStatus === 'approved', pending:nextStatus === 'pending'};
+    try {
+      let ok = false;
+      if (window.supabaseClient) { try { await saveRow(list[index]); ok = true; } catch (_) {} }
+      if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(list); ok = true; } catch (_) {} }
+      if (!ok) throw new Error('Aucun backend disponible.');
+      setState(list); window.renderAdminReviews(); window.renderHomeReviews();
+      toast(nextStatus === 'approved' ? 'Avis approuvé et publié.' : 'Avis mis en attente.', '✅');
+      return true;
+    } catch (e) { console.error('[Reviews] moderation failed:', e); toast('Opération refusée : erreur de synchronisation.', '❌'); return false; }
+  }
   window.approveReview = id => moderate(id, 'approved');
   window.openPendingReviewsAdmin = function () {
     const nav = document.querySelector('.admin-nav-item[data-section="reviews-admin"]');
@@ -15137,10 +15865,34 @@ window.enableSmartPush=enableSmartPush;
   }
   window.updatePendingReviewBadge = updatePendingBadge;
 
-  window.deleteReview = async id => { if (!confirm('Supprimer cet avis ?')) return false; if (!window.supabaseClient) return false; try { const result = await window.supabaseClient.from('reviews').delete().eq('id', String(id)); if (result.error) throw result.error; setState(all().filter(r => r.id !== String(id))); window.renderAdminReviews(); window.renderHomeReviews(); toast('Avis supprimé.', '🗑'); return true; } catch (e) { toast('Suppression refusée : erreur Supabase.', '❌'); return false; } };
+  window.deleteReview = async id => {
+    if (!confirm('Supprimer cet avis ?')) return false;
+    try {
+      let ok = false;
+      const next = all().filter(r => String(r.id) !== String(id));
+      if (window.supabaseClient) { try { const result = await window.supabaseClient.from('reviews').delete().eq('id', String(id)); if (!result.error) ok = true; } catch (_) {} }
+      if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(next); ok = true; } catch (_) {} }
+      if (!ok) throw new Error('Aucun backend disponible.');
+      setState(next); window.renderAdminReviews(); window.renderHomeReviews();
+      toast('Avis supprimé.', '🗑'); return true;
+    } catch (e) { toast('Suppression refusée : erreur de synchronisation.', '❌'); return false; }
+  };
 
-  window.addEventListener('load', () => setTimeout(async () => { window.submitPublicReview = submitPublicReviewFixed; window.submitReview = submitPublicReviewFixed; try { if (!window.supabaseClient) return; const result = await window.supabaseClient.from('reviews').select('*').order('created_at', {ascending:false}); if (result.error) throw result.error; const loaded = (result.data || []).map(row => normalise({...row, productId:row.product_id || 'general', productTitle:row.product_title, authorName:row.author_name, imageUrl:row.image_url, comment:row.comment || row.review, created_at:row.created_at})); const existing = all(); const merged = new Map(existing.map(item => [String(item.id), item])); loaded.forEach(item => merged.set(String(item.id), item)); setState([...merged.values()]);
-      window.pendingReviews = [...merged.values()].filter(r => String(r.status || '').toLowerCase() === 'pending'); window.renderHomeReviews(); window.renderAdminReviews(); if (typeof renderAdminDashboard === 'function') renderAdminDashboard(); } catch (e) { console.warn('[Reviews] chargement Supabase impossible:', e); } }, 700));
+  window.addEventListener('load', () => setTimeout(async () => {
+    window.submitPublicReview = submitPublicReviewFixed; window.submitReview = submitPublicReviewFixed;
+    try {
+      if (!window.supabaseClient) return;
+      const result = await window.supabaseClient.from('reviews').select('*').order('created_at', {ascending:false});
+      if (result.error) throw result.error;
+      const loaded = (result.data || []).map(row => normalise({...row, productId:row.product_id || 'general', productTitle:row.product_title, authorName:row.author_name, imageUrl:row.image_url, comment:row.comment || row.review, created_at:row.created_at}));
+      if (typeof window.reconcileReviews === 'function') {
+        window.reconcileReviews('supabase', loaded);
+      } else if (loaded.length) {
+        const existing = all(); const merged = new Map(existing.map(item => [String(item.id), item])); loaded.forEach(item => merged.set(String(item.id), item)); setState([...merged.values()]);
+      }
+      updatePendingBadge(); window.renderHomeReviews(); window.renderAdminReviews(); if (typeof renderAdminDashboard === 'function') renderAdminDashboard();
+    } catch (e) { console.warn('[Reviews] chargement Supabase impossible:', e); }
+  }, 700));
 })();
 </script>
 <script src="emil-patch.js"></script>

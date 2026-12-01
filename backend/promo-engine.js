@@ -319,23 +319,40 @@ export function createPromoEngine({
     };
   }
 
+  async function ensureSupabaseSchema(client) {
+    if (!client) return false;
+    if (supabaseSchemaReady === false) return false;
+    if (supabaseSchemaReady === true) return true;
+    try {
+      const { data, error } = await client
+        .from('promo_campaigns')
+        .select('id')
+        .eq('id', CAMPAIGN_ID)
+        .maybeSingle();
+      if (error) {
+        if (String(error.code || '').startsWith('PGRST') || /relation .* does not exist/i.test(error.message || '')) {
+          supabaseSchemaReady = false;
+        }
+        return false;
+      }
+      if (!data) return false;
+      supabaseSchemaReady = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function trySupabaseStatus() {
     const client = getSupabaseClient?.();
-    if (!client || supabaseSchemaReady === false) return null;
+    if (!(await ensureSupabaseSchema(client))) return null;
     try {
       const { data: camp, error: cErr } = await client
         .from('promo_campaigns')
         .select('*')
         .eq('id', CAMPAIGN_ID)
         .maybeSingle();
-      if (cErr) {
-        if (String(cErr.code || '').startsWith('PGRST') || /relation .* does not exist/i.test(cErr.message || '')) {
-          supabaseSchemaReady = false;
-        }
-        return null;
-      }
-      if (!camp) return null;
-      supabaseSchemaReady = true;
+      if (cErr || !camp) return null;
       const { data: rows, error: rErr } = await client
         .from('promo_reservations')
         .select('*')
@@ -509,6 +526,26 @@ export function createPromoEngine({
 
     async getAdminOverview() {
       const sbStatus = await trySupabaseStatus();
+      const client = getSupabaseClient?.();
+      let sbAuditLogs = null;
+      if (sbStatus && client && (await ensureSupabaseSchema(client))) {
+        const { data: logsData } = await client
+          .from('promo_audit_logs')
+          .select('*')
+          .eq('campaign_id', CAMPAIGN_ID)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (Array.isArray(logsData)) {
+          sbAuditLogs = logsData.map(row => ({
+            id: row.id,
+            campaignId: row.campaign_id,
+            action: row.action,
+            actor: row.actor,
+            details: row.details || {},
+            createdAt: row.created_at
+          }));
+        }
+      }
       return withLock(async () => {
         await ensureLoaded();
         if (sweepExpiredLocked()) {
@@ -548,7 +585,7 @@ export function createPromoEngine({
           reservations: [...reservations].sort(
             (a, b) => new Date(b.reservedAt || 0).getTime() - new Date(a.reservedAt || 0).getTime()
           ),
-          auditLogs: state.auditLogs.slice(0, 50)
+          auditLogs: sbAuditLogs || state.auditLogs.slice(0, 50)
         };
       });
     },
@@ -560,12 +597,15 @@ export function createPromoEngine({
         const nowIso = new Date(getNow()).toISOString();
 
         const client = getSupabaseClient?.();
-        if (client && supabaseSchemaReady !== false) {
+        const sbReady = await ensureSupabaseSchema(client);
+        let sbUpdated = false;
+        if (sbReady && client) {
           const { error } = await client
             .from('promo_campaigns')
             .update({ enabled: nextEnabled, updated_at: nowIso, updated_by: actor })
             .eq('id', CAMPAIGN_ID);
           if (!error) {
+            sbUpdated = true;
             await client.from('promo_audit_logs').insert({
               campaign_id: CAMPAIGN_ID,
               action: nextEnabled ? 'campaign_enabled' : 'campaign_disabled',
@@ -580,6 +620,13 @@ export function createPromoEngine({
         state.campaign.updatedBy = actor;
         appendAudit(nextEnabled ? 'campaign_enabled' : 'campaign_disabled', actor, { reason });
         await persistState();
+        if (sbUpdated) {
+          const sbStatus = await trySupabaseStatus();
+          if (sbStatus) {
+            const { _supabaseReservations, ...publicView } = sbStatus;
+            return publicView;
+          }
+        }
         return computeStatusLocked();
       });
     },
@@ -601,7 +648,7 @@ export function createPromoEngine({
         const nowIso = new Date(nowMs).toISOString();
 
         const client = getSupabaseClient?.();
-        if (client && supabaseSchemaReady === true) {
+        if (await ensureSupabaseSchema(client)) {
           const reservationId = `res_${crypto.randomUUID()}`;
           const { data: rpcRes, error: rpcErr } = await client.rpc('reserve_free_delivery_slot', {
             p_campaign_id: CAMPAIGN_ID,
@@ -620,7 +667,34 @@ export function createPromoEngine({
             p_ttl_minutes: Math.round(reservationTtlMs / 60_000)
           });
           if (!rpcErr && rpcRes) {
-            return rpcRes;
+            const sbStatus = await trySupabaseStatus();
+            const campaign = sbStatus
+              ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
+              : computeStatusLocked();
+            const appliedFee = rpcRes.eligible ? 0 : normalDeliveryFee;
+            const total = Math.max(0, subtotal - promoDiscount + giftFee + appliedFee);
+            if (!rpcRes.eligible && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
+              await client.from('promo_audit_logs').insert({
+                campaign_id: CAMPAIGN_ID,
+                action: 'client_delivery_tamper_rejected',
+                actor: 'checkout-api',
+                details: {
+                  orderId,
+                  reason: rpcRes.reason || campaign.status,
+                  clientDeliveryFee: Number(input.deliveryFee),
+                  enforcedDeliveryFee: normalDeliveryFee
+                }
+              });
+            }
+            return {
+              ...rpcRes,
+              orderId,
+              appliedDeliveryFee: appliedFee,
+              normalDeliveryFee,
+              total: rpcRes.total ?? total,
+              standardTotal: Math.max(0, subtotal - promoDiscount + giftFee + normalDeliveryFee),
+              campaign
+            };
           }
         }
 
@@ -738,58 +812,160 @@ export function createPromoEngine({
           err.status = 400;
           throw err;
         }
-        const city = String(input.city || 'Douala').trim() || 'Douala';
-        const quartier = String(input.quartier || '').trim();
+        const existingOrder = state.orders.find(o => o.id === orderId || o.reference === orderId);
+        let reservation = state.reservations.find(r => r.orderId === orderId);
+
+        const city = String(input.city || input.rawCity || existingOrder?.rawCity || reservation?.city || 'Douala').trim() || 'Douala';
+        const quartier = String(input.quartier ?? existingOrder?.quartier ?? reservation?.quartier ?? '').trim();
         const normalDeliveryFee = resolveNormalDeliveryFee({ city, quartier });
-        const subtotal = Math.max(0, Math.round(Number(input.subtotal || 0)));
-        const giftFee = Math.max(0, Math.round(Number(input.giftFee || input.giftPrice || 0)));
-        const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount || input.promoSavings || 0)));
-        const markConfirmed = input.confirmPayment !== false; // false ONLY for unconfirmed WhatsApp pre-orders
+        const subtotal = Math.max(0, Math.round(Number(input.subtotal ?? existingOrder?.subtotal ?? reservation?.subtotal ?? 0)));
+        const giftFee = Math.max(0, Math.round(Number(input.giftFee ?? input.giftPrice ?? existingOrder?.giftFee ?? reservation?.giftFee ?? 0)));
+        const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount ?? input.promoSavings ?? existingOrder?.promoDiscount ?? reservation?.promoDiscount ?? 0)));
+        // CRITICAL SECURITY: never allow unverified public checkout clients to mark orders paid/confirmed!
+        const markConfirmed = Boolean(input.trustedVerification) && input.confirmPayment !== false;
         const nowIso = new Date(getNow()).toISOString();
 
         const client = getSupabaseClient?.();
-        if (client && supabaseSchemaReady === true && markConfirmed) {
-          const { data: rpcConfirm, error: cErr } = await client.rpc('confirm_free_delivery_slot', {
-            p_campaign_id: CAMPAIGN_ID,
-            p_order_id: orderId,
-            p_payment_provider: String(input.paymentProvider || input.method || '').trim() || null,
-            p_payment_ref: String(input.paymentRef || orderId).trim()
-          });
-          if (!cErr && rpcConfirm) {
-            const okFree = Boolean(rpcConfirm.confirmed);
-            const appliedFee = okFree ? 0 : normalDeliveryFee;
+        const sbReady = await ensureSupabaseSchema(client);
+        if (sbReady && client) {
+          let sbHandled = false;
+          let sbFree = false;
+          let sbReason = 'not_applied';
+          let sbIdempotent = false;
+          let sbTamperCorrected = false;
+
+          if (markConfirmed) {
+            const { data: rpcConfirm, error: cErr } = await client.rpc('confirm_free_delivery_slot', {
+              p_campaign_id: CAMPAIGN_ID,
+              p_order_id: orderId,
+              p_payment_provider: String(input.paymentProvider || input.method || '').trim() || null,
+              p_payment_ref: String(input.paymentRef || orderId).trim()
+            });
+            if (!cErr && rpcConfirm) {
+              sbHandled = true;
+              sbFree = Boolean(rpcConfirm.confirmed);
+              sbIdempotent = Boolean(rpcConfirm.idempotent);
+              sbReason = sbFree ? 'confirmed' : String(rpcConfirm.reason || 'sold_out');
+            }
+          } else {
+            const { data: rpcReserve, error: rErr } = await client.rpc('reserve_free_delivery_slot', {
+              p_campaign_id: CAMPAIGN_ID,
+              p_reservation_id: `res_${crypto.randomUUID()}`,
+              p_order_id: orderId,
+              p_idempotency_key: String(input.idempotencyKey || orderId).trim(),
+              p_customer_name: String(input.name || input.customerName || existingOrder?.name || '').trim(),
+              p_customer_phone: String(input.phone || input.customerPhone || existingOrder?.phone || '').trim(),
+              p_city: city,
+              p_quartier: quartier,
+              p_address: String(input.address || existingOrder?.address || '').trim(),
+              p_subtotal: subtotal,
+              p_normal_delivery_fee: normalDeliveryFee,
+              p_gift_fee: giftFee,
+              p_promo_discount: promoDiscount,
+              p_ttl_minutes: Math.max(60, Math.round(reservationTtlMs / 60_000))
+            });
+            if (!rErr && rpcReserve) {
+              sbHandled = true;
+              sbFree = Boolean(rpcReserve.eligible);
+              sbIdempotent = Boolean(rpcReserve.idempotent);
+              sbReason = sbFree ? 'reserved_pending' : String(rpcReserve.reason || 'sold_out');
+            }
+          }
+
+          if (sbHandled) {
+            const appliedFee = sbFree ? 0 : normalDeliveryFee;
             const totalComputed = Math.max(0, subtotal - promoDiscount + giftFee + appliedFee);
-            await client.from('orders').upsert({
+            if (!sbFree && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
+              sbTamperCorrected = true;
+              await client.from('promo_audit_logs').insert({
+                campaign_id: CAMPAIGN_ID,
+                action: 'client_delivery_tamper_rejected',
+                actor: input.actor || 'order-confirm',
+                details: {
+                  orderId,
+                  reason: sbReason,
+                  clientDeliveryFee: Number(input.deliveryFee),
+                  enforcedDeliveryFee: normalDeliveryFee
+                }
+              });
+            }
+            const { data: existingSbOrder } = await client
+              .from('orders')
+              .select('*')
+              .eq('id', orderId)
+              .maybeSingle();
+
+            const orderPayload = {
               id: orderId,
               reference: orderId,
-              customer_name: String(input.name || input.customerName || '').trim(),
-              customer_phone: String(input.phone || input.customerPhone || '').trim(),
-              city,
-              quartier,
-              address: String(input.address || '').trim(),
-              notes: String(input.notes || '').trim(),
-              items: Array.isArray(input.items) ? input.items : [],
+              customer_name: String(input.name || input.customerName || existingSbOrder?.customer_name || existingOrder?.name || '').trim(),
+              customer_phone: String(input.phone || input.customerPhone || existingSbOrder?.customer_phone || existingOrder?.phone || '').trim(),
+              city: quartier && normalizeLabel(city) === 'douala' ? `Douala · ${quartier}` : (existingSbOrder?.city || city),
+              quartier: quartier || existingSbOrder?.quartier || '',
+              address: String(input.address || existingSbOrder?.address || existingOrder?.address || '').trim(),
+              notes: String(input.notes || existingSbOrder?.notes || existingOrder?.notes || '').trim(),
+              items: Array.isArray(input.items) && input.items.length ? input.items : (existingSbOrder?.items || existingOrder?.items || []),
               subtotal,
               normal_delivery_fee: normalDeliveryFee,
               delivery_fee: appliedFee,
-              promo_free_delivery: okFree,
-              promo_campaign_id: okFree ? CAMPAIGN_ID : null,
+              promo_free_delivery: sbFree,
+              promo_campaign_id: sbFree ? CAMPAIGN_ID : null,
               gift_fee: giftFee,
               promo_discount: promoDiscount,
               total: totalComputed,
-              method: String(input.method || '').trim(),
-              payment_provider: String(input.paymentProvider || '').trim(),
-              payment_status: 'complete',
-              payment_ref: String(input.paymentRef || orderId).trim(),
-              status: 'Validé',
+              method: String(input.method || existingSbOrder?.method || existingOrder?.method || '').trim(),
+              payment_provider: String(input.paymentProvider || existingSbOrder?.payment_provider || existingOrder?.paymentProvider || '').trim(),
+              payment_status: markConfirmed ? 'complete' : (existingSbOrder?.payment_status === 'complete' ? 'complete' : 'pending'),
+              payment_ref: String(input.paymentRef || existingSbOrder?.payment_ref || orderId).trim(),
+              status: markConfirmed ? 'Validé' : (existingSbOrder?.status === 'Validé' ? 'Validé' : 'En attente'),
               updated_at: nowIso
-            }, { onConflict: 'id' });
+            };
+            await client.from('orders').upsert(orderPayload, { onConflict: 'id' });
+            const sbStatus = await trySupabaseStatus();
+            const campaign = sbStatus
+              ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
+              : computeStatusLocked();
+            const orderRecord = {
+              id: orderId,
+              reference: orderId,
+              name: orderPayload.customer_name,
+              phone: orderPayload.customer_phone,
+              city: orderPayload.city,
+              rawCity: city,
+              quartier: orderPayload.quartier,
+              address: orderPayload.address,
+              notes: orderPayload.notes,
+              items: orderPayload.items,
+              subtotal,
+              normalDeliveryFee,
+              delivery: appliedFee,
+              deliveryFee: appliedFee,
+              promoFreeDelivery: sbFree,
+              promoCampaignId: sbFree ? CAMPAIGN_ID : null,
+              promoReason: sbReason,
+              giftPrice: giftFee,
+              giftFee,
+              promoSavings: promoDiscount,
+              promoDiscount,
+              total: totalComputed,
+              method: orderPayload.method,
+              paymentProvider: orderPayload.payment_provider,
+              paymentStatus: orderPayload.payment_status,
+              status: orderPayload.status,
+              date: existingSbOrder?.created_at || existingOrder?.date || nowIso,
+              updatedAt: nowIso
+            };
+            return {
+              ok: true,
+              idempotent: sbIdempotent,
+              tamperCorrected: sbTamperCorrected,
+              promoFreeDelivery: sbFree,
+              promoReason: sbReason,
+              order: orderRecord,
+              campaign
+            };
           }
         }
-
-        // Check existing order idempotency
-        const existingOrder = state.orders.find(o => o.id === orderId || o.reference === orderId);
-        let reservation = state.reservations.find(r => r.orderId === orderId);
 
         let promoFreeDelivery = false;
         let appliedDeliveryFee = normalDeliveryFee;
@@ -839,18 +1015,18 @@ export function createPromoEngine({
                 orderId,
                 idempotencyKey: String(input.idempotencyKey || orderId),
                 status: 'confirmed',
-                customerName: String(input.name || input.customerName || '').trim(),
-                customerPhone: String(input.phone || input.customerPhone || '').trim(),
+                customerName: String(input.name || input.customerName || existingOrder?.name || '').trim(),
+                customerPhone: String(input.phone || input.customerPhone || existingOrder?.phone || '').trim(),
                 city,
                 quartier,
-                address: String(input.address || '').trim(),
+                address: String(input.address || existingOrder?.address || '').trim(),
                 subtotal,
                 normalDeliveryFee,
                 appliedDeliveryFee: 0,
                 giftFee,
                 promoDiscount,
                 total: Math.max(0, subtotal - promoDiscount + giftFee),
-                paymentProvider: String(input.paymentProvider || input.method || '').trim() || null,
+                paymentProvider: String(input.paymentProvider || input.method || existingOrder?.method || '').trim() || null,
                 paymentRef: String(input.paymentRef || orderId).trim(),
                 reservedAt: nowIso,
                 expiresAt: nowIso,
@@ -858,7 +1034,9 @@ export function createPromoEngine({
                 releasedAt: null,
                 releaseReason: null
               };
-              state.reservations.push(reservation);
+              const prevIdx = state.reservations.findIndex(r => r.orderId === orderId);
+              if (prevIdx >= 0) state.reservations[prevIdx] = reservation;
+              else state.reservations.push(reservation);
               promoFreeDelivery = true;
               appliedDeliveryFee = 0;
               promoReason = 'confirmed';
@@ -871,7 +1049,7 @@ export function createPromoEngine({
               promoReason = status.status;
             }
           } else {
-            // Pending order (e.g. unconfirmed WhatsApp submission): hold a reserved slot if open
+            // Pending order (unverified checkout or WhatsApp): only hold a temporary reserved slot if open
             if (reservation && reservation.status === 'reserved') {
               promoFreeDelivery = true;
               appliedDeliveryFee = 0;
@@ -883,11 +1061,11 @@ export function createPromoEngine({
                 orderId,
                 idempotencyKey: String(input.idempotencyKey || orderId),
                 status: 'reserved',
-                customerName: String(input.name || input.customerName || '').trim(),
-                customerPhone: String(input.phone || input.customerPhone || '').trim(),
+                customerName: String(input.name || input.customerName || existingOrder?.name || '').trim(),
+                customerPhone: String(input.phone || input.customerPhone || existingOrder?.phone || '').trim(),
                 city,
                 quartier,
-                address: String(input.address || '').trim(),
+                address: String(input.address || existingOrder?.address || '').trim(),
                 subtotal,
                 normalDeliveryFee,
                 appliedDeliveryFee: 0,
@@ -902,11 +1080,13 @@ export function createPromoEngine({
                 releasedAt: null,
                 releaseReason: null
               };
-              state.reservations.push(reservation);
+              const prevIdx = state.reservations.findIndex(r => r.orderId === orderId);
+              if (prevIdx >= 0) state.reservations[prevIdx] = reservation;
+              else state.reservations.push(reservation);
               promoFreeDelivery = true;
               appliedDeliveryFee = 0;
               promoReason = 'reserved_pending';
-              appendAudit('slot_reserved_whatsapp', 'whatsapp-checkout', {
+              appendAudit('slot_reserved_pending', input.actor || 'checkout-pending', {
                 orderId,
                 reservationId: reservation.id
               });
@@ -918,7 +1098,7 @@ export function createPromoEngine({
 
         if (!promoFreeDelivery && input.deliveryFee !== undefined && Number(input.deliveryFee) === 0 && normalDeliveryFee > 0) {
           tamperCorrected = true;
-          appendAudit('client_delivery_tamper_rejected', 'order-confirm', {
+          appendAudit('client_delivery_tamper_rejected', input.actor || 'order-confirm', {
             orderId,
             reason: promoReason,
             clientDeliveryFee: Number(input.deliveryFee),
@@ -940,12 +1120,12 @@ export function createPromoEngine({
           reference: orderId,
           name: String(input.name || input.customerName || existingOrder?.name || '').trim(),
           phone: String(input.phone || input.customerPhone || existingOrder?.phone || '').trim(),
-          city: quartier && normalizeLabel(city) === 'douala' ? `Douala · ${quartier}` : city,
+          city: quartier && normalizeLabel(city) === 'douala' ? `Douala · ${quartier}` : (existingOrder?.city || city),
           rawCity: city,
           quartier,
           address: String(input.address || existingOrder?.address || '').trim(),
           notes: String(input.notes || existingOrder?.notes || '').trim(),
-          items: Array.isArray(input.items) ? input.items : (existingOrder?.items || []),
+          items: Array.isArray(input.items) && input.items.length ? input.items : (existingOrder?.items || []),
           subtotal,
           normalDeliveryFee,
           delivery: appliedDeliveryFee,
@@ -960,8 +1140,8 @@ export function createPromoEngine({
           total: finalTotal,
           method: String(input.method || existingOrder?.method || '').trim(),
           paymentProvider: String(input.paymentProvider || existingOrder?.paymentProvider || '').trim(),
-          paymentStatus: markConfirmed ? 'complete' : (existingOrder?.paymentStatus || 'pending'),
-          status: markConfirmed ? 'Validé' : (existingOrder?.status || 'En attente'),
+          paymentStatus: markConfirmed ? 'complete' : (existingOrder?.paymentStatus === 'complete' ? 'complete' : 'pending'),
+          status: markConfirmed ? 'Validé' : (existingOrder?.status === 'Validé' ? 'Validé' : 'En attente'),
           date: existingOrder?.date || nowIso,
           updatedAt: nowIso
         };
@@ -998,8 +1178,8 @@ export function createPromoEngine({
 
         const validReleaseStatus = ['released', 'failed', 'cancelled'].includes(status) ? status : 'released';
         const client = getSupabaseClient?.();
-        if (client && supabaseSchemaReady === true) {
-          await client
+        if (await ensureSupabaseSchema(client)) {
+          const { data: sbUpdated } = await client
             .from('promo_reservations')
             .update({
               status: validReleaseStatus,
@@ -1008,7 +1188,36 @@ export function createPromoEngine({
             })
             .eq('campaign_id', CAMPAIGN_ID)
             .eq('order_id', targetId)
-            .eq('status', 'reserved');
+            .eq('status', 'reserved')
+            .select('id');
+          if (Array.isArray(sbUpdated) && sbUpdated.length > 0) {
+            await client.from('promo_audit_logs').insert({
+              campaign_id: CAMPAIGN_ID,
+              action: `slot_${validReleaseStatus}`,
+              actor,
+              details: { orderId: targetId, reason: String(reason || validReleaseStatus) }
+            });
+            await client
+              .from('orders')
+              .update({
+                status: 'Annulé',
+                payment_status: validReleaseStatus,
+                promo_free_delivery: false,
+                updated_at: new Date(getNow()).toISOString()
+              })
+              .eq('id', targetId)
+              .neq('payment_status', 'complete');
+            const sbStatus = await trySupabaseStatus();
+            const campaign = sbStatus
+              ? (({ _supabaseReservations, ...rest }) => rest)(sbStatus)
+              : computeStatusLocked();
+            return {
+              released: true,
+              status: validReleaseStatus,
+              orderId: targetId,
+              campaign
+            };
+          }
         }
         const res = state.reservations.find(r => r.orderId === targetId);
         if (!res) {
@@ -1034,6 +1243,7 @@ export function createPromoEngine({
           order.promoFreeDelivery = false;
           order.delivery = order.normalDeliveryFee ?? order.delivery;
           order.deliveryFee = order.normalDeliveryFee ?? order.deliveryFee;
+          order.total = Math.max(0, Number(order.subtotal || 0) - Number(order.promoDiscount || 0) + Number(order.giftFee || 0) + Number(order.delivery || 0));
           order.updatedAt = nowIso;
         }
 
@@ -1050,6 +1260,45 @@ export function createPromoEngine({
     },
 
     async listOrders() {
+      const client = getSupabaseClient?.();
+      if (await ensureSupabaseSchema(client)) {
+        const { data, error } = await client
+          .from('orders')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200);
+        if (!error && Array.isArray(data)) {
+          return data.map(row => ({
+            id: row.id,
+            reference: row.reference || row.id,
+            name: row.customer_name,
+            phone: row.customer_phone,
+            city: row.city,
+            rawCity: row.city,
+            quartier: row.quartier,
+            address: row.address,
+            notes: row.notes,
+            items: Array.isArray(row.items) ? row.items : [],
+            subtotal: row.subtotal,
+            normalDeliveryFee: row.normal_delivery_fee,
+            delivery: row.delivery_fee,
+            deliveryFee: row.delivery_fee,
+            promoFreeDelivery: Boolean(row.promo_free_delivery),
+            promoCampaignId: row.promo_campaign_id,
+            giftPrice: row.gift_fee,
+            giftFee: row.gift_fee,
+            promoSavings: row.promo_discount,
+            promoDiscount: row.promo_discount,
+            total: row.total,
+            method: row.method,
+            paymentProvider: row.payment_provider,
+            paymentStatus: row.payment_status,
+            status: row.status,
+            date: row.created_at,
+            updatedAt: row.updated_at
+          }));
+        }
+      }
       return withLock(async () => {
         await ensureLoaded();
         return state.orders;

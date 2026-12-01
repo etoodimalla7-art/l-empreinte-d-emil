@@ -2533,6 +2533,8 @@ function createServer(options = {}) {
       }
       const city = cleanText(body.city || body.rawCity, 'Douala');
       const quartier = cleanText(body.quartier, '');
+      // Security: public checkout creation MUST NEVER self-confirm payment or consume permanent promo slots.
+      // Orders start as pending ('En attente') with a held slot until verified via webhook, NotchPay API, or admin confirmation.
       const result = await promoEngine.confirmOrder({
         ...body,
         orderId: cleanText(body.orderId || body.id || body.reference, `EMIL-${Date.now()}`),
@@ -2541,7 +2543,9 @@ function createServer(options = {}) {
         city,
         quartier,
         address,
-        confirmPayment: body.confirmPayment !== false && body.channel !== 'whatsapp'
+        confirmPayment: false,
+        trustedVerification: false,
+        actor: body.channel === 'whatsapp' ? 'whatsapp-checkout' : 'checkout-order-create'
       });
       return response.status(result.idempotent ? 200 : 201).json(result);
     } catch (error) {
@@ -2552,48 +2556,140 @@ function createServer(options = {}) {
     }
   });
 
+  async function verifyNotchPayTransactionServerSide(reference) {
+    const secretKey = String(process.env.NOTCHPAY_SECRET_KEY || '').trim();
+    if (!secretKey) {
+      return { configured: false, verified: false, reason: 'secret_key_missing' };
+    }
+    const resp = await fetch(`https://api.notchpay.co/payments/${encodeURIComponent(reference)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: secretKey,
+        Accept: 'application/json'
+      }
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { configured: true, verified: false, reason: data?.message || `HTTP ${resp.status}`, data };
+    }
+    const tx = data?.transaction || data?.data?.transaction || data?.data || data;
+    const txStatus = String(tx?.status || '').trim().toLowerCase();
+    return {
+      configured: true,
+      verified: ['complete', 'completed', 'paid', 'success'].includes(txStatus),
+      failed: ['failed', 'cancelled', 'canceled', 'expired', 'rejected'].includes(txStatus),
+      status: txStatus,
+      transaction: tx
+    };
+  }
+
+  app.post('/api/payments/notchpay/verify', async (request, response) => {
+    try {
+      const body = request.body || {};
+      const orderId = cleanText(body.orderId || body.merchant_reference || body.reference, '');
+      const paymentRef = cleanText(body.paymentRef || body.transactionReference || body.trxref || body.reference || orderId, '');
+      if (!orderId && !paymentRef) {
+        return response.status(400).json({ ok: false, error: 'Référence de paiement requise.' });
+      }
+      const check = await verifyNotchPayTransactionServerSide(paymentRef || orderId);
+      if (!check.configured) {
+        return response.status(503).json({
+          ok: false,
+          configured: false,
+          verified: false,
+          error: 'Vérification serveur NotchPay non configurée (NOTCHPAY_SECRET_KEY manquant).'
+        });
+      }
+      const targetOrderId = orderId || cleanText(check.transaction?.merchant_reference, paymentRef);
+      if (check.verified) {
+        const result = await promoEngine.confirmOrder({
+          orderId: targetOrderId,
+          paymentProvider: 'notchpay',
+          paymentRef: cleanText(check.transaction?.reference || paymentRef, targetOrderId),
+          confirmPayment: true,
+          trustedVerification: true,
+          actor: 'notchpay-verify'
+        });
+        return response.json({ ok: true, verified: true, action: 'confirmed', ...result });
+      }
+      if (check.failed) {
+        const result = await promoEngine.releaseSlot({
+          orderId: targetOrderId,
+          reason: `notchpay_${check.status || 'failed'}`,
+          status: check.status?.includes('fail') || check.status?.includes('reject') ? 'failed' : 'cancelled',
+          actor: 'notchpay-verify'
+        });
+        return response.json({ ok: true, verified: false, action: 'released', ...result });
+      }
+      return response.json({ ok: true, verified: false, action: 'pending', status: check.status || 'pending' });
+    } catch (error) {
+      return response.status(502).json({ ok: false, error: error?.message || 'Vérification NotchPay impossible.' });
+    }
+  });
+
   app.post('/api/payments/webhook', async (request, response) => {
     try {
       const webhookSecret = String(process.env.NOTCHPAY_WEBHOOK_SECRET || '').trim();
-      if (webhookSecret) {
-        const sigHeader = String(
-          request.get('X-Notch-Signature') || request.get('x-webhook-signature') || ''
-        ).trim();
-        const raw = request.rawBody || Buffer.from(JSON.stringify(request.body || {}));
-        const expected = cryptoModule.createHmac('sha256', webhookSecret).update(raw).digest('hex');
-        const sigBuf = Buffer.from(sigHeader);
-        const expBuf = Buffer.from(expected);
-        if (!sigHeader || sigBuf.length !== expBuf.length || !cryptoModule.timingSafeEqual(sigBuf, expBuf)) {
-          return response.status(401).json({ ok: false, error: 'Signature webhook invalide.' });
-        }
-      }
-
+      const notchSecretKey = String(process.env.NOTCHPAY_SECRET_KEY || '').trim();
+      const allowUnsigned = Boolean(options.allowUnsignedWebhookForTest);
       const payload = request.body || {};
       const tx = payload.data?.transaction || payload.transaction || payload.data || payload;
       const orderId = cleanText(
         tx?.merchant_reference || tx?.reference || payload.orderId || payload.reference,
         ''
       );
+
+      let verifiedByApi = false;
+      if (webhookSecret) {
+        const sigHeader = String(
+          request.get('X-Notch-Signature') || request.get('x-webhook-signature') || ''
+        ).trim().replace(/^sha256=/i, '');
+        const raw = request.rawBody || Buffer.from(JSON.stringify(request.body || {}));
+        const expected = cryptoModule.createHmac('sha256', webhookSecret).update(raw).digest('hex');
+        const sigBuf = Buffer.from(sigHeader, 'utf8');
+        const expBuf = Buffer.from(expected, 'utf8');
+        if (!sigHeader || sigBuf.length !== expBuf.length || !cryptoModule.timingSafeEqual(sigBuf, expBuf)) {
+          return response.status(401).json({ ok: false, error: 'Signature webhook invalide.' });
+        }
+      } else if (!allowUnsigned) {
+        const lookupRef = cleanText(tx?.reference || tx?.id || orderId, '');
+        if (!notchSecretKey || !lookupRef) {
+          return response.status(503).json({
+            ok: false,
+            error: 'Webhook rejeté : NOTCHPAY_WEBHOOK_SECRET ou NOTCHPAY_SECRET_KEY requis.'
+          });
+        }
+        const apiCheck = await verifyNotchPayTransactionServerSide(lookupRef);
+        if (!apiCheck.verified && !apiCheck.failed) {
+          return response.status(401).json({ ok: false, error: 'Transaction webhook non vérifiée par NotchPay.' });
+        }
+        verifiedByApi = true;
+      }
+
       if (!orderId) {
         return response.status(400).json({ ok: false, error: 'Référence de commande absente.' });
       }
       const rawStatus = String(tx?.status || payload.status || payload.event || '').trim().toLowerCase();
 
       if (['complete', 'completed', 'confirmed', 'paid', 'success', 'payment.complete'].includes(rawStatus)) {
+        const existingList = await promoEngine.listOrders();
+        const existing = existingList.find(o => o.id === orderId || o.reference === orderId);
         const result = await promoEngine.confirmOrder({
+          ...(existing || {}),
           orderId,
-          city: cleanText(tx?.city || payload.city, 'Douala'),
-          quartier: cleanText(tx?.quartier || payload.quartier, ''),
-          name: cleanText(tx?.customer?.name || payload.name, 'Client'),
-          phone: cleanText(tx?.customer?.phone || payload.phone, ''),
-          address: cleanText(tx?.address || payload.address, 'Douala'),
-          subtotal: Number(payload.subtotal || tx?.subtotal || tx?.amount || 0),
-          giftFee: Number(payload.giftFee || 0),
-          promoDiscount: Number(payload.promoDiscount || 0),
+          city: cleanText(existing?.rawCity || existing?.city || tx?.city || payload.city, 'Douala'),
+          quartier: cleanText(existing?.quartier || tx?.quartier || payload.quartier, ''),
+          name: cleanText(existing?.name || tx?.customer?.name || payload.name, 'Client'),
+          phone: cleanText(existing?.phone || tx?.customer?.phone || payload.phone, ''),
+          address: cleanText(existing?.address || tx?.address || payload.address, 'Douala'),
+          subtotal: existing ? Number(existing.subtotal || 0) : Number(payload.subtotal || tx?.subtotal || tx?.amount || 0),
+          giftFee: existing ? Number(existing.giftFee || 0) : Number(payload.giftFee || 0),
+          promoDiscount: existing ? Number(existing.promoDiscount || 0) : Number(payload.promoDiscount || 0),
           paymentProvider: 'notchpay',
           paymentRef: cleanText(tx?.reference || tx?.id || orderId, orderId),
           confirmPayment: true,
-          actor: 'payment-webhook'
+          trustedVerification: true,
+          actor: verifiedByApi ? 'payment-webhook-api-verified' : 'payment-webhook'
         });
         return response.json({ ok: true, action: 'confirmed', ...result });
       }
@@ -2649,6 +2745,7 @@ function createServer(options = {}) {
         city: existing.rawCity || existing.city || 'Douala',
         quartier: existing.quartier || '',
         confirmPayment: true,
+        trustedVerification: true,
         actor: 'admin-confirm'
       });
       return response.json(result);
@@ -2950,26 +3047,56 @@ function createServer(options = {}) {
   app.post('/api/upload', async (request, response) => {
     try {
       const { dataUrl, folder } = request.body || {};
+      if (folder !== 'products' && folder !== 'reviews') {
+        return response.status(400).json({ error: 'Dossier invalide.' });
+      }
+
       const expectedToken = String(process.env.UPLOAD_TOKEN || '').trim();
       const uploadHeader = request.get('X-Upload-Token');
       const hasUploadToken = Boolean(expectedToken && uploadHeader && uploadHeader === expectedToken);
-      if (!hasUploadToken) {
+      if (!hasUploadToken && folder === 'products') {
         const claims = await promoEngine.verifyAdminRequest(request);
         if (!claims) {
-          return response.status(401).json({ error: 'Upload non autorisé.' });
+          return response.status(401).json({ error: 'Upload produit non autorisé.' });
         }
       }
 
       if (!dataUrl) {
         return response.status(400).json({ error: 'dataUrl obligatoire.' });
       }
-      if (folder !== 'products' && folder !== 'reviews') {
-        return response.status(400).json({ error: 'Dossier invalide.' });
-      }
 
       const normalizedDataUrl = validateBase64Image(dataUrl);
+
+      const imgbbKey = String(process.env.IMGBB_API_KEY || '').trim();
+      if (imgbbKey) {
+        try {
+          const base64Body = normalizedDataUrl.split(',')[1] || '';
+          const form = new FormData();
+          form.append('image', base64Body);
+          const imgbbRes = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(imgbbKey)}`, {
+            method: 'POST',
+            body: form
+          });
+          const imgbbJson = await imgbbRes.json().catch(() => ({}));
+          const hostedUrl = imgbbJson?.data?.display_url || imgbbJson?.data?.url || '';
+          if (imgbbRes.ok && hostedUrl) {
+            return response.status(201).json({
+              ok: true,
+              provider: 'imgbb',
+              url: hostedUrl,
+              imageUrl: hostedUrl,
+              path: folder,
+              contentType: 'image'
+            });
+          }
+        } catch (proxyErr) {
+          console.warn('[Upload] ImgBB proxy fallback to validated dataUrl:', proxyErr?.message || proxyErr);
+        }
+      }
+
       return response.status(201).json({
         ok: true,
+        provider: 'inline-validated',
         url: normalizedDataUrl,
         imageUrl: normalizedDataUrl,
         dataUrl: normalizedDataUrl,
