@@ -9,7 +9,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<script src="/api/firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
@@ -243,9 +242,40 @@ input,textarea,select{font-family:inherit;font-size:16px}
 <div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
 
 <script>
-const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
+const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
+  ? ''
+  : 'https://l-empreinte-d-emil-1.onrender.com';
+function emilApiUrl(path) {
+  const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
+  return (EMIL_API_BASE || '') + p;
+}
+const RTDB_URL = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
+const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: RTDB_URL, projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
 let db = null;
-try { if (FIREBASE_CONFIG.apiKey) { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } } catch(e) { console.error(e); }
+function tryInitAccountFirebase() {
+  if (db) return db;
+  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
+  if (!key || typeof firebase === 'undefined') return null;
+  FIREBASE_CONFIG.apiKey = key;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+  } catch (e) { console.error(e); }
+  return db;
+}
+tryInitAccountFirebase();
+(function loadAccountFirebaseConfig() {
+  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/firebase-config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    s.onload = () => { if (tryInitAccountFirebase() && currentUser) loadData(); };
+    s.onerror = () => {};
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
 
 let currentUser = null, favorites = [], allProducts = [], userOrders = [], userReviews = [], userPoints = 0;
 
@@ -289,11 +319,18 @@ function showAccount() {
 }
 
 async function loadData() {
+  tryInitAccountFirebase();
   try {
     if (db) {
       const snap = await db.ref('storedData/products').once('value');
       const val = snap.val();
       if (val) allProducts = Object.values(val).filter(p => p && p.id);
+    } else {
+      const res = await fetch(`${RTDB_URL}/storedData/products.json`, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const val = await res.json().catch(() => null);
+        if (val) allProducts = (Array.isArray(val) ? val : Object.values(val)).filter(p => p && p.id);
+      }
     }
   } catch (e) { console.warn('Load products:', e); }
   if (!allProducts.length) allProducts = getCache('products', []);
@@ -314,15 +351,24 @@ async function loadData() {
   });
 
   userReviews = [];
-  if (db) {
-    try {
+  try {
+    let val = null;
+    if (db) {
       const snap = await db.ref('storedData/reviews').once('value');
-      const val = snap.val();
-      if (val) {
-        const allRev = Array.isArray(val) ? val : Object.values(val);
-        userReviews = allRev.filter(r => r && r.name && r.name.toLowerCase().includes(currentUser.name.toLowerCase()));
-      }
-    } catch (e) {}
+      val = snap.val();
+    } else {
+      const res = await fetch(`${RTDB_URL}/storedData/reviews.json`, { headers: { Accept: 'application/json' } });
+      if (res.ok) val = await res.json().catch(() => null);
+    }
+    if (val) {
+      const allRev = Array.isArray(val) ? val : Object.values(val);
+      userReviews = allRev.filter(r => r && r.name && r.name.toLowerCase().includes(currentUser.name.toLowerCase()));
+    }
+  } catch (e) {}
+
+  if (currentUser) {
+    const code = 'EMIL-' + currentUser.id;
+    document.getElementById('ref-link-input').value = window.location.origin + '/?ref=' + code;
   }
 
   if (db && currentUser) {

@@ -6,7 +6,6 @@
 <title>Admin — Concours & Parrainage</title>
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="/api/firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
@@ -156,7 +155,35 @@ window.__emilAdminToken = null;
 
 const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
 let db = null;
-try { if (FIREBASE_CONFIG.apiKey) { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } } catch(e) { console.error(e); }
+function tryInitAdminConcoursFirebase() {
+  if (db) return db;
+  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
+  if (!key || typeof firebase === 'undefined') return null;
+  FIREBASE_CONFIG.apiKey = key;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+  } catch (e) { console.error(e); }
+  return db;
+}
+tryInitAdminConcoursFirebase();
+(function loadAdminConcoursFirebaseConfig() {
+  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/firebase-config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    s.onload = () => {
+      if (tryInitAdminConcoursFirebase() && isLogged) {
+        loadAll();
+        loadRefConfigAndList();
+      }
+    };
+    s.onerror = () => {};
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
 
 let isLogged = false, adminNeedsSetup = false, lots = [], quiz = [], parts = [], referrals = [];
 

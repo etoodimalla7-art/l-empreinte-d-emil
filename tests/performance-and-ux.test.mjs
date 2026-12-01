@@ -620,3 +620,72 @@ test('P4. Backend authoritative total & tariff validation matches client calcula
     }
   });
 });
+
+test('P5. Cross-origin /api/firebase-config.js MIME/CORP headers and zero relative static script tags across HTML pages', async () => {
+  await withIsolatedServer({}, async ({ baseUrl }) => {
+    const res = await fetch(`${baseUrl}/api/firebase-config.js`);
+    assert.equal(res.status, 200);
+    assert.match(String(res.headers.get('content-type') || ''), /application\/javascript/i);
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const body = await res.text();
+    assert.match(body, /window\.__EMIL_FIREBASE_API_KEY__\s*=/);
+  });
+
+  for (const file of ['index.html', 'mon-compte.html', 'concours.html', 'admin-concours.html']) {
+    const content = await fs.readFile(path.join(ROOT_DIR, file), 'utf8');
+    assert.equal(
+      /<script[^>]+src="\/api\/firebase-config\.js"/i.test(content),
+      false,
+      `${file} must not contain static relative <script src="/api/firebase-config.js">`
+    );
+    assert.match(
+      content,
+      /emilApiUrl\(['"]\/api\/firebase-config\.js['"]\)/,
+      `${file} should load /api/firebase-config.js via emilApiUrl()`
+    );
+  }
+});
+
+test('P6. Catalog hybrid dedup/REST fallback, IndexedDB cache hooks, lookbook reconciliation & active product filters', async () => {
+  const html = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
+
+  // IndexedDB helpers + saveLocal wiring
+  assert.match(html, /window\.emilWriteIdbProducts\s*=/);
+  assert.match(html, /window\.emilReadIdbProducts\s*=/);
+  assert.match(html, /syncPublicNodesFromFirebaseRest/);
+
+  // Deduplication & image prioritization check via isolated VM
+  const dedupeBlock = extractBetween(html, 'function dedupeProductImgs(', 'window.mergeHybridProducts = mergeHybridProducts;', 'mergeHybridProducts');
+  const mergeCtx = { window: {} };
+  vm.createContext(mergeCtx);
+  vm.runInContext(`${dedupeBlock}\nwindow.mergeHybridProducts = mergeHybridProducts;`, mergeCtx);
+  const merged = mergeCtx.window.mergeHybridProducts(
+    [
+      { id: 'p1', title_fr: 'Parfum FB', imgs: ['data:image/jpeg;base64,AAA'] },
+      { id: 'p1', title_fr: 'Parfum FB', imgs: ['data:image/jpeg;base64,AAA'] }
+    ],
+    [
+      { id: 'p1', title_fr: 'Parfum SB', imgs: ['https://cdn.example.com/p1.webp'] },
+      { id: 'p2', title_fr: 'Sac SB', imgs: ['https://cdn.example.com/p2.webp'] }
+    ]
+  );
+  assert.equal(merged.length, 2, 'Strict deduplication must yield 2 unique IDs');
+  assert.equal(merged[0].title_fr, 'Parfum FB', 'Firebase retains priority on shared ID');
+  assert.deepStrictEqual(Array.from(merged[0].imgs), ['https://cdn.example.com/p1.webp', 'data:image/jpeg;base64,AAA'], 'HTTPS URL prioritized ahead of base64 without duplicates');
+
+  // Lookbook reconciliation union check
+  const lookbookBlock = extractBetween(html, 'window.__emilLookbookSources =', 'function renderReviewsDirect', 'reconcileLookbook');
+  const lbCtx = { window: {}, lookbook: [], adminLoggedIn: false, cacheSet: () => {}, renderLookbook: () => {} };
+  vm.createContext(lbCtx);
+  vm.runInContext(lookbookBlock, lbCtx);
+  lbCtx.window.reconcileLookbook('firebase', [{ id: 'fb1', videoUrl: 'https://fb/1.mp4' }, { id: 'fb2', videoUrl: 'https://fb/2.mp4' }]);
+  const unioned = lbCtx.window.reconcileLookbook('supabase', [{ id: 'sb1', videoUrl: 'https://sb/1.mp4' }]);
+  assert.equal(unioned.length, 3, 'Supabase lookbook load must merge with Firebase lookbook items without overwriting');
+
+  // Home/shop filtering & handleKeyUpdate checks
+  assert.match(html, /else if \(key === 'promoCodes'\)/, 'handleKeyUpdate must assign promoCodes');
+  assert.match(html, /resolveFirebaseProductKey/, 'Sparse RTDB key resolution helper must exist');
+  const filterBlock = extractBetween(html, 'function filterProducts()', 'function initInfiniteScroll', 'filterProducts');
+  assert.match(filterBlock, /getValidProducts\(\)\.filter\(p => p\.active !== false\)/, 'filterProducts must exclude invalid/inactive products');
+});

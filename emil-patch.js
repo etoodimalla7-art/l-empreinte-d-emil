@@ -13,7 +13,17 @@
   const SVG_USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>`;
   const SVG_TROPHY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>`;
 
-  function initFB() { try { if (typeof firebase === 'undefined' || !FIREBASE_CONFIG.apiKey) return false; if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); return true; } catch (e) { return false; } }
+  function initFB() {
+    try {
+      if (!FIREBASE_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
+        FIREBASE_CONFIG.apiKey = window.__EMIL_FIREBASE_API_KEY__;
+      }
+      if (typeof firebase === 'undefined' || !FIREBASE_CONFIG.apiKey) return false;
+      if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+      db = firebase.database();
+      return true;
+    } catch (e) { return false; }
+  }
   function getUser() { try { return JSON.parse(localStorage.getItem('emil_user') || 'null'); } catch (e) { return null; } }
   function saveLocal() { try { localStorage.setItem('lemil_favorites', JSON.stringify(favorites)); } catch (e) {} }
   function toast(msg, icon = '✦') { if (typeof window.showToast === 'function') window.showToast(msg, icon); }

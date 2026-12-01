@@ -9,7 +9,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<script src="/api/firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
@@ -289,9 +288,40 @@ input,textarea,select{font-family:inherit;font-size:16px} /* 16px évite le zoom
 <div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
 
 <script>
-const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
+const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
+  ? ''
+  : 'https://l-empreinte-d-emil-1.onrender.com';
+function emilApiUrl(path) {
+  const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
+  return (EMIL_API_BASE || '') + p;
+}
+const RTDB_URL = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
+const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: RTDB_URL, projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
 let db = null;
-try { if (FIREBASE_CONFIG.apiKey) { if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG); db = firebase.database(); } } catch(e) { console.error(e); }
+function tryInitConcoursFirebase() {
+  if (db) return db;
+  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
+  if (!key || typeof firebase === 'undefined') return null;
+  FIREBASE_CONFIG.apiKey = key;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+  } catch (e) { console.error(e); }
+  return db;
+}
+tryInitConcoursFirebase();
+(function loadConcoursFirebaseConfig() {
+  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/firebase-config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    s.onload = () => { if (tryInitConcoursFirebase()) loadConfig(); };
+    s.onerror = () => {};
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
 
 let lots = [], quizQuestions = [], shareConfig = { link: '', message: '' }, quizSettings = { successMsg: '', failMsg: '', passScore: 3 };
 let formData = { name: '', phone: '', city: '', email: '' };
@@ -302,24 +332,51 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 function toast(msg, icon = '✦') { const t = document.getElementById('toast'); document.getElementById('toast-msg').textContent = msg; t.querySelector('.toast-icon').textContent = icon; t.classList.add('show'); clearTimeout(window.__toastT); window.__toastT = setTimeout(() => t.classList.remove('show'), 3200); }
 function showStep(n) { document.querySelectorAll('.form-step').forEach(s => s.classList.remove('active')); document.getElementById('step-' + n).classList.add('active'); document.getElementById('form-section').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
+async function fetchRtdbJson(path) {
+  const res = await fetch(`${RTDB_URL}/${path}.json`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  if (!res.ok) return null;
+  return await res.json().catch(() => null);
+}
+
 async function loadConfig() {
-  if (!db) return;
+  tryInitConcoursFirebase();
   try {
-    const [lotsSnap, quizSnap, shareSnap, settingsSnap] = await Promise.all([
-      db.ref('concours/lots').once('value'), db.ref('concours/quiz').once('value'), db.ref('concours/shareConfig').once('value'), db.ref('concours/settings').once('value')
-    ]);
-    lots = lotsSnap.val() ? Object.values(lotsSnap.val()) : [];
-    quizQuestions = quizSnap.val() ? Object.values(quizSnap.val()) : [];
-    shareConfig = shareSnap.val() || { link: window.location.href, message: '🎉 Je participe au jeu concours L\'Empreinte D\'Emil ! Inscris-toi aussi :' };
+    let lotsVal, quizVal, shareVal, settingsVal;
+    if (db) {
+      const [lotsSnap, quizSnap, shareSnap, settingsSnap] = await Promise.all([
+        db.ref('concours/lots').once('value'), db.ref('concours/quiz').once('value'), db.ref('concours/shareConfig').once('value'), db.ref('concours/settings').once('value')
+      ]);
+      lotsVal = lotsSnap.val(); quizVal = quizSnap.val(); shareVal = shareSnap.val(); settingsVal = settingsSnap.val();
+    } else {
+      [lotsVal, quizVal, shareVal, settingsVal] = await Promise.all([
+        fetchRtdbJson('concours/lots'), fetchRtdbJson('concours/quiz'), fetchRtdbJson('concours/shareConfig'), fetchRtdbJson('concours/settings')
+      ]);
+    }
+    lots = lotsVal ? Object.values(lotsVal).filter(Boolean) : [];
+    quizQuestions = quizVal ? Object.values(quizVal).filter(Boolean) : [];
+    shareConfig = shareVal || { link: window.location.href, message: '🎉 Je participe au jeu concours L\'Empreinte D\'Emil ! Inscris-toi aussi :' };
     if (shareConfig.link === '') shareConfig.link = window.location.origin + window.location.pathname;
-    if (settingsSnap.val()) quizSettings = { ...quizSettings, ...settingsSnap.val() };
+    if (settingsVal) quizSettings = { ...quizSettings, ...settingsVal };
     renderLots(); updateParticipantCount();
   } catch (e) { console.error(e); }
 }
 
 async function updateParticipantCount() {
-  if (!db) return;
-  try { const snap = await db.ref('concours/participants').once('value'); const count = snap.val() ? Object.keys(snap.val()).length : 0; const el = document.getElementById('hero-participant-count'); if (count > 0) el.textContent = count + ' personne' + (count > 1 ? 's' : '') + ' déjà inscrite' + (count > 1 ? 's' : ''); } catch (e) {}
+  try {
+    let count = 0;
+    if (db) {
+      const snap = await db.ref('concours/participants').once('value');
+      count = snap.val() ? Object.keys(snap.val()).length : 0;
+    } else {
+      const res = await fetch(`${RTDB_URL}/concours/participants.json?shallow=true`, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const val = await res.json().catch(() => null);
+        count = val && typeof val === 'object' ? Object.keys(val).length : 0;
+      }
+    }
+    const el = document.getElementById('hero-participant-count');
+    if (count > 0 && el) el.textContent = count + ' personne' + (count > 1 ? 's' : '') + ' déjà inscrite' + (count > 1 ? 's' : '');
+  } catch (e) {}
 }
 
 function renderLots() {

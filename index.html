@@ -36,7 +36,6 @@
 <meta name="twitter:image" content="https://i.postimg.cc/HLdg7Tb5/logo.png">
 
 <!-- Firebase SDK -->
-<script src="/api/firebase-config.js" defer></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js" defer></script>
 <!-- Supabase SDK (catalogue hybride, optionnel tant que non configure) -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script><script>
@@ -75,6 +74,27 @@ window.emilApiUrl = emilApiUrl;
 window.__emilAdminToken = null;
 window.__emilCheckoutDeliveryFee = null;
 window.__emilCheckoutNormalDelivery = null;
+
+(function loadFirebaseConfigScript() {
+  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/firebase-config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    s.onload = function() {
+      try {
+        if (typeof initFirebase === 'function' && !isSyncInitialized) {
+          if (initFirebase() && typeof syncPull === 'function' && !isInitialPullComplete) {
+            syncPull(true);
+          }
+        }
+      } catch (_) {}
+    };
+    s.onerror = function() {};
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
 
 // Utilitaire global requis par les cartes d’avis et les rendus HTML.
 function esc(str) {
@@ -325,8 +345,8 @@ body.free-delivery-banner-active{--promo-ribbon-h:30px}
 .cats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
 .cat-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:8px;overflow:hidden;text-align:center;cursor:pointer;transition:var(--transition);position:relative}
 .cat-card:hover{border-color:var(--gold);transform:translateY(-2px);box-shadow:var(--shadow-gold)}
-.cat-img-wrap{width:100%;aspect-ratio:1;overflow:hidden;position:relative;background:var(--dark-3);display:flex;align-items:center;justify-content:center}
-.cat-img-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .4s ease}
+.cat-img-wrap{width:100%;aspect-ratio:1;overflow:hidden;position:relative;background:linear-gradient(135deg,#111111,#1B160D);display:flex;align-items:center;justify-content:center}
+.cat-img-wrap img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .4s ease}
 .cat-card:hover .cat-img-wrap img{transform:scale(1.06)}
 .cat-img-overlay{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.6) 0%,transparent 60%);pointer-events:none}
 .cat-icon{font-size:30px;margin-bottom:8px}
@@ -4783,9 +4803,13 @@ function getValidCategories() {
 function sanitizeData() {
   if (typeof products !== 'undefined' && Array.isArray(products)) {
     products = getValidProducts().filter(p => p !== null && typeof p === 'object' && p.id && p.catId);
+    window.products = products;
   }
-  if (typeof categories !== 'undefined' && Array.isArray(categories)) {
-    categories = getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
+  if (typeof categories !== 'undefined') {
+    categories = typeof hydrateCategoryDefaults === 'function'
+      ? hydrateCategoryDefaults(categories)
+      : getValidCategories().filter(c => c !== null && typeof c === 'object' && c.id);
+    window.categories = categories;
   }
 }
 
@@ -4859,6 +4883,25 @@ window.emilHandleImgError = function(img, originalSrc) {
     if (!img || img.dataset.fallbackApplied === '1') return;
     img.dataset.fallbackApplied = '1';
     img.src = window.PRODUCT_IMAGE_FALLBACK || '';
+  } catch (_) {}
+};
+
+window.emilHandleCatImgError = function(img) {
+  try {
+    if (!img) return;
+    const failedUrl = String(img.getAttribute('src') || img.getAttribute('data-orig-src') || '').trim();
+    if (failedUrl && !failedUrl.startsWith('data:image/svg+xml')) {
+      window.__emilFailedImages.add(failedUrl);
+    }
+    const localFallback = String(img.getAttribute('data-fallback-src') || '').trim();
+    if (localFallback && !window.__emilFailedImages.has(localFallback) && img.dataset.catFallbackTried !== '1') {
+      img.dataset.catFallbackTried = '1';
+      img.src = localFallback;
+      return;
+    }
+    if (img.dataset.fallbackApplied === '1') return;
+    img.dataset.fallbackApplied = '1';
+    img.src = window.CATEGORY_IMAGE_FALLBACK || window.PRODUCT_IMAGE_FALLBACK || '';
   } catch (_) {}
 };
 
@@ -4995,6 +5038,46 @@ function escapeReviewHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 }
 
+window.__emilLookbookSources = window.__emilLookbookSources || { firebase: null, supabase: null };
+window.reconcileLookbook = function(source, incomingValue) {
+  const toRows = v => Array.isArray(v) ? v.filter(Boolean) : (v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []);
+  const incoming = toRows(incomingValue).filter(item => item && typeof item === 'object' && (item.id || item.videoUrl || item.video_url));
+  if (source === 'firebase' || source === 'supabase') {
+    window.__emilLookbookSources[source] = incoming;
+  }
+  const existing = toRows(typeof lookbook !== 'undefined' ? lookbook : window.lookbook);
+  const fbRows = Array.isArray(window.__emilLookbookSources.firebase) ? window.__emilLookbookSources.firebase : [];
+  const sbRows = Array.isArray(window.__emilLookbookSources.supabase) ? window.__emilLookbookSources.supabase : [];
+  const combined = fbRows.length || sbRows.length ? [...fbRows, ...sbRows, ...existing] : [...incoming, ...existing];
+  if (!combined.length && !incoming.length) return existing;
+  const byId = new Map();
+  for (const raw of combined) {
+    const item = {
+      ...raw,
+      id: String(raw.id || ('lb_' + byId.size)),
+      videoUrl: raw.videoUrl || raw.video_url || '',
+      videoType: raw.videoType || raw.video_type || 'direct',
+      titleFR: raw.titleFR || raw.title_fr || '',
+      titleEN: raw.titleEN || raw.title_en || '',
+      descFR: raw.descFR || raw.description_fr || '',
+      descEN: raw.descEN || raw.description_en || '',
+      active: raw.active !== false
+    };
+    const key = String(item.id);
+    const prev = byId.get(key);
+    byId.set(key, prev ? { ...item, ...prev, videoUrl: prev.videoUrl || item.videoUrl, active: prev.active !== false && item.active !== false } : item);
+  }
+  const mergedList = [...byId.values()];
+  if (mergedList.length) {
+    lookbook = mergedList;
+    window.lookbook = mergedList;
+    try { cacheSet('lookbook', mergedList); } catch (_) {}
+    if (typeof renderLookbook === 'function') renderLookbook();
+    if (typeof adminLoggedIn !== 'undefined' && adminLoggedIn && typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
+  }
+  return mergedList;
+};
+
 function renderReviewsDirect(data) {
   if (data) window.reconcileReviews('firebase', data);
   if (typeof renderHomeReviews === 'function') renderHomeReviews();
@@ -5093,12 +5176,66 @@ function cacheSet(k, v) {
   }
 }
 
+const EMIL_IDB_NAME = 'emil_boutique_idb';
+const EMIL_IDB_STORE = 'catalog_kv';
+function openEmilIdb() {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const req = indexedDB.open(EMIL_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        try {
+          if (!req.result.objectStoreNames.contains(EMIL_IDB_STORE)) {
+            req.result.createObjectStore(EMIL_IDB_STORE);
+          }
+        } catch (_) {}
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+window.emilWriteIdbProducts = async function(list) {
+  try {
+    if (!Array.isArray(list) || !list.length) return false;
+    const db = await openEmilIdb();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(EMIL_IDB_STORE, 'readwrite');
+        tx.objectStore(EMIL_IDB_STORE).put({ updatedAt: Date.now(), items: list }, 'products_full');
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) { resolve(false); }
+    });
+  } catch (_) { return false; }
+};
+window.emilReadIdbProducts = async function() {
+  try {
+    const db = await openEmilIdb();
+    if (!db) return [];
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(EMIL_IDB_STORE, 'readonly');
+        const req = tx.objectStore(EMIL_IDB_STORE).get('products_full');
+        req.onsuccess = () => resolve(Array.isArray(req.result?.items) ? req.result.items : []);
+        req.onerror = () => resolve([]);
+      } catch (_) { resolve([]); }
+    });
+  } catch (_) { return []; }
+};
+
 function saveLocal() {
   cacheSet('products', products);
   cacheSet('categories', categories);
   cacheSet('settings', settings);
   cacheSet('reviews', reviews);
   cacheSet('orders', orders);
+  if (typeof window.emilWriteIdbProducts === 'function' && Array.isArray(products) && products.length) {
+    window.emilWriteIdbProducts(products).catch(() => {});
+  }
 }
 
 function initFirebase() {
@@ -5196,7 +5333,7 @@ function handleKeyUpdate(key, value) {
   }
   
   // Update global variables
-  if (key === 'categories') categories = value;
+  if (key === 'categories') categories = typeof hydrateCategoryDefaults === 'function' ? hydrateCategoryDefaults(value) : value;
   else if (key === 'products') products = value;
   else if (key === 'settings') settings = value;
   else if (key === 'reviews') {
@@ -5217,6 +5354,7 @@ function handleKeyUpdate(key, value) {
   else if (key === 'lookProducts') lookProducts = value;
   else if (key === 'aboutTagline') aboutTagline = value;
   else if (key === 'promos') promos = value;
+  else if (key === 'promoCodes') promoCodes = Array.isArray(value) ? value : Object.values(value || {}).filter(Boolean);
   else if (key === 'quizQuestions') quizQuestions = value;
   else if (key === 'bundleRelations') bundleRelations = value;
   else if (key === 'loyaltyRules') loyaltyRules = value;
@@ -5232,10 +5370,14 @@ function handleKeyUpdate(key, value) {
   else if (key === 'emilConfig') emilConfig = value;
   else if (key === 'videoLibrary') videoLibrary = value;
   else if (key === 'stockNotifConfig') stockNotifConfig = value;
-    else if (key === 'lookbook') {
-    lookbook = value;
-    if (typeof renderLookbook === 'function') renderLookbook();
-    if (adminLoggedIn && typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
+  else if (key === 'lookbook') {
+    if (typeof window.reconcileLookbook === 'function') {
+      window.reconcileLookbook('firebase', value);
+    } else {
+      lookbook = value;
+      if (typeof renderLookbook === 'function') renderLookbook();
+      if (adminLoggedIn && typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
+    }
   }
   // Les avis doivent se refléter immédiatement sur la page publique et dans
   // l’interface de modération, y compris lorsqu’un autre appareil les modifie.
@@ -5329,11 +5471,13 @@ async function syncPull(silent) {
       products = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
     }
     if (valCats) {
-      categories = Object.values(valCats).filter(c => c !== null && typeof c === 'object' && c.id);
+      categories = typeof hydrateCategoryDefaults === 'function'
+        ? hydrateCategoryDefaults(valCats)
+        : Object.values(valCats).filter(c => c !== null && typeof c === 'object' && c.id);
     }
 
-    // RENDU IMMÉDIAT : Dès que les produits sont là, on affiche et on coupe le splash
-    if (products.length > 0) {
+    // RENDU IMMÉDIAT : Dès que les produits ou catégories sont là, on affiche et on coupe le splash
+    if (products.length > 0 || categories.length > 0) {
       if (typeof renderAll === "function") renderAll();
       if (typeof filterProducts === "function" && currentPage === 'shop') filterProducts();
     }
@@ -5447,7 +5591,150 @@ const DB = {
 
 
 // ============================================================
-const DEFAULT_CATS = [];
+const CATEGORY_IMAGE_FALLBACK = 'data:image/svg+xml;charset=UTF-8,%3Csvg xmlns="http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg" viewBox="0 0 400 400"%3E%3Cdefs%3E%3ClinearGradient id="g" x1="0" y1="0" x2="1" y2="1"%3E%3Cstop offset="0%25" stop-color="%230D0D0D"%2F%3E%3Cstop offset="100%25" stop-color="%231B160D"%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect width="400" height="400" fill="url(%23g)"%2F%3E%3Crect x="18" y="18" width="364" height="364" rx="10" fill="none" stroke="%23C9A84C" stroke-opacity=".28" stroke-width="1.5"%2F%3E%3Ccircle cx="200" cy="176" r="54" fill="none" stroke="%23C9A84C" stroke-opacity=".45" stroke-width="1.5"%2F%3E%3Cpath d="M200 138l12 26 26 12-26 12-12 26-12-26-26-12 26-12z" fill="%23C9A84C" fill-opacity=".85"%2F%3E%3Ctext x="200" y="274" text-anchor="middle" fill="%23C9A84C" font-family="Georgia%2Cserif" font-size="18" letter-spacing="4"%3EL%27EMPREINTE%3C%2Ftext%3E%3Ctext x="200" y="298" text-anchor="middle" fill="%23E8C97A" fill-opacity=".7" font-family="Georgia%2Cserif" font-size="11" letter-spacing="5"%3ED%27EMIL%3C%2Ftext%3E%3C%2Fsvg%3E';
+window.CATEGORY_IMAGE_FALLBACK = CATEGORY_IMAGE_FALLBACK;
+
+const CATEGORY_BASELINE_SIGNATURES = {
+  c1: { len: 164523, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: 'ZJJ+muUIrKrBbFAloQmpKGroNMA//9k=', asset: '/assets/categories/c1.jpg' },
+  c2: { len: 178319, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: 'Zc5x4nHnTXl3lwuxycAZqEx98H//2Q==', asset: '/assets/categories/c2.jpg' },
+  c3: { len: 172827, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: '1ZK2rG7UKNNwV7cHhW+7WVWrLsf/2Q==', asset: '/assets/categories/c3.jpg' },
+  c4: { len: 165447, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: 'AN1lazWZoA3WVrNZmgDdZWs1maAP/9k=', asset: '/assets/categories/c4.jpg' },
+  c5: { len: 194131, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: 'l5HxNvww04f4c1vvsB3YpHDDt3R//9k=', asset: '/assets/categories/c5.jpg' },
+  c6: { len: 175715, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: '5J1Y7Bc9PE4pLgHLBdjk4AzQpj07R//Z', asset: '/assets/categories/c6.jpg' },
+  c1782389341254: { len: 188263, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: '+Xsw2yjhdnJubAX/ABtguhid8n//2Q==', asset: '/assets/categories/c1782389341254.jpg' },
+  c1782505073773: { len: 167039, head: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgoKC', tail: '9y0l86Hqf7IpdbLHnXQjFcmiGmf/2Q==', asset: '/assets/categories/c1782505073773.jpg' }
+};
+
+const CATEGORY_NAME_ASSETS = {
+  'parfums': '/assets/categories/c1.jpg',
+  'perfumes': '/assets/categories/c1.jpg',
+  'brume parfume': '/assets/categories/c2.jpg',
+  'brume parfumee': '/assets/categories/c2.jpg',
+  'body mist': '/assets/categories/c2.jpg',
+  'huiles essentielles': '/assets/categories/c3.jpg',
+  'essential oils': '/assets/categories/c3.jpg',
+  'chaussure femme': '/assets/categories/c4.jpg',
+  'chaussures femme': '/assets/categories/c4.jpg',
+  'female shoes': '/assets/categories/c4.jpg',
+  'parfum arabes': '/assets/categories/c5.jpg',
+  'parfums arabes': '/assets/categories/c5.jpg',
+  'arabic perfumes': '/assets/categories/c5.jpg',
+  'sac a main': '/assets/categories/c6.jpg',
+  'sacs a main': '/assets/categories/c6.jpg',
+  'handbag': '/assets/categories/c6.jpg',
+  'les essentiels': '/assets/categories/c1782389341254.jpg',
+  'the essentials': '/assets/categories/c1782389341254.jpg',
+  'chaussures homme': '/assets/categories/c1782505073773.jpg',
+  'chaussure homme': '/assets/categories/c1782505073773.jpg',
+  'male shoes': '/assets/categories/c1782505073773.jpg'
+};
+
+function normalizeCategoryNameKey(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function getCategoryFallbackAsset(cat) {
+  if (!cat || typeof cat !== 'object') return '';
+  if (cat.id && CATEGORY_BASELINE_SIGNATURES[cat.id]) {
+    return CATEGORY_BASELINE_SIGNATURES[cat.id].asset;
+  }
+  const byFR = CATEGORY_NAME_ASSETS[normalizeCategoryNameKey(cat.nameFR)];
+  if (byFR) return byFR;
+  const byEN = CATEGORY_NAME_ASSETS[normalizeCategoryNameKey(cat.nameEN)];
+  return byEN || '';
+}
+
+function isBaselineCategoryDataUrl(catId, value) {
+  const sig = catId ? CATEGORY_BASELINE_SIGNATURES[catId] : null;
+  if (!sig || typeof value !== 'string') return false;
+  return value.length === sig.len && value.startsWith(sig.head) && value.endsWith(sig.tail);
+}
+
+function getCategoryDisplayImage(cat) {
+  if (!cat || typeof cat !== 'object') return CATEGORY_IMAGE_FALLBACK;
+  const failed = window.__emilFailedImages || new Set();
+  const fallbackAsset = getCategoryFallbackAsset(cat);
+  const candidates = [
+    cat.img, cat.image, cat.imageUrl, cat.image_url,
+    cat.imgUrl, cat.photoUrl, cat.thumbnailUrl
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (isBaselineCategoryDataUrl(cat.id, trimmed) && fallbackAsset && !failed.has(fallbackAsset)) {
+      return fallbackAsset;
+    }
+    if (!failed.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  if (fallbackAsset && !failed.has(fallbackAsset)) {
+    return fallbackAsset;
+  }
+  return CATEGORY_IMAGE_FALLBACK;
+}
+
+const DEFAULT_CATS = [
+  { id: 'c1', icon: '🌹', img: '/assets/categories/c1.jpg', nameFR: 'Parfums', nameEN: 'Perfumes', sloganFR: "L'art du parfum, l'essence du luxe", sloganEN: 'The art of perfume, the essence of luxury' },
+  { id: 'c2', icon: '💧', img: '/assets/categories/c2.jpg', nameFR: 'Brume parfumé', nameEN: 'Body Mist', sloganFR: 'Une brume de fraîcheur pour chaque instant', sloganEN: 'A mist of freshness for every moment' },
+  { id: 'c3', icon: '🌿', img: '/assets/categories/c3.jpg', nameFR: 'Huiles Essentielles', nameEN: 'Essential Oils', sloganFR: "La nature à l'état pur", sloganEN: 'Nature in its purest form' },
+  { id: 'c4', icon: '👠', img: '/assets/categories/c4.jpg', nameFR: 'Chaussure Femme', nameEN: 'Female Shoes', sloganFR: 'Marchez avec élégance, partout', sloganEN: 'Walk with elegance, everywhere' },
+  { id: 'c5', icon: '🕌', img: '/assets/categories/c5.jpg', nameFR: 'Parfum Arabes', nameEN: 'Arabic Perfumes', sloganFR: "Voyagez au cœur de l'Orient à travers des sillages d'exception.", sloganEN: 'Journey to the heart of the East through exceptional scent trails.' },
+  { id: 'c6', icon: '👜', img: '/assets/categories/c6.jpg', nameFR: 'Sac à main', nameEN: 'Handbag', sloganFR: 'L\'accessoire ultime pour parfaire votre élégance au quotidien.', sloganEN: 'The ultimate accessory to perfect your everyday elegance.' },
+  { id: 'c1782389341254', icon: '🏷️', img: '/assets/categories/c1782389341254.jpg', nameFR: 'LES ESSENTIELS', nameEN: 'THE ESSENTIALS', sloganFR: 'Le secret des rituels quotidiens pour sublimer votre beauté naturelle.', sloganEN: 'The secret of daily rituals to enhance your natural beauty.' },
+  { id: 'c1782505073773', icon: '👞', img: '/assets/categories/c1782505073773.jpg', nameFR: 'Chaussures Homme', nameEN: 'Male Shoes', sloganFR: 'Marquez votre territoire, affirmez votre style.', sloganEN: 'Walk with confidence, lead with style.' }
+];
+
+function hydrateCategoryDefaults(rawCats) {
+  const arr = Array.isArray(rawCats)
+    ? rawCats
+    : (rawCats && typeof rawCats === 'object' ? Object.values(rawCats) : []);
+  const valid = arr.filter(c => c !== null && c !== undefined && typeof c === 'object' && c.id);
+  if (!valid.length) return DEFAULT_CATS.map(c => ({ ...c }));
+  return valid;
+}
+
+async function syncCategoriesFromFirebaseRest() {
+  try {
+    const dbBase = String(SYNC_CONFIG.databaseURL || '').replace(/\/+$/, '');
+    if (!dbBase) return;
+    const current = getValidCategories();
+    const missingAny = current.some(c => getCategoryDisplayImage(c) === CATEGORY_IMAGE_FALLBACK);
+    const shallowRes = await fetch(`${dbBase}/storedData/categories.json?shallow=true`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    });
+    if (!shallowRes.ok) return;
+    const shallowData = await shallowRes.json().catch(() => null);
+    const remoteKeys = shallowData && typeof shallowData === 'object' ? Object.keys(shallowData) : [];
+    if (!missingAny && remoteKeys.length === current.length) return;
+    const fullRes = await fetch(`${dbBase}/storedData/categories.json`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    });
+    if (!fullRes.ok) return;
+    const rawCats = await fullRes.json().catch(() => null);
+    const hydrated = hydrateCategoryDefaults(rawCats);
+    if (hydrated.length) {
+      categories = hydrated;
+      cacheSet('categories', hydrated.map(c => ({
+        ...c,
+        img: getCategoryFallbackAsset(c) || c.img
+      })));
+      if (typeof renderAll === 'function') renderAll();
+      if (typeof renderNavDrawerCats === 'function') renderNavDrawerCats();
+    }
+  } catch (e) {
+    console.warn('[Categories] Sync REST indisponible :', e?.message || e);
+  }
+}
+
 const DEFAULT_PRODUCTS = [];
 
 const DEFAULT_DELIVERY_FEES = [
@@ -5708,8 +5995,8 @@ function fmt(value) {
   if (isNaN(num)) return "0 FCFA";
   return num.toLocaleString('fr-FR') + " FCFA";
 }
-const getCat = id => categories.find(c => c.id === id);
-const getProd = id => products.find(p => p.id === id);
+const getCat = id => categories.find(c => String(c.id) === String(id));
+const getProd = id => products.find(p => String(p.id) === String(id));
 const catName = c => lang==='fr' ? c.nameFR : c.nameEN;
 const prodName = p => (lang === 'en'
   ? (p.title_en || p.title_fr || p.title || p.nameEN || p.name_en || p.name)
@@ -5988,10 +6275,7 @@ function setTypeFilter(type) { shopFilter.type=type; renderShopPage(); }
 
 function filterProducts() {
   sanitizeData();
-  let validProducts = (products || []).filter(p => p !== null && typeof p === 'object' && p.id && p.price !== undefined);
-
-
-  let ps = [...products];
+  let ps = getValidProducts().filter(p => p.active !== false);
   if (shopFilter.cat!=='all') ps = ps.filter(p=>p.catId===shopFilter.cat);
   if (shopFilter.type!=='all') ps = ps.filter(p=>p.type===shopFilter.type);
   const maxP = parseInt(document.getElementById('price-slider')?.value||500000);
@@ -7518,6 +7802,33 @@ async function uploadProductImages(productId, imageSources) {
   return uploadedUrls;
 }
 
+window.resolveFirebaseProductKey = async function(id, preferredFallbackIdx) {
+  if (!firebaseDb || !id) return String(preferredFallbackIdx ?? 0);
+  try {
+    const snap = await firebaseDb.ref('storedData/products').once('value');
+    const raw = snap.val();
+    if (raw && typeof raw === 'object') {
+      const match = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === String(id));
+      if (match !== undefined) return match;
+      if (Array.isArray(raw)) return String(raw.length);
+      const numericKeys = Object.keys(raw).map(k => Number(k)).filter(Number.isFinite);
+      if (numericKeys.length) return String(Math.max(...numericKeys) + 1);
+    }
+  } catch (_) {}
+  return String(preferredFallbackIdx ?? 0);
+};
+
+async function saveProductFirebaseSafe(productToSave, fallbackIdx) {
+  if (window.supabaseClient && window.saveProductToSupabase) {
+    await window.saveProductToSupabase(productToSave);
+  } else if (firebaseDb) {
+    const realKey = await window.resolveFirebaseProductKey(productToSave.id, fallbackIdx);
+    await firebaseDb.ref('storedData/products/' + realKey).set(productToSave);
+  } else {
+    throw new Error('Aucun backend disponible.');
+  }
+}
+
 async function saveProduct() {
   const nameFR = document.getElementById('p-name-fr').value.trim();
   const price = parseInt(document.getElementById('p-price').value)||0;
@@ -7565,7 +7876,7 @@ async function saveProduct() {
   let isNewProduct = false;
 
   if (editingProductId) {
-    idx = products.findIndex(p => p.id === editingProductId);
+    idx = products.findIndex(p => String(p.id) === String(editingProductId));
     if (idx === -1) {
       console.error('[saveProduct] Produit à modifier introuvable :', editingProductId);
       showToast('Produit introuvable.', '❌');
@@ -7585,11 +7896,7 @@ async function saveProduct() {
     // Les aperçus Base64 restent uniquement en mémoire pendant l’édition.
     // Avant toute écriture RTDB, ils sont remplacés par des URLs HTTPS externes.
     productToSave.imgs = await uploadProductImages(productToSave.id, productToSave.imgs);
-
-    // Écriture explicite et ciblée dans Realtime Database. L'appel await
-    // garantit que le succès n'est annoncé qu'après résolution de Firebase.
-    if (window.supabaseClient && window.saveProductToSupabase) await window.saveProductToSupabase(productToSave);
-    else await firebaseDb.ref('storedData/products/' + idx).set(productToSave);
+    await saveProductFirebaseSafe(productToSave, idx);
   } catch (firebaseError) {
     console.error('[saveProduct] Échec de l’upload externe ou de l’écriture RTDB pour le produit ' + productToSave.id + ':', firebaseError);
     if (isNewProduct) {
@@ -11060,7 +11367,7 @@ saveProduct = async function() {
   const enabled = document.getElementById('p-engraving-enabled')?.checked || false;
   const targetId = productIdBeingEdited || products[products.length - 1]?.id;
   if (targetId) {
-    const idx = products.findIndex(p => p.id === targetId);
+    const idx = products.findIndex(p => String(p.id) === String(targetId));
     if (idx > -1) {
       products[idx].engraving = {
         enabled,
@@ -11071,15 +11378,15 @@ saveProduct = async function() {
       };
       try {
         // Cette seconde écriture est attendue avant la confirmation finale.
-        if (window.supabaseClient && window.saveProductToSupabase) await window.saveProductToSupabase(products[idx]);
-        else await firebaseDb.ref('storedData/products/' + idx).set(products[idx]);
+        await saveProductFirebaseSafe(products[idx], idx);
       } catch (firebaseError) {
-        console.error('[saveProduct] Échec Firebase pour la configuration de gravure :', firebaseError);
-        showToast('Échec Firebase : la configuration du produit n’a pas été enregistrée.', '❌');
+        console.error('[saveProduct] Échec pour la configuration de gravure :', firebaseError);
+        showToast('Échec : la configuration du produit n’a pas été enregistrée.', '❌');
         return false;
       }
       // Le cache est facultatif : cacheSet filtre les images Base64 et gère le quota.
       cacheSet('products', products);
+      if (typeof window.emilWriteIdbProducts === 'function') window.emilWriteIdbProducts(products).catch(() => {});
     }
   }
 
@@ -11386,23 +11693,36 @@ function renderStockNotifAdmin() {
 async function adjustProductStock(id) {
   const val = parseInt(document.getElementById('stock-adj-'+id)?.value);
   if (isNaN(val) || val < 0) return false;
-  const idx = products.findIndex(p => p.id === id);
+  const idx = products.findIndex(p => String(p.id) === String(id));
   if (idx === -1) return false;
   const previousProducts = products;
+  const nextProduct = { ...products[idx], stock: val };
   const nextProducts = products.map((product, productIndex) =>
-    productIndex === idx ? {...product, stock: val} : product
+    productIndex === idx ? nextProduct : product
   );
   try {
-    if (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb) {
-      throw new Error('Firebase Realtime Database indisponible.');
+    let updatedRemote = false;
+    if (window.supabaseClient && typeof window.saveProductToSupabase === 'function' && (nextProduct.source === 'supabase' || !(typeof firebase !== 'undefined' && initFirebase() && firebaseDb))) {
+      await window.saveProductToSupabase(nextProduct);
+      updatedRemote = true;
     }
-    await firebaseDb.ref('storedData/products/' + idx).update({ stock: val });
+    if (typeof firebase !== 'undefined' && initFirebase() && firebaseDb && (nextProduct.source !== 'supabase' || !updatedRemote)) {
+      const realKey = typeof window.resolveFirebaseProductKey === 'function'
+        ? await window.resolveFirebaseProductKey(id, idx)
+        : String(idx);
+      await firebaseDb.ref('storedData/products/' + realKey).update({ stock: val });
+      updatedRemote = true;
+    }
+    if (!updatedRemote) {
+      throw new Error('Aucun backend disponible pour enregistrer le stock.');
+    }
     products = nextProducts;
     cacheSet('products', products);
+    if (typeof window.emilWriteIdbProducts === 'function') window.emilWriteIdbProducts(products).catch(() => {});
   } catch (error) {
-    console.error('[Stock] Échec de synchronisation Firebase :', error);
+    console.error('[Stock] Échec de synchronisation :', error);
     products = previousProducts;
-    showToast('Stock non enregistré : erreur de synchronisation Firebase.', '❌');
+    showToast('Stock non enregistré : erreur de synchronisation.', '❌');
     return false;
   }
   renderStockNotifAdmin();
@@ -11673,9 +11993,10 @@ const _origRenderAdminCats = renderAdminCats;
 renderAdminCats = function() {
   document.getElementById('admin-cats-table').innerHTML = getValidCategories().map(c=>{
     const cnt = getValidProducts().filter(p=>p.catId===c.id).length;
-    const imgCell = c.img
-      ? `<div style="width:44px;height:44px;border-radius:6px;overflow:hidden;flex-shrink:0"><img src="${c.img}" style="width:100%;height:100%;object-fit:cover" alt="${c.nameFR}"></div>`
-      : `<div style="width:44px;height:44px;border-radius:6px;background:var(--dark-3);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">${c.icon||'🏷️'}</div>`;
+    const imgSrc = getCategoryDisplayImage(c);
+    const fbSrc = getCategoryFallbackAsset(c);
+    const fbAttr = imgSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+    const imgCell = `<div style="width:44px;height:44px;border-radius:6px;overflow:hidden;flex-shrink:0;background:var(--dark-3)"><img src="${esc(imgSrc)}" data-orig-src="${esc(imgSrc)}" data-fallback-src="${esc(fbSrc)}"${fbAttr} width="44" height="44" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block" alt="${esc(c.nameFR)}" onerror="emilHandleCatImgError(this)"></div>`;
     return `<tr>
       <td>${imgCell}</td>
       <td>${c.nameFR}</td>
@@ -11693,26 +12014,46 @@ renderAdminCats = function() {
 const _origRenderHomePageCats = renderHomePage;
 renderHomePage = function() {
   // Custom cat grid render with images
-  document.getElementById('home-cats').innerHTML = getValidCategories().map(c=>`
-    <div class="cat-card" onclick="navigateToCat('${c.id}')">
-      ${c.img
-        ? `<div class="cat-img-wrap"><img src="${c.img}" alt="${catName(c)}" class="cat-img-tag"><div class="cat-img-overlay"></div></div>
-           <div class="cat-card-info">
-             <div class="cat-name">${catName(c)}</div>
-             <div class="cat-count">${getValidProducts().filter(p=>p.catId===c.id).length} ${t('results')}</div>
-           </div>`
-        : `<div style="padding:22px 12px">
-             <div class="cat-icon">${c.icon||'🏷️'}</div>
-             <div class="cat-name">${catName(c)}</div>
-             <div class="cat-count">${getValidProducts().filter(p=>p.catId===c.id).length} ${t('results')}</div>
-           </div>`
-      }
-    </div>`).join('');
+  const catsList = getValidCategories();
+  const homeCatsEl = document.getElementById('home-cats');
+  if (homeCatsEl) {
+    const isWideViewport = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+    const nextCatsSig = catsList.map(c => {
+      const src = getCategoryDisplayImage(c);
+      const cnt = getValidProducts().filter(p=>p.catId===c.id).length;
+      return `${c.id}|${catName(c)}|${cnt}|${src}`;
+    }).join(';;');
+    if (homeCatsEl.dataset.catsSig !== nextCatsSig || !homeCatsEl.children.length) {
+      homeCatsEl.dataset.catsSig = nextCatsSig;
+      homeCatsEl.innerHTML = catsList.map((c, idx)=>{
+        const imgSrc = getCategoryDisplayImage(c);
+        const fbSrc = getCategoryFallbackAsset(c);
+        const fbAttr = imgSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+        const isPriority = idx < 4;
+        const loadAttr = (isWideViewport || isPriority) ? 'eager' : 'lazy';
+        const prioAttr = isPriority ? 'high' : 'auto';
+        const cnt = getValidProducts().filter(p=>p.catId===c.id).length;
+        return `
+    <div class="cat-card" onclick="navigateToCat('${esc(c.id)}')">
+      <div class="cat-img-wrap">
+        <img src="${esc(imgSrc)}" data-orig-src="${esc(imgSrc)}" data-fallback-src="${esc(fbSrc)}"${fbAttr} alt="${esc(catName(c))}" class="cat-img-tag" width="400" height="400" loading="${loadAttr}" fetchpriority="${prioAttr}" decoding="async" onerror="emilHandleCatImgError(this)">
+        <div class="cat-img-overlay"></div>
+      </div>
+      <div class="cat-card-info">
+        <div class="cat-name">${esc(catName(c))}</div>
+        <div class="cat-count">${cnt} ${t('results')}</div>
+      </div>
+    </div>`;
+      }).join('');
+    }
+  }
 
-  document.getElementById('featured-grid').innerHTML = products.slice(0,4).map(renderProductCard).join('');
-  document.getElementById('new-grid').innerHTML = [...products].reverse().slice(0,4).map(renderProductCard).join('');
+  const activeProds = getValidProducts().filter(p => p.active !== false);
+  document.getElementById('featured-grid').innerHTML = activeProds.slice(0,4).map((p,i)=>renderProductCard(p,i)).join('');
+  document.getElementById('new-grid').innerHTML = [...activeProds].reverse().slice(0,4).map((p,i)=>renderProductCard(p,4+i)).join('');
   renderHomeReviews();
   renderLookDuMoment();
+  if (typeof renderLookbook === 'function') renderLookbook();
   renderNavCats();
   renderFooter();
 };
@@ -11726,9 +12067,10 @@ renderShopPage = function() {
     const cat = getCat(shopFilter.cat);
     if (cat) {
       heroBanner.style.display = 'block';
-      const heroImg = cat.img
-        ? `<img src="${cat.img}" class="cat-hero-img" alt="${catName(cat)}" style="width:80px;height:80px;border-radius:50%;object-fit:cover;border:2px solid rgba(201,168,76,.4);margin-bottom:12px">`
-        : `<div class="cat-hero-icon">${cat.icon||'🏷️'}</div>`;
+      const heroSrc = getCategoryDisplayImage(cat);
+      const heroFb = getCategoryFallbackAsset(cat);
+      const heroFbAttr = heroSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+      const heroImg = `<img src="${esc(heroSrc)}" data-orig-src="${esc(heroSrc)}" data-fallback-src="${esc(heroFb)}"${heroFbAttr} class="cat-hero-img" width="80" height="80" loading="eager" fetchpriority="high" decoding="async" alt="${esc(catName(cat))}" style="width:80px;height:80px;border-radius:50%;object-fit:cover;border:2px solid rgba(201,168,76,.4);margin-bottom:12px;display:inline-block" onerror="emilHandleCatImgError(this)">`;
       heroBanner.innerHTML = `
         <div class="cat-hero">
           <div class="container">
@@ -11748,11 +12090,12 @@ renderShopPage = function() {
     <span class="count">${products.length}</span></div>`;
   sc += getValidCategories().map(c=>{
     const cnt = getValidProducts().filter(p=>p.catId===c.id).length;
-    const dot = c.img
-      ? `<img src="${c.img}" style="width:20px;height:20px;border-radius:50%;object-fit:cover;flex-shrink:0" alt="">`
-      : `<span style="font-size:16px;flex-shrink:0">${c.icon||'🏷️'}</span>`;
-    return `<div class="sidebar-item ${shopFilter.cat===c.id?'active':''}" onclick="navigateToCat('${c.id}')">
-      <span style="display:flex;align-items:center;gap:8px">${dot} ${catName(c)}</span>
+    const dotSrc = getCategoryDisplayImage(c);
+    const dotFb = getCategoryFallbackAsset(c);
+    const dotFbAttr = dotSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+    const dot = `<img src="${esc(dotSrc)}" data-orig-src="${esc(dotSrc)}" data-fallback-src="${esc(dotFb)}"${dotFbAttr} width="20" height="20" loading="lazy" decoding="async" style="width:20px;height:20px;border-radius:50%;object-fit:cover;flex-shrink:0;display:block" alt="" onerror="emilHandleCatImgError(this)">`;
+    return `<div class="sidebar-item ${shopFilter.cat===c.id?'active':''}" onclick="navigateToCat('${esc(c.id)}')">
+      <span style="display:flex;align-items:center;gap:8px">${dot} ${esc(catName(c))}</span>
       <span class="count">${cnt}</span></div>`;
   }).join('');
   document.getElementById('sidebar-cats').innerHTML = sc;
@@ -12072,9 +12415,10 @@ const _origRenderAdminCatsModal = renderAdminCats;
 renderAdminCats = function() {
   document.getElementById('admin-cats-table').innerHTML = getValidCategories().map(c => {
     const cnt = getValidProducts().filter(p => p.catId === c.id).length;
-    const imgCell = c.img
-      ? `<div style="width:44px;height:44px;border-radius:6px;overflow:hidden;flex-shrink:0"><img src="${c.img}" style="width:100%;height:100%;object-fit:cover" alt="${c.nameFR}"></div>`
-      : `<div style="width:44px;height:44px;border-radius:6px;background:var(--dark-3);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">${c.icon||'🏷️'}</div>`;
+    const imgSrc = getCategoryDisplayImage(c);
+    const fbSrc = getCategoryFallbackAsset(c);
+    const fbAttr = imgSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+    const imgCell = `<div style="width:44px;height:44px;border-radius:6px;overflow:hidden;flex-shrink:0;background:var(--dark-3)"><img src="${esc(imgSrc)}" data-orig-src="${esc(imgSrc)}" data-fallback-src="${esc(fbSrc)}"${fbAttr} width="44" height="44" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block" alt="${esc(c.nameFR)}" onerror="emilHandleCatImgError(this)"></div>`;
     return `<tr>
       <td>${imgCell}</td>
       <td><strong>${c.nameFR}</strong></td>
@@ -13250,12 +13594,13 @@ function renderNavDrawerCats() {
   sanitizeData();
   const el = document.getElementById('nav-drawer-cats'); if (!el) return;
   el.innerHTML = getValidCategories().map(c => {
-    const img = c.img
-      ? `<img src="${c.img}" class="nav-drawer-cat-img" alt="${catName(c)}">`
-      : `<div class="nav-drawer-cat-img" style="font-size:16px;display:flex;align-items:center;justify-content:center">${c.icon||'📦'}</div>`;
-    return `<button class="nav-drawer-cat" onclick="closeNavDrawer();navigateToCat('${c.id}')">
+    const imgSrc = getCategoryDisplayImage(c);
+    const fbSrc = getCategoryFallbackAsset(c);
+    const fbAttr = imgSrc === CATEGORY_IMAGE_FALLBACK ? ' data-fallback-applied="1"' : '';
+    const img = `<img src="${esc(imgSrc)}" data-orig-src="${esc(imgSrc)}" data-fallback-src="${esc(fbSrc)}"${fbAttr} class="nav-drawer-cat-img" width="28" height="28" loading="lazy" decoding="async" alt="${esc(catName(c))}" onerror="emilHandleCatImgError(this)">`;
+    return `<button class="nav-drawer-cat" onclick="closeNavDrawer();navigateToCat('${esc(c.id)}')">
       ${img}
-      <span>${catName(c)}</span>
+      <span>${esc(catName(c))}</span>
       <span style="margin-left:auto;font-size:10px;color:var(--muted)">${getValidProducts().filter(p=>p.catId===c.id&&p.stock>0).length}</span>
     </button>`;
   }).join('');
@@ -13930,7 +14275,7 @@ function renderAll() {
 function init() {
   // 1. HYDRATATION DU STATE DEPUIS LE CACHE (DÉJÀ FAIT PARTIELLEMENT EN HAUT, MAIS ON RÉALIGNE)
   lang = DB.get('lang','fr');
-  categories = DB.get('categories', DEFAULT_CATS);
+  categories = hydrateCategoryDefaults(DB.get('categories', DEFAULT_CATS));
   products = DB.get('products', DEFAULT_PRODUCTS);
   orders = DB.get('orders',[]);
   settings = DB.get('settings', DEFAULT_SETTINGS);
@@ -13969,12 +14314,35 @@ function init() {
 
 
   
+  async function syncPublicNodesFromFirebaseRest() {
+    const dbBase = String(SYNC_CONFIG.databaseURL || '').replace(/\/+$/, '');
+    if (!dbBase) return;
+    const publicKeys = [
+      'reviews','lookbook','settings','promoCodes','faqItems',
+      'lookProducts','bundleRelations','deliveryRules','pillars',
+      'whyItems','aboutTagline','promos','quizQuestions',
+      'showcasePhotos','countdowns','giftSettings','orderStatuses',
+      'statusLabels','colors'
+    ];
+    await Promise.allSettled(publicKeys.map(async (key) => {
+      try {
+        const res = await fetch(`${dbBase}/storedData/${key}.json`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!res.ok) return;
+        const val = await res.json().catch(() => null);
+        if (val !== null && val !== undefined) {
+          handleKeyUpdate(key, val);
+          if (key === 'reviews' && typeof window.__markLuxeReady === 'function') window.__markLuxeReady('reviews');
+        }
+      } catch (_) {}
+    }));
+  }
+
   // 3. FIREBASE EN ARRIÈRE-PLAN TOTAL
   const backgroundSync = () => {
     if (!SYNC_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
       SYNC_CONFIG.apiKey = window.__EMIL_FIREBASE_API_KEY__;
     }
-    if (SYNC_CONFIG.enabled && SYNC_CONFIG.apiKey && SYNC_CONFIG.databaseURL) {
+    if (SYNC_CONFIG.enabled && SYNC_CONFIG.apiKey && SYNC_CONFIG.databaseURL && initFirebase()) {
       syncPull(true).then(() => {
         isInitialPullComplete = true;
         startAutoSync();
@@ -13982,6 +14350,10 @@ function init() {
     } else {
       isInitialPullComplete = true;
       startAutoSync();
+      if (typeof syncCategoriesFromFirebaseRest === 'function') {
+        syncCategoriesFromFirebaseRest();
+      }
+      syncPublicNodesFromFirebaseRest().catch(() => {});
     }
   };
 
@@ -14806,49 +15178,131 @@ window.enableSmartPush=enableSmartPush;
       return product;
     });
   }
+  function dedupeProductImgs(urls) {
+    const clean = [];
+    const seen = new Set();
+    const sorted = [...(urls || [])].filter(u => typeof u === 'string' && u.trim()).map(u => u.trim());
+    // Prioriser les URLs http(s) externes avant les data URLs tout en préservant toutes les images valides uniques.
+    sorted.sort((a, b) => {
+      const aHttp = /^https?:\/\//i.test(a) ? 0 : 1;
+      const bHttp = /^https?:\/\//i.test(b) ? 0 : 1;
+      return aHttp - bHttp;
+    });
+    for (const u of sorted) {
+      if (!seen.has(u)) {
+        seen.add(u);
+        clean.push(u);
+      }
+    }
+    return clean;
+  }
+
   function mergeHybridProducts(firebaseProducts, supabaseProducts) {
     const merged = new Map();
-    [...firebaseProducts, ...supabaseProducts].forEach(product => {
+    [...(firebaseProducts || []), ...(supabaseProducts || [])].forEach(product => {
       if (!product || !product.id) return;
       const key = String(product.id), existing = merged.get(key);
-      // Firebase reste prioritaire en cas d’identifiant partage.
-      merged.set(key, existing ? {...product, ...existing} : product);
+      if (!existing) {
+        merged.set(key, { ...product, imgs: dedupeProductImgs(product.imgs) });
+        return;
+      }
+      // Firebase reste prioritaire en cas d'identifiant partagé, mais sans perdre ni dupliquer d'images.
+      merged.set(key, {
+        ...product,
+        ...existing,
+        title: existing.title || product.title || 'Sans titre',
+        title_fr: existing.title_fr || product.title_fr || '',
+        title_en: existing.title_en || product.title_en || '',
+        description: existing.description || product.description || '',
+        description_fr: existing.description_fr || product.description_fr || '',
+        description_en: existing.description_en || product.description_en || '',
+        nameFR: existing.nameFR || product.nameFR || existing.title_fr || product.title_fr || '',
+        nameEN: existing.nameEN || product.nameEN || existing.title_en || product.title_en || '',
+        imgs: dedupeProductImgs([...(existing.imgs || []), ...(product.imgs || [])])
+      });
     });
-    const allProducts = [...merged.values()];
-    // Déduplication stricte par identifiant unique avant tout rendu.
-    const uniqueProducts = Array.from(new Map(allProducts.map(p => [String(p.id), p])).values());
-    return uniqueProducts;
+    return [...merged.values()];
   }
+  window.mergeHybridProducts = mergeHybridProducts;
+
   // Une source indisponible ne bloque jamais l’autre.
   window.loadCombinedCatalogue = async function loadCombinedCatalogue() {
+    const getLiveSnapshot = (sourceName) => {
+      const listNow = Array.isArray(products) ? products : [];
+      return listNow.filter(p => p && p.id && (sourceName === 'supabase' ? p.source === 'supabase' : p.source !== 'supabase'));
+    };
+    const initialFb = getLiveSnapshot('firebase');
+    const initialSb = getLiveSnapshot('supabase');
+
     const firebaseRead = (async () => {
-      if (typeof initFirebase === 'function') initFirebase();
-      if (typeof firebaseDb === 'undefined' || !firebaseDb) return [];
-      const snap = await firebaseDb.ref('storedData/products').once('value');
-      return normaliseHybridProducts(snap.val(), 'firebase');
+      if (typeof initFirebase === 'function' && initFirebase() && typeof firebaseDb !== 'undefined' && firebaseDb) {
+        try {
+          const snap = await firebaseDb.ref('storedData/products').once('value');
+          const parsed = normaliseHybridProducts(snap.val(), 'firebase');
+          if (parsed.length) return parsed;
+        } catch (_) {}
+      }
+      const dbBase = String((typeof SYNC_CONFIG !== 'undefined' && SYNC_CONFIG.databaseURL) || 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/+$/, '');
+      const res = await fetch(`${dbBase}/storedData/products.json`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP Firebase REST ' + res.status);
+      const data = await res.json().catch(() => null);
+      return normaliseHybridProducts(data, 'firebase');
     })();
+
     const supabaseRead = (async () => {
-      const client = supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
-      if (!client) return [];
-      const result = await client.from('products').select('*');
-      if (result.error) throw result.error;
-      return normaliseHybridProducts(result.data, 'supabase');
+      const client = (typeof supabaseClient !== 'undefined' ? supabaseClient : null) || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
+      if (client) {
+        const result = await client.from('products').select('*');
+        if (result.error) throw result.error;
+        return normaliseHybridProducts(result.data, 'supabase');
+      }
+      if (typeof SUPABASE_URL === 'string' && typeof SUPABASE_ANON_KEY === 'string' && SUPABASE_URL && SUPABASE_ANON_KEY) {
+        const sbUrl = String(SUPABASE_URL).replace(/\/+$/, '');
+        const res = await fetch(`${sbUrl}/rest/v1/products?select=*`, {
+          headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' },
+          cache: 'no-store'
+        });
+        if (!res.ok) throw new Error('HTTP Supabase REST ' + res.status);
+        const rowsData = await res.json().catch(() => []);
+        return normaliseHybridProducts(rowsData, 'supabase');
+      }
+      return [];
     })();
+
     const sources = [firebaseRead, supabaseRead];
     const received = [[], []];
+    const settled = [false, false];
+    const pickRichest = (live, fallback) => (live.length >= fallback.length ? live : fallback);
     const applyPartial = () => {
-      const partial = mergeHybridProducts(received[0], received[1]);
+      const cachedFb = pickRichest(getLiveSnapshot('firebase'), initialFb);
+      const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
+      const fbPartial = settled[0] ? (received[0].length ? received[0] : cachedFb) : cachedFb;
+      const sbPartial = settled[1] ? (received[1].length ? received[1] : cachedSb) : cachedSb;
+      const partial = mergeHybridProducts(fbPartial, sbPartial);
       if (partial.length) {
+        window.__emilRemoteCatalogApplied = true;
         products = partial;
         try { saveLocal(); sanitizeData(); renderAll(); } catch (e) { console.warn('[Catalogue] Rendu partiel impossible :', e); }
       }
     };
-    sources.forEach((promise, index) => promise.then(value => { received[index] = value; applyPartial(); }).catch(() => {}));
+    sources.forEach((promise, index) => promise.then(value => {
+      received[index] = value;
+      settled[index] = true;
+      applyPartial();
+    }).catch(() => {
+      settled[index] = true;
+    }));
     const results = await Promise.allSettled(sources);
-    const firebaseProducts = results[0].status === 'fulfilled' ? results[0].value : [];
-    const supabaseProducts = results[1].status === 'fulfilled' ? results[1].value : [];
+    const cachedFb = pickRichest(getLiveSnapshot('firebase'), initialFb);
+    const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
+    const firebaseProducts = results[0].status === 'fulfilled' && results[0].value.length ? results[0].value : cachedFb;
+    const supabaseProducts = results[1].status === 'fulfilled' && results[1].value.length ? results[1].value : cachedSb;
     const combined = mergeHybridProducts(firebaseProducts, supabaseProducts);
-    if (combined.length) { products = combined; try { saveLocal(); } catch (e) {} }
+    if (combined.length) {
+      window.__emilRemoteCatalogApplied = true;
+      products = combined;
+      try { saveLocal(); sanitizeData(); renderAll(); } catch (e) {}
+    }
     return combined;
   };
 
@@ -14915,6 +15369,23 @@ window.enableSmartPush=enableSmartPush;
       mark('images');
 
       // 2) Load Firebase + Supabase in the background and warm viewport images without blocking UI or banner.
+      window.__emilRemoteCatalogApplied = false;
+      if (typeof window.emilReadIdbProducts === 'function') {
+        window.emilReadIdbProducts().then(idbItems => {
+          if (!Array.isArray(idbItems) || !idbItems.length) return;
+          if (!window.__emilRemoteCatalogApplied) {
+            products = idbItems;
+            try { sanitizeData(); renderAll(); } catch (_) {}
+          } else if (Array.isArray(products) && products.length) {
+            // Merge any inline base64 images stored in IndexedDB into already-rendered products that came from stripped localStorage
+            const merged = mergeHybridProducts(products, idbItems);
+            if (merged.length) {
+              products = merged;
+              try { sanitizeData(); renderAll(); } catch (_) {}
+            }
+          }
+        }).catch(() => {});
+      }
       window.loadCombinedCatalogue().then(combined => {
         if (combined.length) {
           try { sanitizeData(); renderAll(); } catch (e) { console.warn('[Startup] Rendu hybride impossible :', e); }
@@ -15026,7 +15497,12 @@ window.enableSmartPush=enableSmartPush;
   window.addEventListener('load', () => setTimeout(() => {
     if (window.loadSupabaseLookbook && window.supabaseClient) {
       window.loadSupabaseLookbook().then(items => {
-        if (items.length) { window.lookbook = items; try { cacheSet('lookbook', items); renderLookbook(); if (typeof renderLookbookAdmin === 'function') renderLookbookAdmin(); } catch (e) { console.warn('[Lookbook] Rendu Supabase impossible :', e); } }
+        if (typeof window.reconcileLookbook === 'function') {
+          window.reconcileLookbook('supabase', items);
+        } else if (items.length) {
+          window.lookbook = items;
+          try { cacheSet('lookbook', items); renderLookbook(); if (typeof renderLookbookAdmin === 'function') renderLookbookAdmin(); } catch (e) { console.warn('[Lookbook] Rendu Supabase impossible :', e); }
+        }
       }).catch(error => console.warn('[Lookbook] Lecture Supabase impossible :', error));
     }
     if (window.loadSupabaseReviews && window.supabaseClient) {

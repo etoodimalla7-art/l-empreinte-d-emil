@@ -3311,6 +3311,7 @@ function createServer(options = {}) {
   app.get('/api/firebase-config.js', (_request, response) => {
     response.type('application/javascript');
     response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     const apiKey = String(process.env.FIREBASE_API_KEY || '').trim();
     response.send(`window.__EMIL_FIREBASE_API_KEY__ = ${JSON.stringify(apiKey)};`);
   });
