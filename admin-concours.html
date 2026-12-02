@@ -3,54 +3,64 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-<title>Admin — Concours & Parrainage</title>
+<title>Admin — Concours, Mon Compte & Parrainage | L'Empreinte D'Emil</title>
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
-:root { --gold:#C9A84C; --gold-light:#E8C97A; --noir:#0A0A0A; --dark:#111111; --dark-2:#1A1A1A; --dark-3:#222222; --muted:#888888; --light:#F5F0E8; --danger:#C0392B; --success:#27AE60; --font-display:'Cormorant Garamond',serif; --font-body:'Jost',sans-serif; }
+:root { --gold:#C9A84C; --gold-light:#E8C97A; --noir:#0A0A0A; --dark:#111111; --dark-2:#161616; --dark-3:#222222; --muted:#9A958C; --light:#F5F0E8; --danger:#C0392B; --success:#2E9E63; --font-display:'Cormorant Garamond',serif; --font-body:'Jost',sans-serif; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: var(--font-body); background: var(--noir); color: var(--light); font-size: 14px; line-height: 1.6; }
-.container { max-width: 1000px; margin: 0 auto; padding: 20px 16px; }
-.nav { background: var(--dark-2); border-bottom: 1px solid rgba(201,168,76,.15); padding: clamp(10px, 3vw, 16px); }
-.nav-inner { display: flex; justify-content: space-between; align-items: center; max-width: 1000px; margin: 0 auto; flex-wrap: wrap; gap: 10px;}
-.nav-logo { font-family: var(--font-display); color: var(--gold); font-size: clamp(16px, 4vw, 20px); text-decoration: none; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: clamp(8px, 2vw, 10px) clamp(14px, 4vw, 20px); border-radius: 6px; font-size: clamp(11px, 2.5vw, 13px); font-weight: 600; cursor: pointer; border: none; font-family: inherit; transition: .2s; text-decoration: none; }
+body { font-family: var(--font-body); background: var(--noir); color: var(--light); font-size: 14px; line-height: 1.6; overflow-x: hidden; }
+.container { max-width: 1080px; margin: 0 auto; padding: 20px 16px; }
+.nav { background: var(--dark-2); border-bottom: 1px solid rgba(201,168,76,.18); padding: 14px 16px; }
+.nav-inner { display: flex; justify-content: space-between; align-items: center; max-width: 1080px; margin: 0 auto; flex-wrap: wrap; gap: 10px; }
+.nav-logo { font-family: var(--font-display); color: var(--gold); font-size: clamp(17px, 4vw, 22px); text-decoration: none; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 16px; border-radius: 3px; font-size: 12px; font-weight: 600; cursor: pointer; border: none; font-family: inherit; transition: .2s; text-decoration: none; }
 .btn-primary { background: var(--gold); color: var(--noir); }
 .btn-primary:hover { background: var(--gold-light); }
-.btn-danger { background: transparent; color: var(--danger); border: 1px solid rgba(192,57,43,.3); }
-.btn-danger:hover { background: rgba(192,57,43,.1); }
-.btn-ghost { background: transparent; color: var(--muted); border: 1px solid rgba(245,240,232,.15); }
-.btn-ghost:hover { color: var(--light); border-color: rgba(245,240,232,.3); }
-.login-box { max-width: 380px; margin: clamp(40px, 10vw, 80px) auto; background: var(--dark-2); border: 1px solid rgba(201,168,76,.2); border-radius: 12px; padding: clamp(20px, 5vw, 32px); text-align: center; }
-.login-box h2 { font-family: var(--font-display); font-size: clamp(20px, 5vw, 24px); color: var(--gold); margin-bottom: 20px; }
-.input-group { margin-bottom: 16px; text-align: left; }
-.input-group label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin-bottom: 6px; }
-.input-group input, .input-group textarea, .input-group select { width: 100%; background: var(--dark-3); border: 1px solid rgba(201,168,76,.2); border-radius: 6px; padding: 12px; color: var(--light); font-size: 16px; font-family: inherit; outline: none; }
+.btn-danger { background: transparent; color: #E27C72; border: 1px solid rgba(192,57,43,.4); }
+.btn-danger:hover { background: rgba(192,57,43,.12); }
+.btn-ghost { background: transparent; color: var(--muted); border: 1px solid rgba(245,240,232,.18); }
+.btn-ghost:hover { color: var(--light); border-color: rgba(245,240,232,.4); }
+.btn-sm { padding: 6px 10px; font-size: 11px; }
+.login-box { max-width: 400px; margin: clamp(40px, 10vw, 80px) auto; background: var(--dark-2); border: 1px solid rgba(201,168,76,.22); border-radius: 6px; padding: 28px; text-align: center; }
+.login-box h2 { font-family: var(--font-display); font-size: 26px; color: var(--gold); margin-bottom: 10px; }
+.input-group { margin-bottom: 14px; text-align: left; }
+.input-group label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--gold); margin-bottom: 6px; }
+.input-group input, .input-group textarea, .input-group select { width: 100%; background: var(--dark-3); border: 1px solid rgba(201,168,76,.22); border-radius: 3px; padding: 10px 12px; color: var(--light); font-size: 15px; font-family: inherit; outline: none; }
 .input-group input:focus, .input-group textarea:focus { border-color: var(--gold); }
 .hidden { display: none !important; }
-.tabs { display: flex; gap: 6px; margin-bottom: 24px; border-bottom: 1px solid rgba(201,168,76,.1); padding-bottom: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.tab { padding: clamp(8px, 2vw, 10px) clamp(12px, 3vw, 16px); font-size: clamp(11px, 2.5vw, 13px); font-weight: 600; color: var(--muted); border-radius: 6px; cursor: pointer; white-space: nowrap; display: flex; align-items: center; gap: 6px; border: none; background: none; font-family: inherit; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; border-bottom: 1px solid rgba(201,168,76,.15); padding-bottom: 12px; }
+.tab { padding: 9px 14px; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 3px; cursor: pointer; white-space: nowrap; border: none; background: none; font-family: inherit; }
 .tab.active { background: var(--gold); color: var(--noir); }
 .tab:hover:not(.active) { background: rgba(201,168,76,.1); color: var(--gold); }
 .panel { display: none; }
-.panel.active { display: block; animation: fade .3s; }
-@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-.card { background: var(--dark-2); border: 1px solid rgba(201,168,76,.1); border-radius: 8px; padding: clamp(12px, 3vw, 16px); margin-bottom: 12px; display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
-.card-img { width: clamp(40px, 10vw, 60px); height: clamp(40px, 10vw, 60px); border-radius: 6px; background: var(--dark-3); object-fit: cover; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
-.card-body { flex: 1; min-width: 200px; }
-.card-title { font-weight: 600; font-size: clamp(12px, 3vw, 14px); margin-bottom: 4px; }
-.card-meta { font-size: clamp(11px, 2.5vw, 12px); color: var(--muted); }
+.panel.active { display: block; }
+.box { background: var(--dark-2); border: 1px solid rgba(201,168,76,.16); border-radius: 6px; padding: 18px; margin-bottom: 18px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media(max-width:640px) { .grid-2 { grid-template-columns: 1fr; } }
+.card { background: var(--dark-2); border: 1px solid rgba(201,168,76,.14); border-radius: 4px; padding: 14px; margin-bottom: 10px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.card-img { width: 52px; height: 52px; border-radius: 3px; background: var(--dark-3); overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--gold); font-size: 11px; }
+.card-img img { width: 100%; height: 100%; object-fit: cover; }
+.card-body { flex: 1; min-width: 190px; }
+.card-title { font-weight: 600; font-size: 14px; margin-bottom: 3px; }
+.card-meta { font-size: 12px; color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+@media(max-width:700px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { background: var(--dark-2); border: 1px solid rgba(201,168,76,.16); padding: 14px; border-radius: 4px; }
+.kpi-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.kpi-val { font-family: var(--font-display); font-size: clamp(18px, 4vw, 24px); color: var(--gold); overflow-wrap: anywhere; line-height: 1.15; }
+#status-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(90px); background: var(--dark-3); border: 1px solid var(--gold); padding: 10px 18px; border-radius: 4px; font-size: 12px; z-index: 999; transition: transform .3s; }
+#status-toast.show { transform: translateX(-50%) translateY(0); }
 </style>
 </head>
 <body>
 
 <nav class="nav">
   <div class="nav-inner">
-    <a href="index.html" class="nav-logo">L'EMPREINTE D'EMIL · Admin</a>
-    <div style="display:flex;gap:8px;">
-      <a href="concours.html" class="btn btn-ghost" target="_blank">Voir concours</a>
+    <a href="index.html" class="nav-logo">L'EMPREINTE D'EMIL · Admin Concours</a>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a href="concours.html" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">Aperçu Concours</a>
+      <a href="mon-compte.html" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">Aperçu Mon Compte</a>
       <button class="btn btn-danger" onclick="logout()" id="btn-logout" style="display:none">Déconnexion</button>
     </div>
   </div>
@@ -60,86 +70,121 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
   <div id="login-view" class="login-box">
     <h2 id="login-title">Accès Administrateur</h2>
     <p id="login-subtitle" style="font-size:12px;color:var(--muted);margin-bottom:14px">Connexion sécurisée au tableau de bord concours.</p>
-    <div id="login-error" class="hidden" style="background:rgba(192,57,43,.15);border:1px solid rgba(192,57,43,.4);color:#f5b7b1;border-radius:6px;padding:8px 10px;font-size:12px;margin-bottom:14px;text-align:left"></div>
+    <div id="login-error" class="hidden" style="background:rgba(192,57,43,.15);border:1px solid rgba(192,57,43,.4);color:#f5b7b1;border-radius:4px;padding:8px 10px;font-size:12px;margin-bottom:14px;text-align:left"></div>
     <div class="input-group"><label id="pwd-label" for="pwd">Mot de passe</label><input type="password" id="pwd" placeholder="••••••••" autocomplete="current-password"></div>
     <div class="input-group hidden" id="pwd-confirm-group"><label for="pwd-confirm">Confirmer le mot de passe</label><input type="password" id="pwd-confirm" placeholder="Min. 8 caractères" autocomplete="new-password"></div>
     <button class="btn btn-primary" id="btn-login-submit" style="width:100%" onclick="doLogin()">Se connecter</button>
   </div>
 
   <div id="admin-view" class="hidden">
+    <div class="kpis" id="conc-kpis"></div>
+
     <div class="tabs">
-      <button class="tab active" onclick="switchTab('lots', this)">Lots</button>
+      <button class="tab active" onclick="switchTab('campaign', this)">Campagne & Règles</button>
+      <button class="tab" onclick="switchTab('lots', this)">Lots</button>
       <button class="tab" onclick="switchTab('quiz', this)">Quiz</button>
-      <button class="tab" onclick="switchTab('share', this)">Partage & Messages</button>
-      <button class="tab" onclick="switchTab('parts', this)">Participants</button>
+      <button class="tab" onclick="switchTab('parts', this)">Participants & CSV</button>
+      <button class="tab" onclick="switchTab('winners', this)">Gagnants</button>
       <button class="tab" onclick="switchTab('ref', this)">Parrainage</button>
     </div>
 
-    <div id="panel-lots" class="panel active">
-      <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:8px;padding:16px;margin-bottom:20px">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px;text-transform:uppercase;letter-spacing:.1em">Ajouter un lot</h3>
-        <div class="input-group"><label>Nom du lot</label><input id="lot-name" placeholder="Ex: Parfum Oud Royal"></div>
-        <div class="input-group"><label>Description</label><textarea id="lot-desc" rows="2"></textarea></div>
-        <div class="input-group"><label>URL de l'image</label><input id="lot-img" placeholder="https://..."></div>
-        <div class="input-group"><label>Rang</label><select id="lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Consolation</option></select></div>
-        <button class="btn btn-primary" style="width:100%" onclick="addLot()">Ajouter le lot</button>
+    <div id="panel-campaign" class="panel active">
+      <div class="box">
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px">
+          <label><input type="checkbox" id="c-published"> Publié publiquement</label>
+          <label><input type="checkbox" id="c-active"> Inscriptions ouvertes</label>
+          <label><input type="checkbox" id="c-require-quiz"> Quiz requis</label>
+          <label><input type="checkbox" id="c-require-share"> Partage WhatsApp requis</label>
+          <label><input type="checkbox" id="c-allow-dup"> Multi-participations</label>
+        </div>
+        <div class="grid-2">
+          <div class="input-group"><label>Image Hero (URL HTTPS)</label><input id="c-hero-url" placeholder="https://..."></div>
+          <div class="input-group"><label>Score min Quiz</label><input id="c-pass-score" type="number" min="0"></div>
+          <div class="input-group"><label>Date d'ouverture</label><input id="c-start" type="datetime-local"></div>
+          <div class="input-group"><label>Date de clôture</label><input id="c-end" type="datetime-local"></div>
+          <div class="input-group"><label>Titre (FR)</label><input id="c-title-fr"></div>
+          <div class="input-group"><label>Titre (EN)</label><input id="c-title-en"></div>
+          <div class="input-group"><label>Description (FR)</label><textarea id="c-desc-fr" rows="2"></textarea></div>
+          <div class="input-group"><label>Description (EN)</label><textarea id="c-desc-en" rows="2"></textarea></div>
+          <div class="input-group"><label>Règlement résumé (FR)</label><textarea id="c-rules-fr" rows="2"></textarea></div>
+          <div class="input-group"><label>Règlement résumé (EN)</label><textarea id="c-rules-en" rows="2"></textarea></div>
+        </div>
+        <button class="btn btn-primary" onclick="saveCampaign()">Enregistrer la campagne</button>
+      </div>
+    </div>
+
+    <div id="panel-lots" class="panel">
+      <div class="box">
+        <div class="grid-2">
+          <div class="input-group"><label>Nom du lot (FR) *</label><input id="lot-name" placeholder="Ex: Coffret Oud"></div>
+          <div class="input-group"><label>Nom du lot (EN)</label><input id="lot-name-en" placeholder="Ex: Oud Coffret"></div>
+          <div class="input-group"><label>Description (FR)</label><input id="lot-desc"></div>
+          <div class="input-group"><label>Valeur indicative</label><input id="lot-value" placeholder="85 000 FCFA"></div>
+          <div class="input-group"><label>Image (URL HTTPS)</label><input id="lot-img" placeholder="https://..."></div>
+          <div class="input-group"><label>Rang</label><select id="lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Prix Spécial</option></select></div>
+        </div>
+        <button class="btn btn-primary" onclick="addLot()">Ajouter le lot</button>
       </div>
       <div id="lots-list"></div>
     </div>
 
     <div id="panel-quiz" class="panel">
-      <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:8px;padding:16px;margin-bottom:20px">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px;text-transform:uppercase;letter-spacing:.1em">Ajouter une question</h3>
-        <div class="input-group"><label>Question</label><input id="q-text" placeholder="Ex: Quelle est la capitale du Cameroun ?"></div>
+      <div class="box">
+        <div class="input-group"><label>Question (FR)</label><input id="q-text" placeholder="Ex: Quelle est la ville de la boutique ?"></div>
         <div id="q-answers">
           <div class="input-group"><label>Réponse 1</label><input placeholder="Réponse 1"></div>
           <div class="input-group"><label>Réponse 2</label><input placeholder="Réponse 2"></div>
         </div>
-        <button class="btn btn-ghost" style="width:100%;margin-bottom:10px" onclick="addAnswer()">+ Ajouter une réponse</button>
-        <div class="input-group"><label>Numéro de la bonne réponse (ex: 1)</label><input id="q-correct" type="number" min="1"></div>
-        <button class="btn btn-primary" style="width:100%" onclick="addQuiz()">Ajouter la question</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button class="btn btn-ghost" onclick="addAnswer()">+ Ajouter une réponse</button>
+        </div>
+        <div class="input-group"><label>N° bonne réponse (ex: 1)</label><input id="q-correct" type="number" min="1" value="1"></div>
+        <button class="btn btn-primary" onclick="addQuiz()">Ajouter la question</button>
       </div>
       <div id="quiz-list"></div>
     </div>
 
-    <div id="panel-share" class="panel">
-      <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:8px;padding:16px">
-        <div class="input-group"><label>Lien à partager (Page concours)</label><input id="share-link"></div>
-        <div class="input-group"><label>Message WhatsApp</label><textarea id="share-msg" rows="3"></textarea></div>
-        <hr style="border-color:rgba(201,168,76,.1);margin:16px 0">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px;text-transform:uppercase">Messages de fin (Score)</h3>
-        <div class="input-group"><label>Score minimum pour réussir (ex: 3)</label><input id="quiz-pass-score" type="number" min="0"></div>
-        <div class="input-group"><label>Message si RÉUSSITE</label><textarea id="quiz-success-msg" rows="2" placeholder="Félicitations, vous êtes qualifié !"></textarea></div>
-        <div class="input-group"><label>Message si ÉCHEC</label><textarea id="quiz-fail-msg" rows="2" placeholder="Dommage, retentez votre chance !"></textarea></div>
-        <button class="btn btn-primary" style="width:100%" onclick="saveShareConfig()">Tout Enregistrer</button>
-      </div>
-    </div>
-
     <div id="panel-parts" class="panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px">
-        <span style="font-size:13px;color:var(--muted)" id="part-count">0 participants</span>
-        <button class="btn btn-ghost" onclick="loadParticipants()">Rafraîchir</button>
+      <div class="box" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <input id="part-search" placeholder="Rechercher nom, téléphone, ville..." oninput="renderParticipants()" style="flex:1;min-width:200px;background:var(--dark-3);border:1px solid rgba(201,168,76,.22);padding:8px 12px;color:var(--light);border-radius:3px">
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost" onclick="loadAll()">Rafraîchir</button>
+          <button class="btn btn-primary" onclick="exportCsv()">Export CSV</button>
+        </div>
       </div>
       <div id="parts-list"></div>
     </div>
 
-    <div id="panel-ref" class="panel">
-      <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:8px;padding:16px;margin-bottom:20px">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px;text-transform:uppercase">Récompenses de Parrainage</h3>
-        <div class="input-group"><label>Points gagnés par le PARRAIN (inviteur)</label><input id="ref-pts-parrain" type="number" placeholder="500"></div>
-        <div class="input-group"><label>Points gagnés par le FILLEUL (invité)</label><input id="ref-pts-filleul" type="number" placeholder="200"></div>
-        <div class="input-group"><label>Valeur de 1000 points en FCFA (ex: 2000)</label><input id="ref-val-pts" type="number" placeholder="2000"></div>
-        <button class="btn btn-primary" style="width:100%" onclick="saveRefConfig()">Enregistrer les règles</button>
+    <div id="panel-winners" class="panel">
+      <div class="box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div>
+          <strong style="color:var(--gold)">Tirage & Publication officielle</strong>
+          <div style="font-size:12px;color:var(--muted)" id="winners-status-txt">—</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="drawWinners(false)">Tirer au sort</button>
+          <button class="btn btn-primary" onclick="drawWinners(true)">Tirer & Publier</button>
+          <button class="btn btn-danger" onclick="togglePublishWinners(false)">Masquer</button>
+        </div>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px">
-        <h3 style="font-size:14px;color:var(--gold);text-transform:uppercase">Historique des Parrainages</h3>
-        <button class="btn btn-ghost" onclick="loadReferrals()">Rafraîchir</button>
+      <div id="winners-list"></div>
+    </div>
+
+    <div id="panel-ref" class="panel">
+      <div class="box">
+        <div class="grid-2">
+          <div class="input-group"><label>Points Parrain</label><input id="ref-pts-parrain" type="number"></div>
+          <div class="input-group"><label>Points Filleul</label><input id="ref-pts-filleul" type="number"></div>
+          <div class="input-group"><label>Valeur de 1000 points (FCFA)</label><input id="ref-val-pts" type="number"></div>
+        </div>
+        <button class="btn btn-primary" onclick="saveRefConfig()">Enregistrer les règles</button>
       </div>
       <div id="ref-list"></div>
     </div>
-
   </div>
 </div>
+
+<div id="status-toast"></div>
 
 <script>
 const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
@@ -149,49 +194,38 @@ function emilApiUrl(path) {
   const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
   return (EMIL_API_BASE || '') + p;
 }
-window.EMIL_API_BASE = EMIL_API_BASE;
-window.emilApiUrl = emilApiUrl;
+
 window.__emilAdminToken = null;
+let adminNeedsSetup = false;
+let state = { config: {}, lots: [], quiz: [], participants: [], winners: [], stats: {} };
 
-const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
-let db = null;
-function tryInitAdminConcoursFirebase() {
-  if (db) return db;
-  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
-  if (!key || typeof firebase === 'undefined') return null;
-  FIREBASE_CONFIG.apiKey = key;
-  try {
-    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
-  } catch (e) { console.error(e); }
-  return db;
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function toast(msg) {
+  const el = document.getElementById('status-toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window.__tT);
+  window.__tT = setTimeout(() => el.classList.remove('show'), 3000);
 }
-tryInitAdminConcoursFirebase();
-(function loadAdminConcoursFirebaseConfig() {
-  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
-  try {
-    const s = document.createElement('script');
-    s.src = emilApiUrl('/api/firebase-config.js');
-    s.async = true;
-    s.crossOrigin = 'anonymous';
-    s.onload = () => {
-      if (tryInitAdminConcoursFirebase() && isLogged) {
-        loadAll();
-        loadRefConfigAndList();
-      }
-    };
-    s.onerror = () => {};
-    document.head.appendChild(s);
-  } catch (_) {}
-})();
 
-let isLogged = false, adminNeedsSetup = false, lots = [], quiz = [], parts = [], referrals = [];
-
-function esc(s) { return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function apiJson(path, method = 'GET', body = null) {
+  const res = await fetch(emilApiUrl(path), {
+    method,
+    headers: {
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + (window.__emilAdminToken || ''),
+      ...(body !== null ? { 'Content-Type': 'application/json' } : {})
+    },
+    ...(body !== null ? { body: JSON.stringify(body) } : {}),
+    cache: 'no-store'
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.error || `Erreur (${res.status})`);
+  return data;
+}
 
 function showLoginError(msg) {
   const el = document.getElementById('login-error');
-  if (!el) return;
   if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
   el.textContent = msg;
   el.classList.remove('hidden');
@@ -199,24 +233,11 @@ function showLoginError(msg) {
 
 function applyAuthUiMode(needsSetup) {
   adminNeedsSetup = Boolean(needsSetup);
-  const title = document.getElementById('login-title');
-  const subtitle = document.getElementById('login-subtitle');
-  const label = document.getElementById('pwd-label');
-  const confirmGroup = document.getElementById('pwd-confirm-group');
-  const btn = document.getElementById('btn-login-submit');
-  if (adminNeedsSetup) {
-    if (title) title.textContent = 'Configuration Administrateur';
-    if (subtitle) subtitle.textContent = 'Définissez le mot de passe administrateur (minimum 8 caractères).';
-    if (label) label.textContent = 'Nouveau mot de passe';
-    if (confirmGroup) confirmGroup.classList.remove('hidden');
-    if (btn) btn.textContent = 'Enregistrer et accéder';
-  } else {
-    if (title) title.textContent = 'Accès Administrateur';
-    if (subtitle) subtitle.textContent = 'Connexion sécurisée au tableau de bord concours.';
-    if (label) label.textContent = 'Mot de passe';
-    if (confirmGroup) confirmGroup.classList.add('hidden');
-    if (btn) btn.textContent = 'Se connecter';
-  }
+  document.getElementById('login-title').textContent = adminNeedsSetup ? 'Configuration Administrateur' : 'Accès Administrateur';
+  document.getElementById('login-subtitle').textContent = adminNeedsSetup ? 'Définissez le mot de passe administrateur (min. 8 caractères).' : 'Connexion sécurisée au tableau de bord concours.';
+  document.getElementById('pwd-label').textContent = adminNeedsSetup ? 'Nouveau mot de passe' : 'Mot de passe';
+  document.getElementById('pwd-confirm-group').classList.toggle('hidden', !adminNeedsSetup);
+  document.getElementById('btn-login-submit').textContent = adminNeedsSetup ? 'Enregistrer et accéder' : 'Se connecter';
 }
 
 async function refreshAdminAuthStatus() {
@@ -224,75 +245,43 @@ async function refreshAdminAuthStatus() {
     const res = await fetch(emilApiUrl('/api/admin/auth/status'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) applyAuthUiMode(Boolean(data.needsSetup));
-  } catch (e) {
-    console.warn('[AdminConcours] Statut auth indisponible:', e);
-  }
+  } catch (_) {}
 }
 
 async function doLogin() {
   showLoginError('');
-  const pwd = document.getElementById('pwd')?.value || '';
-  const confirmPwd = document.getElementById('pwd-confirm')?.value || '';
-  if (!pwd) return showLoginError('Veuillez saisir le mot de passe administrateur.');
-  if (adminNeedsSetup) {
-    if (pwd.length < 8) return showLoginError('Le mot de passe doit contenir au moins 8 caractères.');
-    if (pwd !== confirmPwd) return showLoginError('Les deux mots de passe ne correspondent pas.');
+  const pwd = document.getElementById('pwd').value || '';
+  const cPwd = document.getElementById('pwd-confirm').value || '';
+  if (!pwd) return showLoginError('Veuillez saisir le mot de passe.');
+  if (adminNeedsSetup && (pwd.length < 8 || pwd !== cPwd)) {
+    return showLoginError('Mot de passe min. 8 caractères et confirmation identique requis.');
   }
-  const btn = document.getElementById('btn-login-submit');
-  if (btn) btn.disabled = true;
   try {
-    const endpoint = adminNeedsSetup ? '/api/admin/auth/setup' : '/api/admin/login';
-    const res = await fetch(emilApiUrl(endpoint), {
+    const res = await fetch(emilApiUrl(adminNeedsSetup ? '/api/admin/auth/setup' : '/api/admin/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ password: pwd })
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok || !data.token) {
-      if (data.code === 'ADMIN_SETUP_REQUIRED') {
-        applyAuthUiMode(true);
-      }
-      throw new Error(data.error || 'Authentification administrateur refusée.');
-    }
+    if (!res.ok || !data.ok || !data.token) throw new Error(data.error || 'Connexion refusée');
     window.__emilAdminToken = data.token;
-    isLogged = true;
-    adminNeedsSetup = false;
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('admin-view').classList.remove('hidden');
     document.getElementById('btn-logout').style.display = 'inline-flex';
-    loadAll();
-    loadRefConfigAndList();
-    if (db) {
-      db.ref('concours/participants').on('value', () => { if (isLogged) loadParticipants(); });
-      db.ref('referrals').on('value', () => { if (isLogged) loadReferrals(); });
-    }
+    await loadAll();
   } catch (err) {
-    showLoginError(err.message || 'Mot de passe incorrect.');
-  } finally {
-    if (btn) btn.disabled = false;
+    showLoginError(err.message);
   }
 }
 
 function logout() {
   window.__emilAdminToken = null;
-  isLogged = false;
-  if (db) {
-    try { db.ref('concours/participants').off(); db.ref('referrals').off(); } catch (_) {}
-  }
-  const pwdEl = document.getElementById('pwd'); if (pwdEl) pwdEl.value = '';
-  const cEl = document.getElementById('pwd-confirm'); if (cEl) cEl.value = '';
-  showLoginError('');
+  document.getElementById('pwd').value = '';
   document.getElementById('admin-view').classList.add('hidden');
   document.getElementById('login-view').classList.remove('hidden');
   document.getElementById('btn-logout').style.display = 'none';
   refreshAdminAuthStatus();
 }
-
-document.addEventListener('DOMContentLoaded', () => {
-  refreshAdminAuthStatus();
-  document.getElementById('pwd')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-  document.getElementById('pwd-confirm')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-});
 
 function switchTab(tab, el) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -302,119 +291,261 @@ function switchTab(tab, el) {
 }
 
 async function loadAll() {
-  if (!db) return;
-  const [l, q, s, settings] = await Promise.all([
-    db.ref('concours/lots').once('value'), db.ref('concours/quiz').once('value'), db.ref('concours/shareConfig').once('value'), db.ref('concours/settings').once('value')
-  ]);
-  lots = l.val() ? Object.values(l.val()) : [];
-  quiz = q.val() ? Object.values(q.val()) : [];
-  const share = s.val() || {}; const cfg = settings.val() || {};
-  
-  document.getElementById('share-link').value = share.link || window.location.origin + '/concours.html';
-  document.getElementById('share-msg').value = share.message || '';
-  document.getElementById('quiz-pass-score').value = cfg.passScore || 3;
-  document.getElementById('quiz-success-msg').value = cfg.successMsg || '';
-  document.getElementById('quiz-fail-msg').value = cfg.failMsg || '';
+  try {
+    const [concData, acctData] = await Promise.all([
+      apiJson('/api/admin/concours/overview'),
+      apiJson('/api/admin/account/overview')
+    ]);
+    state = concData;
+    const c = state.config || {};
 
-  renderLots(); renderQuiz(); loadParticipants();
+    const statusLabels = { open: 'Ouvert', upcoming: 'Programmé', closed: 'Clôturé', results_published: 'Résultats publiés', draft: 'Brouillon' };
+    document.getElementById('conc-kpis').innerHTML = `
+      <div class="kpi"><div class="kpi-lbl">Statut</div><div class="kpi-val">${esc(statusLabels[state.campaignStatus] || state.campaignStatus)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Participants</div><div class="kpi-val">${Number(state.stats?.totalParticipants || 0)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Lots visibles</div><div class="kpi-val">${Number(state.stats?.visibleLots || 0)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Lauréats</div><div class="kpi-val">${Number(state.stats?.winnersCount || 0)}</div></div>
+    `;
+
+    document.getElementById('c-published').checked = Boolean(c.published);
+    document.getElementById('c-active').checked = Boolean(c.active);
+    document.getElementById('c-require-quiz').checked = Boolean(c.requireQuiz);
+    document.getElementById('c-require-share').checked = Boolean(c.requireShare);
+    document.getElementById('c-allow-dup').checked = Boolean(c.allowDuplicateEntries);
+    document.getElementById('c-hero-url').value = c.heroImageUrl || '';
+    document.getElementById('c-pass-score').value = c.passScore ?? 1;
+    document.getElementById('c-start').value = (c.startDate || '').slice(0, 16);
+    document.getElementById('c-end').value = (c.endDate || '').slice(0, 16);
+    document.getElementById('c-title-fr').value = c.titleFR || '';
+    document.getElementById('c-title-en').value = c.titleEN || '';
+    document.getElementById('c-desc-fr').value = c.descriptionFR || '';
+    document.getElementById('c-desc-en').value = c.descriptionEN || '';
+    document.getElementById('c-rules-fr').value = c.rulesSummaryFR || '';
+    document.getElementById('c-rules-en').value = c.rulesSummaryEN || '';
+
+    const refCfg = acctData.referrals?.config || {};
+    document.getElementById('ref-pts-parrain').value = refCfg.ptsParrain ?? 500;
+    document.getElementById('ref-pts-filleul').value = refCfg.ptsFilleul ?? 200;
+    document.getElementById('ref-val-pts').value = refCfg.valPts ?? 2000;
+
+    const hist = acctData.referrals?.history || [];
+    document.getElementById('ref-list').innerHTML = hist.length ? hist.map(h => `
+      <div class="card"><div class="card-body"><div class="card-title">${esc(h.parrainName)} → ${esc(h.filleulName)}</div><div class="card-meta">+${Number(h.ptsParrain)} pts / +${Number(h.ptsFilleul)} pts · ${new Date(h.date).toLocaleDateString('fr-FR')}</div></div></div>
+    `).join('') : '<div style="color:var(--muted)">Aucun parrainage enregistré.</div>';
+
+    renderLots();
+    renderQuiz();
+    renderParticipants();
+    renderWinners();
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
-async function loadRefConfig() {
-  if (!db) return;
-  const snap = await db.ref('referralsConfig').once('value');
-  const cfg = snap.val() || { ptsParrain: 500, ptsFilleul: 200, valPts: 2000 };
-  document.getElementById('ref-pts-parrain').value = cfg.ptsParrain;
-  document.getElementById('ref-pts-filleul').value = cfg.ptsFilleul;
-  document.getElementById('ref-val-pts').value = cfg.valPts;
+async function saveCampaign() {
+  try {
+    await apiJson('/api/admin/concours/config', 'PUT', {
+      published: document.getElementById('c-published').checked,
+      active: document.getElementById('c-active').checked,
+      requireQuiz: document.getElementById('c-require-quiz').checked,
+      requireShare: document.getElementById('c-require-share').checked,
+      allowDuplicateEntries: document.getElementById('c-allow-dup').checked,
+      heroImageUrl: document.getElementById('c-hero-url').value.trim(),
+      passScore: Number(document.getElementById('c-pass-score').value || 0),
+      startDate: document.getElementById('c-start').value,
+      endDate: document.getElementById('c-end').value,
+      titleFR: document.getElementById('c-title-fr').value.trim(),
+      titleEN: document.getElementById('c-title-en').value.trim(),
+      descriptionFR: document.getElementById('c-desc-fr').value.trim(),
+      descriptionEN: document.getElementById('c-desc-en').value.trim(),
+      rulesSummaryFR: document.getElementById('c-rules-fr').value.trim(),
+      rulesSummaryEN: document.getElementById('c-rules-en').value.trim()
+    });
+    toast('Campagne enregistrée');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 function renderLots() {
-  const el = document.getElementById('lots-list');
-  el.innerHTML = lots.length ? lots.map((lot, i) => `
+  const lots = state.lots || [];
+  document.getElementById('lots-list').innerHTML = lots.length ? lots.map((lot, i) => `
     <div class="card">
-      <div class="card-img">${lot.img ? `<img src="${esc(lot.img)}" style="width:100%;height:100%;object-fit:cover;border-radius:6px">` : '🎁'}</div>
-      <div class="card-body"><div class="card-title">${esc(lot.name)}</div><div class="card-meta">${esc(lot.desc)}</div></div>
-      <button class="btn btn-danger" onclick="delLot(${i})">✕</button>
-    </div>`).join('') : '<div style="text-align:center;padding:20px;color:var(--muted)">Aucun lot</div>';
+      <div class="card-img">${lot.img ? `<img src="${esc(lot.img)}" alt="">` : 'LOT'}</div>
+      <div class="card-body">
+        <div class="card-title">${esc(lot.nameFR)} ${lot.visible === false ? '(Masqué)' : ''}</div>
+        <div class="card-meta">${esc(lot.valueText || '—')} · ${esc(lot.descFR || '')}</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-ghost btn-sm" onclick="moveLot(${i},-1)" ${i===0?'disabled':''}>↑</button>
+        <button class="btn btn-ghost btn-sm" onclick="moveLot(${i},1)" ${i===lots.length-1?'disabled':''}>↓</button>
+        <button class="btn btn-ghost btn-sm" onclick="toggleLot(${i})">${lot.visible === false ? 'Afficher' : 'Masquer'}</button>
+        <button class="btn btn-danger btn-sm" onclick="delLot(${i})">✕</button>
+      </div>
+    </div>
+  `).join('') : '<div style="color:var(--muted)">Aucun lot.</div>';
 }
 
 async function addLot() {
-  const name = document.getElementById('lot-name').value.trim(); if (!name) return alert('Nom requis');
-  lots.push({ name, desc: document.getElementById('lot-desc').value.trim(), img: document.getElementById('lot-img').value.trim(), rank: document.getElementById('lot-rank').value });
-  await db.ref('concours/lots').set(lots);
-  document.getElementById('lot-name').value = ''; document.getElementById('lot-desc').value = ''; document.getElementById('lot-img').value = '';
-  renderLots();
+  const nameFR = document.getElementById('lot-name').value.trim();
+  if (!nameFR) return toast('Nom requis');
+  const lots = [...(state.lots || []), {
+    nameFR,
+    nameEN: document.getElementById('lot-name-en').value.trim() || nameFR,
+    descFR: document.getElementById('lot-desc').value.trim(),
+    valueText: document.getElementById('lot-value').value.trim(),
+    img: document.getElementById('lot-img').value.trim(),
+    rank: document.getElementById('lot-rank').value,
+    visible: true
+  }];
+  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+  ['lot-name','lot-name-en','lot-desc','lot-value','lot-img'].forEach(id => { document.getElementById(id).value = ''; });
+  toast('Lot ajouté');
+  await loadAll();
 }
-async function delLot(i) { if (confirm('Supprimer ?')) { lots.splice(i, 1); await db.ref('concours/lots').set(lots); renderLots(); } }
+
+async function moveLot(i, dir) {
+  const lots = [...(state.lots || [])];
+  const j = i + dir;
+  if (j < 0 || j >= lots.length) return;
+  [lots[i], lots[j]] = [lots[j], lots[i]];
+  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+  await loadAll();
+}
+
+async function toggleLot(i) {
+  const lots = [...(state.lots || [])];
+  lots[i] = { ...lots[i], visible: lots[i].visible === false };
+  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+  await loadAll();
+}
+
+async function delLot(i) {
+  const lots = (state.lots || []).filter((_, idx) => idx !== i);
+  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+  await loadAll();
+}
 
 function addAnswer() {
-  const wrap = document.getElementById('q-answers'); const idx = wrap.children.length + 1;
+  const wrap = document.getElementById('q-answers');
+  const idx = wrap.children.length + 1;
   wrap.insertAdjacentHTML('beforeend', `<div class="input-group"><label>Réponse ${idx}</label><input placeholder="Réponse ${idx}"></div>`);
 }
+
 function renderQuiz() {
-  const el = document.getElementById('quiz-list');
-  el.innerHTML = quiz.length ? quiz.map((q, i) => `
-    <div class="card"><div class="card-body"><div class="card-title">Q${i+1}. ${esc(q.question)}</div><div class="card-meta">Bonne réponse: ${esc(q.answers[q.correct])}</div></div><button class="btn btn-danger" onclick="delQuiz(${i})">✕</button></div>`).join('') : '<div style="text-align:center;padding:20px;color:var(--muted)">Aucune question</div>';
-}
-async function addQuiz() {
-  const question = document.getElementById('q-text').value.trim(), correct = parseInt(document.getElementById('q-correct').value) - 1;
-  const answers = Array.from(document.querySelectorAll('#q-answers input')).map(i => i.value.trim()).filter(Boolean);
-  if (!question || answers.length < 2 || isNaN(correct) || correct < 0 || correct >= answers.length) return alert('Vérifiez les champs');
-  quiz.push({ question, answers, correct }); await db.ref('concours/quiz').set(quiz);
-  document.getElementById('q-text').value = ''; document.getElementById('q-correct').value = '';
-  document.getElementById('q-answers').innerHTML = '<div class="input-group"><label>Réponse 1</label><input placeholder="Réponse 1"></div><div class="input-group"><label>Réponse 2</label><input placeholder="Réponse 2"></div>';
-  renderQuiz();
-}
-async function delQuiz(i) { if (confirm('Supprimer ?')) { quiz.splice(i, 1); await db.ref('concours/quiz').set(quiz); renderQuiz(); } }
-
-async function saveShareConfig() {
-  await db.ref('concours/shareConfig').set({ link: document.getElementById('share-link').value.trim(), message: document.getElementById('share-msg').value.trim() });
-  await db.ref('concours/settings').set({ passScore: parseInt(document.getElementById('quiz-pass-score').value) || 0, successMsg: document.getElementById('quiz-success-msg').value.trim(), failMsg: document.getElementById('quiz-fail-msg').value.trim() });
-  alert('Configuration enregistrée');
-}
-
-async function loadParticipants() {
-  if (!db) return;
-  const snap = await db.ref('concours/participants').once('value');
-  const val = snap.val(); parts = val ? Object.values(val) : [];
-  parts.sort((a, b) => new Date(b.date) - new Date(a.date));
-  document.getElementById('part-count').textContent = parts.length + ' participants';
-  document.getElementById('parts-list').innerHTML = parts.length ? parts.map(p => `
+  const quiz = state.quiz || [];
+  document.getElementById('quiz-list').innerHTML = quiz.length ? quiz.map((q, i) => `
     <div class="card">
-      <div class="card-img" style="font-size:20px;font-weight:bold">${esc(p.name[0].toUpperCase())}</div>
+      <div class="card-body"><div class="card-title">Q${i+1}. ${esc(q.questionFR)}</div><div class="card-meta">Bonne réponse : ${esc((q.answersFR || [])[q.correct] || '')}</div></div>
+      <button class="btn btn-danger btn-sm" onclick="delQuiz(${i})">✕</button>
+    </div>
+  `).join('') : '<div style="color:var(--muted)">Aucune question.</div>';
+}
+
+async function addQuiz() {
+  const questionFR = document.getElementById('q-text').value.trim();
+  const answersFR = Array.from(document.querySelectorAll('#q-answers input')).map(i => i.value.trim()).filter(Boolean);
+  const correct = Number(document.getElementById('q-correct').value || 1) - 1;
+  if (!questionFR || answersFR.length < 2 || correct < 0 || correct >= answersFR.length) return toast('Vérifiez la question et les réponses');
+  const quiz = [...(state.quiz || []), { questionFR, questionEN: questionFR, answersFR, answersEN: answersFR, correct }];
+  await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
+  document.getElementById('q-text').value = '';
+  toast('Question ajoutée');
+  await loadAll();
+}
+
+async function delQuiz(i) {
+  const quiz = (state.quiz || []).filter((_, idx) => idx !== i);
+  await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
+  await loadAll();
+}
+
+function renderParticipants() {
+  const q = (document.getElementById('part-search').value || '').trim().toLowerCase();
+  const list = (state.participants || []).filter(p =>
+    !q || (p.name || '').toLowerCase().includes(q) || (p.phone || '').toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q)
+  );
+  document.getElementById('parts-list').innerHTML = list.length ? list.map(p => `
+    <div class="card">
       <div class="card-body">
         <div class="card-title">${esc(p.name)} · ${esc(p.phone)}</div>
-        <div class="card-meta">${esc(p.city)} · Score: <b>${p.score || 0}/${p.totalQuestions || 0}</b> · ${new Date(p.date).toLocaleDateString('fr-FR')}</div>
+        <div class="card-meta">${esc(p.city)} · Score ${Number(p.score||0)}/${Number(p.totalQuestions||0)} · ${p.createdAt ? new Date(p.createdAt).toLocaleString('fr-FR') : '—'}</div>
       </div>
-      <button class="btn btn-danger" onclick="delPart('${esc(p.id)}')">✕</button>
-    </div>`).join('') : '<div style="text-align:center;padding:20px;color:var(--muted)">Aucun participant</div>';
+      <button class="btn btn-danger btn-sm" onclick="delPart('${esc(p.id)}')">✕</button>
+    </div>
+  `).join('') : '<div style="color:var(--muted)">Aucun participant.</div>';
 }
-async function delPart(id) { if (confirm('Supprimer ?')) { await db.ref('concours/participants/' + id).remove(); } }
 
-async function loadRefConfigAndList() { await loadRefConfig(); await loadReferrals(); }
+async function delPart(id) {
+  await apiJson('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
+  toast('Participant retiré');
+  await loadAll();
+}
 
-async function loadReferrals() {
-  if (!db) return;
-  const snap = await db.ref('referrals').once('value');
-  const val = snap.val(); referrals = val ? Object.values(val) : [];
-  referrals.sort((a, b) => new Date(b.date) - new Date(a.date));
-  document.getElementById('ref-list').innerHTML = referrals.length ? referrals.map(r => `
+async function exportCsv() {
+  const res = await fetch(emilApiUrl('/api/admin/concours/participants/export'), {
+    headers: { Authorization: 'Bearer ' + (window.__emilAdminToken || '') }
+  });
+  if (!res.ok) return toast('Export impossible');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'concours-participants-lempreinte-demil.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function renderWinners() {
+  const published = Boolean(state.config?.resultsPublished);
+  document.getElementById('winners-status-txt').textContent = published ? 'Publiés sur /concours.html' : 'Non publiés publiquement';
+  const winners = state.winners || [];
+  document.getElementById('winners-list').innerHTML = winners.length ? winners.map(w => `
     <div class="card">
-      <div class="card-img" style="color:var(--gold)">👥</div>
-      <div class="card-body">
-        <div class="card-title">${esc(r.parrainName)} a invité ${esc(r.filleulName)}</div>
-        <div class="card-meta">${new Date(r.date).toLocaleDateString('fr-FR')} · +${r.ptsParrain} pts pour le parrain · +${r.ptsFilleul} pts pour le filleul</div>
-      </div>
-    </div>`).join('') : '<div style="text-align:center;padding:20px;color:var(--muted)">Aucun parrainage enregistré</div>';
+      <div class="card-body"><div class="card-title">${esc(w.displayName)} (${esc(w.city)})</div><div class="card-meta">${esc(w.prizeNameFR || w.prizeName)} · ${esc(w.rank)}</div></div>
+    </div>
+  `).join('') : '<div style="color:var(--muted)">Aucun lauréat sélectionné.</div>';
+}
+
+async function drawWinners(publishResults) {
+  try {
+    await apiJson('/api/admin/concours/winners', 'PUT', { action: 'draw', publishResults });
+    toast(publishResults ? 'Tirage effectué et publié' : 'Tirage effectué');
+    await loadAll();
+  } catch (err) { toast(err.message); }
+}
+
+async function togglePublishWinners(publish) {
+  await apiJson('/api/admin/concours/winners', 'PUT', { resultsPublished: Boolean(publish) });
+  await loadAll();
 }
 
 async function saveRefConfig() {
-  const cfg = { ptsParrain: parseInt(document.getElementById('ref-pts-parrain').value) || 0, ptsFilleul: parseInt(document.getElementById('ref-pts-filleul').value) || 0, valPts: parseInt(document.getElementById('ref-val-pts').value) || 2000 };
-  await db.ref('referralsConfig').set(cfg);
-  alert('Règles de parrainage enregistrées !');
+  await apiJson('/api/admin/referrals/config', 'PUT', {
+    ptsParrain: Number(document.getElementById('ref-pts-parrain').value || 500),
+    ptsFilleul: Number(document.getElementById('ref-pts-filleul').value || 200),
+    valPts: Number(document.getElementById('ref-val-pts').value || 2000)
+  });
+  toast('Règles de parrainage enregistrées');
 }
 
-if (isLogged) loadRefConfigAndList();
+(function loadAdminConcoursFirebaseConfig() {
+  if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/firebase-config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
+
+document.addEventListener('DOMContentLoaded', () => {
+  refreshAdminAuthStatus();
+  document.getElementById('pwd')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+  document.getElementById('pwd-confirm')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+});
 </script>
 </body>
 </html>

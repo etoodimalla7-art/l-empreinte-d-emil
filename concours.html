@@ -5,287 +5,510 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
 <meta name="theme-color" content="#0A0A0A">
 <title>Jeu Concours — L'Empreinte D'Emil</title>
+<meta name="description" content="Jeu Concours Officiel L'Empreinte D'Emil : lots de prestige, règlement transparent, participation en ligne et résultats.">
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --gold:#C9A84C; --gold-light:#E8C97A; --gold-dark:#9A7530;
-  --noir:#0A0A0A; --dark:#111111; --dark-2:#1A1A1A; --dark-3:#222222; --dark-4:#2E2E2E;
-  --muted:#888888; --light:#F5F0E8; --white:#FFFFFF;
-  --danger:#C0392B; --success:#27AE60;
-  --font-display:'Cormorant Garamond',serif; --font-body:'Jost',sans-serif;
-  --transition:.3s cubic-bezier(.25,.46,.45,.94);
-  --shadow:0 8px 32px rgba(0,0,0,.4); --shadow-gold:0 4px 24px rgba(201,168,76,.3);
+  --noir:#0A0A0A;
+  --obsidian:#111111;
+  --surface:#161616;
+  --surface-2:#1E1E1E;
+  --gold:#C9A84C;
+  --gold-light:#E8C97A;
+  --gold-dim:rgba(201,168,76,.18);
+  --ivory:#F5F0E8;
+  --muted:#9A958C;
+  --danger:#C0392B;
+  --success:#2E9E63;
+  --font-display:'Cormorant Garamond',Georgia,serif;
+  --font-body:'Jost',sans-serif;
+  --ease:cubic-bezier(.22,1,.36,1);
 }
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
-body{font-family:var(--font-body);background:var(--noir);color:var(--light);font-size:14px;overflow-x:hidden;line-height:1.6}
+body{
+  font-family:var(--font-body);
+  background:var(--noir);
+  color:var(--ivory);
+  font-size:14px;
+  line-height:1.65;
+  overflow-x:hidden;
+  font-feature-settings:"tnum" 1;
+}
 img{max-width:100%;display:block;height:auto}
-a{color:var(--gold);text-decoration:none}
+a{color:inherit;text-decoration:none}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-input,textarea,select{font-family:inherit;font-size:16px} /* 16px évite le zoom auto sur iOS */
-.container{max-width:1200px;margin:0 auto;padding:0 clamp(16px, 4vw, 24px)}
+input,textarea,select{font-family:inherit;font-size:16px;color:var(--ivory)}
 .hidden{display:none!important}
-.svg-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.tabular{font-variant-numeric:tabular-nums}
+.container{max-width:1220px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
 
-/* NAV (Responsive) */
-.nav{position:sticky;top:0;z-index:100;background:rgba(10,10,10,.96);backdrop-filter:blur(20px);border-bottom:1px solid rgba(201,168,76,.15);padding:clamp(10px, 2vw, 16px) 0}
-.nav-inner{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1200px;margin:0 auto;padding:0 clamp(12px, 4vw, 24px);flex-wrap:wrap}
-.nav-logo{font-family:var(--font-display);font-size:clamp(16px, 4vw, 20px);font-weight:600;color:var(--gold);letter-spacing:.05em;line-height:1.1;flex-shrink:0}
+/* NAV */
+.nav{
+  position:sticky;top:0;z-index:100;
+  background:rgba(10,10,10,.94);backdrop-filter:blur(18px);
+  border-bottom:1px solid var(--gold-dim);
+}
+.nav-inner{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  max-width:1220px;margin:0 auto;padding:14px clamp(16px,4vw,32px);
+}
+.nav-logo{
+  font-family:var(--font-display);font-size:clamp(17px,3.2vw,22px);
+  font-weight:500;letter-spacing:.08em;color:var(--gold);line-height:1.05;flex-shrink:0;
+}
 .nav-logo em{font-style:italic;font-weight:300}
-.nav-logo small{display:block;font-size:clamp(8px, 2vw, 9px);letter-spacing:.2em;font-weight:300;color:rgba(201,168,76,.6);margin-top:2px}
-.nav-links{display:flex;gap:clamp(4px, 1.5vw, 8px);align-items:center;flex-wrap:wrap}
-.nav-links a{padding:clamp(6px, 1.5vw, 8px) clamp(8px, 2vw, 12px);font-size:clamp(9px, 2.5vw, 11px);font-weight:600;color:var(--muted);border-radius:6px;transition:var(--transition);letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;gap:clamp(4px, 1vw, 6px)}
-.nav-links a:hover{color:var(--gold);background:rgba(201,168,76,.08)}
-.nav-links a.active { color: var(--gold); }
-.nav-links a svg { width: clamp(14px, 3vw, 18px); height: clamp(14px, 3vw, 18px); }
+.nav-logo small{
+  display:block;font-family:var(--font-body);font-size:9px;
+  letter-spacing:.26em;text-transform:uppercase;color:var(--muted);margin-top:3px;
+}
+.nav-right{display:flex;align-items:center;gap:clamp(6px,1.8vw,16px);flex-wrap:wrap;justify-content:flex-end}
+.nav-links{display:flex;align-items:center;gap:4px}
+.nav-links a{
+  padding:8px 12px;font-size:11px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);transition:color .25s;border-bottom:1px solid transparent;white-space:nowrap;
+}
+.nav-links a:hover{color:var(--ivory)}
+.nav-links a.active{color:var(--gold);border-bottom-color:var(--gold)}
+.lang-toggle{display:inline-flex;border:1px solid var(--gold-dim);border-radius:2px;overflow:hidden;flex-shrink:0}
+.lang-toggle button{padding:5px 9px;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.lang-toggle button.active{background:var(--gold);color:var(--noir)}
+@media(max-width:640px){
+  .nav-inner{flex-wrap:wrap;gap:10px;padding:12px 16px}
+  .nav-logo{max-width:100%}
+  .nav-right{width:100%;justify-content:space-between;gap:8px}
+  .nav-links{flex-wrap:wrap;gap:2px}
+  .nav-links a{padding:6px 8px;font-size:10px;letter-spacing:.1em}
+}
 
-/* HERO */
-.hero{position:relative;padding:clamp(40px, 10vw, 80px) 0 clamp(30px, 8vw, 60px);text-align:center;background:linear-gradient(135deg,var(--noir) 0%,var(--dark-2) 50%,var(--dark-3) 100%);overflow:hidden}
-.hero::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 80% 60% at 50% 50%,rgba(201,168,76,.12) 0%,transparent 70%);pointer-events:none}
-.hero-inner{position:relative;z-index:2}
-.hero-eyebrow{font-size:clamp(9px, 2.5vw, 11px);font-weight:600;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);margin-bottom:clamp(12px, 3vw, 16px);display:inline-flex;align-items:center;gap:clamp(8px, 2vw, 12px)}
-.hero-eyebrow::before,.hero-eyebrow::after{content:'';width:clamp(16px, 4vw, 24px);height:1px;background:var(--gold)}
-.hero-title{font-family:var(--font-display);font-size:clamp(32px, 10vw, 72px);font-weight:300;line-height:1;margin-bottom:clamp(12px, 3vw, 16px)}
+/* EDITORIAL HERO */
+.hero{
+  position:relative;border-bottom:1px solid var(--gold-dim);
+  background:radial-gradient(ellipse 80% 70% at 75% 20%,rgba(201,168,76,.11),transparent 65%),linear-gradient(180deg,var(--obsidian),var(--noir));
+  padding:clamp(36px,7vw,76px) 0;
+}
+.hero-grid{
+  display:grid;grid-template-columns:1.15fr .85fr;gap:clamp(24px,5vw,56px);align-items:center;
+}
+@media(max-width:900px){.hero-grid{grid-template-columns:1fr}}
+.hero-eyebrow{
+  display:inline-flex;align-items:center;gap:12px;
+  font-size:10px;font-weight:600;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);margin-bottom:14px;
+}
+.hero-eyebrow::before{content:'';width:28px;height:1px;background:var(--gold)}
+.hero-title{
+  font-family:var(--font-display);font-size:clamp(34px,6.2vw,64px);
+  font-weight:300;line-height:1.02;margin-bottom:16px;
+}
 .hero-title em{font-style:italic;color:var(--gold)}
-.hero-sub{font-size:clamp(12px, 3.5vw, 15px);color:var(--muted);max-width:600px;margin:0 auto clamp(20px, 5vw, 24px);line-height:1.7;padding:0 10px}
-.hero-badge{display:inline-flex;align-items:center;gap:6px;background:rgba(201,168,76,.1);border:1px solid rgba(201,168,76,.3);color:var(--gold);padding:clamp(6px, 2vw, 8px) clamp(12px, 4vw, 16px);border-radius:30px;font-size:clamp(9px, 2.5vw, 11px);font-weight:600;letter-spacing:.1em;text-transform:uppercase}
-.pulse-dot{width:6px;height:6px;border-radius:50%;background:var(--success);animation:pulse 2s infinite;flex-shrink:0}
-@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.6;transform:scale(1.3)}}
+.hero-desc{font-size:clamp(13px,2.4vw,15px);color:var(--muted);max-width:560px;margin-bottom:22px}
+
+.campaign-status-row{
+  display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:24px;
+}
+.status-tag{
+  display:inline-flex;align-items:center;padding:5px 12px;
+  font-size:10px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;
+  border-radius:2px;border:1px solid rgba(201,168,76,.4);color:var(--gold);background:rgba(201,168,76,.09);
+}
+.status-tag.open{border-color:rgba(46,158,99,.45);color:#6DD49E;background:rgba(46,158,99,.1)}
+.status-tag.closed{border-color:rgba(192,57,43,.45);color:#E58C83;background:rgba(192,57,43,.1)}
+.meta-inline{font-size:12px;color:var(--ivory);letter-spacing:.03em}
+.meta-inline strong{color:var(--gold);font-weight:500}
+
+/* COUNTDOWN */
+.countdown-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,92px));gap:10px;margin-bottom:26px;
+}
+.cd-box{
+  background:var(--surface);border:1px solid var(--gold-dim);
+  padding:12px 8px;text-align:center;
+}
+.cd-num{font-family:var(--font-display);font-size:clamp(24px,4vw,32px);color:var(--gold);line-height:1}
+.cd-lbl{font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+
+.hero-dates{
+  font-size:12px;color:var(--muted);margin-bottom:24px;display:flex;gap:18px;flex-wrap:wrap;
+}
+
+.hero-frame{
+  position:relative;aspect-ratio:4/5;max-height:540px;width:100%;
+  background:linear-gradient(155deg,#1C1914 0%,#0E0E0E 100%);
+  border:1px solid var(--gold-dim);overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+}
+.hero-frame img{width:100%;height:100%;object-fit:cover}
+.hero-frame-monogram{
+  text-align:center;padding:32px;
+}
+.hero-frame-monogram .seal{
+  font-family:var(--font-display);font-size:clamp(46px,8vw,72px);font-weight:300;
+  color:var(--gold);letter-spacing:.12em;line-height:1;margin-bottom:10px;
+}
+.hero-frame-monogram .sub{
+  font-size:10px;letter-spacing:.32em;text-transform:uppercase;color:var(--muted);
+}
 
 /* SECTIONS */
-.section{padding:clamp(40px, 8vw, 64px) 0}
-.section-head{text-align:center;margin-bottom:clamp(24px, 6vw, 32px)}
-.section-label{font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);margin-bottom:clamp(6px, 2vw, 8px)}
-.section-title{font-family:var(--font-display);font-size:clamp(24px, 6vw, 40px);font-weight:300;line-height:1.1;margin-bottom:8px}
+.section{padding:clamp(44px,8vw,80px) 0;border-bottom:1px solid rgba(201,168,76,.1)}
+.section-head{text-align:center;max-width:640px;margin:0 auto clamp(28px,5vw,44px)}
+.section-eyebrow{font-size:10px;font-weight:600;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
+.section-title{font-family:var(--font-display);font-size:clamp(28px,5.5vw,46px);font-weight:300;line-height:1.08;margin-bottom:10px}
 .section-title em{font-style:italic;color:var(--gold)}
-.section-sub{font-size:clamp(12px, 3vw, 13px);color:var(--muted);max-width:500px;margin:0 auto}
+.section-sub{font-size:13px;color:var(--muted)}
 
-/* LOTS GRID */
-.lots-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 260px),1fr));gap:clamp(12px, 3vw, 16px)}
-.lot-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.12);border-radius:12px;overflow:hidden;transition:var(--transition);position:relative;display:flex;flex-direction:column}
-.lot-card:hover{border-color:rgba(201,168,76,.4);transform:translateY(-3px);box-shadow:var(--shadow-gold)}
-.lot-img{aspect-ratio:4/3;background:var(--dark-3);display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
-.lot-img img{width:100%;height:100%;object-fit:cover}
-.lot-img-placeholder{color:var(--muted);opacity:.5;display:flex;align-items:center;justify-content:center;width:100%;height:100%}
-.lot-img-placeholder svg{width:48px;height:48px}
-.lot-rank{position:absolute;top:12px;left:12px;background:var(--gold);color:var(--noir);font-size:clamp(8px, 2vw, 10px);font-weight:700;padding:4px 10px;border-radius:20px;letter-spacing:.1em;text-transform:uppercase;z-index:2;display:flex;align-items:center;gap:4px}
-.lot-rank svg{width:12px;height:12px}
-.lot-rank.second{background:#C0C0C0}
-.lot-rank.third{background:#CD7F32}
-.lot-info{padding:clamp(12px, 3vw, 16px);flex:1;display:flex;flex-direction:column}
-.lot-name{font-family:var(--font-display);font-size:clamp(16px, 4vw, 18px);font-weight:500;margin-bottom:4px;line-height:1.2}
-.lot-desc{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);line-height:1.5}
-.lots-empty{text-align:center;padding:48px 16px;color:var(--muted);grid-column:1/-1}
-.lots-empty svg{width:48px;height:48px;margin:0 auto 12px;opacity:.5}
+/* LOTS SHOWCASE */
+.lots-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:20px;
+}
+.lot-card{
+  background:var(--surface);border:1px solid var(--gold-dim);display:flex;flex-direction:column;
+  transition:border-color .25s,transform .25s;
+}
+.lot-card:hover{border-color:rgba(201,168,76,.48);transform:translateY(-3px)}
+.lot-media{
+  position:relative;aspect-ratio:4/3;background:linear-gradient(145deg,#1B1914,#0F0F0F);overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+}
+.lot-media img{width:100%;height:100%;object-fit:cover}
+.lot-fallback{
+  font-family:var(--font-display);font-size:18px;letter-spacing:.14em;
+  color:rgba(201,168,76,.45);text-transform:uppercase;
+}
+.lot-rank{
+  position:absolute;top:12px;left:12px;background:rgba(10,10,10,.88);
+  border:1px solid var(--gold);color:var(--gold);
+  font-size:10px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;padding:4px 10px;
+}
+.lot-body{padding:20px;display:flex;flex-direction:column;gap:8px;flex:1}
+.lot-title{font-family:var(--font-display);font-size:22px;font-weight:400;line-height:1.2}
+.lot-value{font-size:12px;color:var(--gold);letter-spacing:.08em;text-transform:uppercase;font-weight:500}
+.lot-desc{font-size:13px;color:var(--muted);line-height:1.55}
+.lot-cond{
+  margin-top:auto;padding-top:10px;border-top:1px solid rgba(245,240,232,.07);
+  font-size:11px;color:var(--ivory);opacity:.82;
+}
 
-/* COMMENT ÇA MARCHE */
-.steps-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 200px),1fr));gap:clamp(12px, 3vw, 16px)}
-.step-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:12px;padding:clamp(16px, 4vw, 20px) clamp(12px, 3vw, 16px);text-align:center;position:relative;overflow:hidden}
-.step-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--gold-dark),var(--gold))}
-.step-num{width:clamp(32px, 8vw, 40px);height:clamp(32px, 8vw, 40px);border-radius:50%;background:rgba(201,168,76,.12);border:1px solid rgba(201,168,76,.3);color:var(--gold);font-family:var(--font-display);font-size:clamp(16px, 4vw, 20px);font-weight:600;display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
-.step-title{font-family:var(--font-display);font-size:clamp(14px, 3.5vw, 16px);font-weight:500;margin-bottom:6px}
-.step-desc{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);line-height:1.5}
+/* TRANSPARENT RULES GRID */
+.rules-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:24px;
+}
+@media(max-width:960px){.rules-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.rules-grid{grid-template-columns:1fr}}
+.rule-card{
+  background:var(--surface);border:1px solid var(--gold-dim);padding:22px;
+}
+.rule-num{font-family:var(--font-display);font-size:28px;color:var(--gold);line-height:1;margin-bottom:10px}
+.rule-title{font-family:var(--font-display);font-size:20px;margin-bottom:8px}
+.rule-text{font-size:13px;color:var(--muted)}
+.rules-legal-box{
+  background:var(--surface);border-left:2px solid var(--gold);padding:20px 24px;font-size:13px;color:var(--ivory);opacity:.9;
+}
 
-/* FORMULAIRE */
-.form-card{max-width:640px;margin:0 auto;background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:16px;padding:clamp(20px, 5vw, 28px) clamp(16px, 4vw, 24px);box-shadow:var(--shadow)}
+/* PARTICIPATION CARD */
+.form-card{
+  max-width:680px;margin:0 auto;background:var(--surface);
+  border:1px solid rgba(201,168,76,.28);padding:clamp(22px,5vw,40px);
+}
 .form-step{display:none}
-.form-step.active{display:block;animation:fadeUp .4s ease}
-@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
-.form-title{font-family:var(--font-display);font-size:clamp(20px, 5vw, 22px);font-weight:400;margin-bottom:4px;text-align:center}
-.form-sub{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);text-align:center;margin-bottom:clamp(16px, 4vw, 20px);line-height:1.5;padding:0 10px}
-.form-group{margin-bottom:clamp(12px, 3vw, 16px)}
-.form-label{display:block;font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.15em;text-transform:uppercase;color:var(--gold);margin-bottom:6px}
-.form-input,.form-textarea,.form-select{width:100%;background:var(--dark-3);border:1px solid rgba(201,168,76,.2);border-radius:8px;padding:clamp(10px, 3vw, 12px) clamp(12px, 3vw, 14px);color:var(--light);font-size:16px;outline:none;transition:var(--transition);-webkit-appearance:none}
-.form-input:focus,.form-textarea:focus,.form-select:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(201,168,76,.1)}
-.form-input::placeholder,.form-textarea::placeholder{color:var(--muted)}
-.form-textarea{resize:vertical;min-height:80px}
-.form-row{display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr));gap:clamp(10px, 3vw, 12px)}
-.form-check{display:flex;gap:10px;align-items:flex-start;font-size:clamp(10px, 2.5vw, 11px);color:var(--muted);line-height:1.5;margin-bottom:clamp(12px, 3vw, 16px)}
-.form-check input{margin-top:3px;flex-shrink:0;accent-color:var(--gold);width:16px;height:16px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:clamp(12px, 3vw, 14px) clamp(20px, 5vw, 24px);font-size:clamp(11px, 2.5vw, 12px);font-weight:600;letter-spacing:.1em;text-transform:uppercase;border-radius:8px;transition:var(--transition);width:100%}
+.form-step.active{display:block;animation:panelIn .3s var(--ease)}
+@keyframes panelIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:580px){.form-row{grid-template-columns:1fr}}
+.form-group{margin-bottom:16px}
+.form-label{display:block;font-size:10px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);margin-bottom:7px}
+.form-input{
+  width:100%;background:var(--obsidian);border:1px solid rgba(201,168,76,.24);
+  border-radius:2px;padding:12px 14px;outline:none;transition:border-color .2s;
+}
+.form-input:focus{border-color:var(--gold)}
+.form-check{display:flex;gap:12px;align-items:flex-start;font-size:12px;color:var(--muted);margin:14px 0 22px}
+.form-check input{margin-top:3px;width:16px;height:16px;accent-color:var(--gold);flex-shrink:0}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:13px 22px;font-size:11px;font-weight:600;letter-spacing:.16em;
+  text-transform:uppercase;border-radius:2px;transition:all .25s var(--ease);
+}
 .btn-primary{background:var(--gold);color:var(--noir)}
-.btn-primary:hover{background:var(--gold-light);transform:translateY(-1px);box-shadow:var(--shadow-gold)}
-.btn-primary:disabled{opacity:.5;cursor:not-allowed;transform:none}
-.btn-outline{background:transparent;color:var(--light);border:1px solid rgba(245,240,232,.2)}
+.btn-primary:hover{background:var(--gold-light)}
+.btn-primary:disabled{opacity:.45;cursor:not-allowed}
+.btn-outline{background:transparent;color:var(--ivory);border:1px solid rgba(201,168,76,.38)}
 .btn-outline:hover{border-color:var(--gold);color:var(--gold)}
+.btn-full{width:100%}
 
-/* PROGRESS BAR & SHARE */
-.progress-wrap{margin:clamp(16px, 4vw, 20px) 0}
-.progress-label{display:flex;justify-content:space-between;font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
-.progress-track{height:clamp(8px, 2vw, 10px);background:var(--dark-3);border-radius:5px;overflow:hidden;position:relative}
-.progress-fill{height:100%;background:linear-gradient(90deg,var(--gold-dark),var(--gold),var(--gold-light));border-radius:5px;transition:width .8s cubic-bezier(.25,.46,.45,.94);position:relative;box-shadow:0 0 15px rgba(201,168,76,.5)}
-.progress-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.3),transparent);animation:shimmer 2s infinite}
-@keyframes shimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
-.share-box{background:var(--dark-3);border:1px solid rgba(201,168,76,.15);border-radius:12px;padding:clamp(16px, 4vw, 20px);text-align:center;margin-bottom:16px}
-.share-icon{width:clamp(48px, 12vw, 56px);height:clamp(48px, 12vw, 56px);background:rgba(201,168,76,.1);color:var(--gold);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
-.share-icon svg{width:clamp(24px, 6vw, 28px);height:clamp(24px, 6vw, 28px)}
-.share-title{font-family:var(--font-display);font-size:clamp(16px, 4vw, 18px);margin-bottom:6px}
-.share-desc{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);margin-bottom:16px;line-height:1.5}
-.share-btn{width:100%;padding:clamp(12px, 3vw, 14px);background:#25D366;color:#fff;border-radius:8px;font-size:clamp(12px, 3vw, 13px);font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;transition:var(--transition);margin-bottom:10px}
-.share-btn:hover{background:#1ebc5a;transform:translateY(-1px);box-shadow:0 4px 20px rgba(37,211,102,.3)}
-.share-btn svg{width:clamp(16px, 4vw, 18px);height:clamp(16px, 4vw, 18px)}
-.confirm-btn{width:100%;padding:clamp(10px, 2.5vw, 12px);background:transparent;color:var(--gold);border:1px dashed var(--gold);border-radius:8px;font-size:clamp(10px, 2.5vw, 11px);font-weight:600;letter-spacing:.05em;transition:var(--transition)}
-.confirm-btn:hover{background:rgba(201,168,76,.1)}
-.confirm-btn:disabled{opacity:.5;cursor:not-allowed;border-style:solid;background:var(--dark-4);color:var(--muted);border-color:var(--dark-4)}
-
-/* SUCCESS & SCORE */
-.success-wrap{text-align:center;padding:clamp(12px, 3vw, 16px) 0}
-.success-icon{width:clamp(48px, 12vw, 64px);height:clamp(48px, 12vw, 64px);margin:0 auto 16px;color:var(--gold);animation:pop .6s cubic-bezier(.25,.46,.45,.94)}
-@keyframes pop{0%{transform:scale(.3);opacity:0}70%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}
-.success-title{font-family:var(--font-display);font-size:clamp(24px, 6vw, 28px);font-weight:400;color:var(--gold);margin-bottom:8px}
-.success-msg{font-size:clamp(12px, 3vw, 13px);color:var(--muted);line-height:1.6;max-width:400px;margin:0 auto 20px}
-.score-card{background:linear-gradient(135deg,rgba(201,168,76,.15),rgba(201,168,76,.05));border:1px solid rgba(201,168,76,.3);border-radius:12px;padding:clamp(16px, 4vw, 20px);max-width:400px;margin:0 auto 20px;text-align:center}
-.score-num{font-family:var(--font-display);font-size:clamp(36px, 10vw, 48px);color:var(--gold);font-weight:600;line-height:1}
-.score-total{font-size:clamp(14px, 4vw, 16px);color:var(--muted)}
-.score-label{font-size:clamp(9px, 2.5vw, 11px);text-transform:uppercase;letter-spacing:.15em;color:var(--gold);margin-top:8px;font-weight:600}
-.success-card{background:rgba(39,174,96,.08);border:1px solid rgba(39,174,96,.3);border-radius:10px;padding:clamp(12px, 3vw, 16px);max-width:400px;margin:0 auto 16px;text-align:left}
-.success-card-title{font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.15em;text-transform:uppercase;color:var(--success);margin-bottom:8px}
-.success-card-row{display:flex;justify-content:space-between;font-size:clamp(11px, 2.5vw, 12px);padding:4px 0;border-bottom:1px solid rgba(245,240,232,.05)}
-.success-card-row:last-child{border-bottom:none}
-.success-card-row span:first-child{color:var(--muted)}
-.success-card-row span:last-child{color:var(--light);font-weight:500;text-align:right;margin-left:10px}
+.alert{
+  padding:12px 14px;font-size:13px;margin-bottom:18px;border-left:2px solid var(--gold);
+  background:rgba(201,168,76,.08);color:var(--ivory);
+}
+.alert.error{border-left-color:var(--danger);background:rgba(192,57,43,.14);color:#F7C6C2}
 
 /* QUIZ */
-.quiz-progress{height:4px;background:var(--dark-3);border-radius:2px;overflow:hidden;margin-bottom:clamp(16px, 4vw, 20px)}
-.quiz-progress-fill{height:100%;background:linear-gradient(90deg,var(--gold-dark),var(--gold));transition:width .5s ease;border-radius:2px}
-.quiz-q-num{font-size:clamp(9px, 2.5vw, 10px);letter-spacing:.2em;text-transform:uppercase;color:var(--gold);text-align:center;margin-bottom:8px}
-.quiz-question{font-family:var(--font-display);font-size:clamp(18px, 5vw, 20px);font-weight:400;text-align:center;margin-bottom:clamp(16px, 4vw, 18px);line-height:1.4}
-.quiz-options{display:flex;flex-direction:column;gap:8px}
-.quiz-option{background:var(--dark-3);border:2px solid rgba(201,168,76,.12);border-radius:10px;padding:clamp(10px, 3vw, 12px) clamp(12px, 3vw, 16px);text-align:left;font-size:clamp(12px, 3vw, 13px);transition:var(--transition);cursor:pointer;color:var(--light);display:flex;align-items:center;gap:10px}
-.quiz-option:hover{border-color:rgba(201,168,76,.4);background:rgba(201,168,76,.05)}
-.quiz-option.selected{border-color:var(--gold);background:rgba(201,168,76,.12);color:var(--gold);font-weight:600}
-.quiz-option.selected::before{content:'✓';color:var(--gold);font-weight:700}
-.quiz-nav{display:flex;justify-content:space-between;margin-top:16px;gap:10px}
-.quiz-nav .btn{width:auto;padding:clamp(8px, 2vw, 10px) clamp(16px, 4vw, 20px);font-size:clamp(10px, 2.5vw, 11px)}
+.quiz-bar{height:3px;background:var(--obsidian);margin-bottom:18px}
+.quiz-bar-fill{height:100%;background:var(--gold);transition:width .35s var(--ease)}
+.quiz-options{display:flex;flex-direction:column;gap:10px;margin:18px 0 24px}
+.quiz-option{
+  width:100%;text-align:left;padding:14px 16px;background:var(--obsidian);
+  border:1px solid rgba(201,168,76,.2);color:var(--ivory);font-size:14px;
+  transition:border-color .2s,background .2s;
+}
+.quiz-option:hover{border-color:rgba(201,168,76,.5)}
+.quiz-option.selected{border-color:var(--gold);background:rgba(201,168,76,.14);color:var(--gold-light)}
+
+/* RECEIPT */
+.receipt-box{
+  border:1px solid rgba(46,158,99,.4);background:rgba(46,158,99,.06);
+  padding:20px;margin:20px 0;text-align:left;
+}
+.receipt-row{
+  display:flex;justify-content:space-between;gap:12px;padding:6px 0;
+  border-bottom:1px solid rgba(245,240,232,.07);font-size:13px;
+}
+.receipt-row:last-child{border-bottom:none}
+.receipt-row span:first-child{color:var(--muted)}
+
+/* WINNERS */
+.winners-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px;
+}
+.winner-card{
+  background:var(--surface);border:1px solid rgba(201,168,76,.35);padding:22px;text-align:center;
+}
+.winner-rank{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:6px}
+.winner-name{font-family:var(--font-display);font-size:24px;margin-bottom:4px}
+.winner-city{font-size:12px;color:var(--muted);margin-bottom:10px}
+.winner-prize{font-size:13px;color:var(--gold-light);padding-top:10px;border-top:1px solid rgba(245,240,232,.08)}
 
 /* FOOTER */
-.footer{background:var(--dark-2);border-top:1px solid rgba(201,168,76,.1);padding:clamp(24px, 6vw, 32px) 0 clamp(16px, 4vw, 20px);text-align:center;color:var(--muted);font-size:clamp(10px, 2.5vw, 11px);margin-top:clamp(32px, 8vw, 40px)}
-.footer a{color:var(--gold)}
-.footer-slogan{font-family:var(--font-display);font-style:italic;color:var(--gold);font-size:clamp(12px, 3vw, 14px);margin-top:6px}
+.footer{background:var(--obsidian);padding:34px 0;text-align:center;color:var(--muted);font-size:12px}
+.footer-brand{font-family:var(--font-display);font-size:20px;color:var(--gold);letter-spacing:.08em;margin-bottom:6px}
+.footer-links{display:flex;justify-content:center;gap:20px;margin-top:10px;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.footer-links a:hover{color:var(--gold)}
 
-#toast{position:fixed;bottom:clamp(16px, 4vw, 20px);left:50%;transform:translateX(-50%) translateY(100px);background:rgba(19,18,14,.97);border:1px solid rgba(201,168,76,.5);border-radius:10px;padding:clamp(10px, 3vw, 12px) clamp(16px, 4vw, 20px);font-size:clamp(11px, 2.5vw, 12px);z-index:9999;transition:transform .4s cubic-bezier(.25,.46,.45,.94);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 32px);box-shadow:0 12px 34px rgba(0,0,0,.5);text-align:center;justify-content:center}
+#toast{
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(100px);
+  background:var(--surface-2);border:1px solid var(--gold);padding:12px 20px;
+  font-size:12px;z-index:999;transition:transform .35s var(--ease);
+  max-width:calc(100vw - 32px);box-shadow:0 14px 36px rgba(0,0,0,.6);
+}
 #toast.show{transform:translateX(-50%) translateY(0)}
-#toast .toast-icon{color:var(--gold);font-size:clamp(14px, 4vw, 16px)}
 </style>
 </head>
 <body>
 
-<nav class="nav">
+<nav class="nav" aria-label="Navigation principale">
   <div class="nav-inner">
-    <a href="index.html" class="nav-logo">L'<em>EMPREINTE</em><small>D'EMIL · DOUALA</small></a>
-    <div class="nav-links">
-      <a href="index.html"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg> Boutique</a>
-      <a href="mon-compte.html"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg> Compte</a>
-      <a href="concours.html" class="active"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg> Concours</a>
+    <a href="index.html" class="nav-logo">L'<em>EMPREINTE</em> D'EMIL<small>Douala · Haute Sélection</small></a>
+    <div class="nav-right">
+      <div class="nav-links">
+        <a href="index.html" data-i18n="navShop">Boutique</a>
+        <a href="mon-compte.html" data-i18n="navAccount">Mon Compte</a>
+        <a href="concours.html" class="active" data-i18n="navConcours">Concours</a>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Langue">
+        <button type="button" id="lang-fr" class="active" onclick="setLang('fr')">FR</button>
+        <button type="button" id="lang-en" onclick="setLang('en')">EN</button>
+      </div>
     </div>
   </div>
 </nav>
 
 <section class="hero">
-  <div class="container hero-inner">
-    <div class="hero-eyebrow">Jeu Concours Officiel</div>
-    <h1 class="hero-title">Gagnez votre<br><em>Signature de Luxe</em></h1>
-    <p class="hero-sub">Participez gratuitement au grand tirage au sort de L'Empreinte D'Emil et tentez de remporter des parfums de prestige, sacs et accessoires premium.</p>
-    <div class="hero-badge"><span class="pulse-dot"></span><span id="hero-participant-count">Inscriptions ouvertes</span></div>
+  <div class="container hero-grid">
+    <div>
+      <div class="hero-eyebrow" id="c-eyebrow">Édition Privée</div>
+      <h1 class="hero-title" id="c-title">Le Grand Tirage <em>d’Exception</em></h1>
+      <p class="hero-desc" id="c-desc">Chargement de la campagne officielle...</p>
+
+      <div class="campaign-status-row">
+        <span class="status-tag" id="c-status-badge">—</span>
+        <span class="meta-inline tabular" id="c-participants-count">0 participant</span>
+      </div>
+
+      <div class="countdown-grid hidden" id="c-countdown">
+        <div class="cd-box"><div class="cd-num tabular" id="cd-days">00</div><div class="cd-lbl" data-i18n="cdDays">Jours</div></div>
+        <div class="cd-box"><div class="cd-num tabular" id="cd-hours">00</div><div class="cd-lbl" data-i18n="cdHours">Heures</div></div>
+        <div class="cd-box"><div class="cd-num tabular" id="cd-mins">00</div><div class="cd-lbl" data-i18n="cdMins">Minutes</div></div>
+        <div class="cd-box"><div class="cd-num tabular" id="cd-secs">00</div><div class="cd-lbl" data-i18n="cdSecs">Secondes</div></div>
+      </div>
+
+      <div class="hero-dates" id="c-dates-row"></div>
+
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <a href="#form-section" class="btn btn-primary" id="hero-cta-btn" data-i18n="heroCta">Participer maintenant</a>
+        <a href="#lots-section" class="btn btn-outline" data-i18n="heroSeePrizes">Découvrir les lots</a>
+      </div>
+    </div>
+
+    <div class="hero-frame" id="c-hero-frame">
+      <div class="hero-frame-monogram">
+        <div class="seal">E</div>
+        <div class="sub">L’Empreinte D’Emil · Maison</div>
+      </div>
+    </div>
   </div>
 </section>
 
+<!-- LOTS -->
 <section class="section" id="lots-section">
   <div class="container">
     <div class="section-head">
-      <div class="section-label">Les Récompenses</div>
-      <h2 class="section-title">Lots à <em>Gagner</em></h2>
-      <p class="section-sub">Des pièces d'exception sélectionnées par L'Empreinte D'Emil.</p>
+      <div class="section-eyebrow" data-i18n="lotsEyebrow">Dotations de la Maison</div>
+      <h2 class="section-title" data-i18n="lotsTitle">Lots à <em>Remporter</em></h2>
+      <p class="section-sub" data-i18n="lotsSub">Une sélection exclusive orchestrée par L’Empreinte D’Emil.</p>
     </div>
-    <div class="lots-grid" id="lots-grid">
-      <div class="lots-empty"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 12v10H4V12"></path><path d="M2 7h20v5H2z"></path><path d="M12 22V7"></path></svg><p>Les lots seront bientôt dévoilés. Revenez vite !</p></div>
-    </div>
+    <div class="lots-grid" id="lots-grid"></div>
   </div>
 </section>
 
-<section class="section" style="background:var(--dark-2)">
+<!-- TRANSPARENT RULES -->
+<section class="section" id="rules-section" style="background:var(--obsidian)">
   <div class="container">
-    <div class="section-head"><div class="section-label">Le Règlement</div><h2 class="section-title">Comment <em>Participer</em></h2></div>
-    <div class="steps-grid">
-      <div class="step-card"><div class="step-num">1</div><div class="step-title">Remplissez</div><div class="step-desc">Quelques infos de base et un mini-quiz.</div></div>
-      <div class="step-card"><div class="step-num">2</div><div class="step-title">Partagez</div><div class="step-desc">Envoyez à 5 groupes WhatsApp.</div></div>
-      <div class="step-card"><div class="step-num">3</div><div class="step-title">Tirage</div><div class="step-desc">Chaque inscrit validé participe.</div></div>
-      <div class="step-card"><div class="step-num">4</div><div class="step-title">Contact</div><div class="step-desc">Nous vous contactons sur WhatsApp.</div></div>
+    <div class="section-head">
+      <div class="section-eyebrow" data-i18n="rulesEyebrow">Transparence & Équité</div>
+      <h2 class="section-title" data-i18n="rulesTitle">Règlement & <em>Déroulement</em></h2>
     </div>
+    <div class="rules-grid">
+      <div class="rule-card">
+        <div class="rule-num">01</div>
+        <h3 class="rule-title" data-i18n="rule1Title">Conditions d’accès</h3>
+        <p class="rule-text" id="r-eligibility">—</p>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">02</div>
+        <h3 class="rule-title" data-i18n="rule2Title">Parcours</h3>
+        <p class="rule-text" id="r-steps">—</p>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">03</div>
+        <h3 class="rule-title" data-i18n="rule3Title">Clôture</h3>
+        <p class="rule-text" id="r-deadline">—</p>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">04</div>
+        <h3 class="rule-title" data-i18n="rule4Title">Désignation</h3>
+        <p class="rule-text" id="r-selection">—</p>
+      </div>
+    </div>
+    <div class="rules-legal-box" id="r-summary"></div>
   </div>
 </section>
 
+<!-- PARTICIPATION FLOW -->
 <section class="section" id="form-section">
   <div class="container">
-    <div class="section-head"><div class="section-label">Inscription</div><h2 class="section-title">Participez <em>Maintenant</em></h2></div>
-    <div class="form-card">
-
-      <div class="form-step active" id="step-1">
-        <div class="form-title">Vos Informations</div>
-        <p class="form-sub">Inscription gratuite, sans obligation d'achat. Réservé aux 18+.</p>
-        <div class="form-group"><label class="form-label" for="f-name">Nom complet *</label><input class="form-input" id="f-name" type="text" placeholder="Ex : Marie Dupont" autocomplete="name"></div>
-        <div class="form-row">
-          <div class="form-group"><label class="form-label" for="f-phone">Téléphone WhatsApp *</label><input class="form-input" id="f-phone" type="tel" placeholder="6XX XXX XXX" autocomplete="tel"></div>
-          <div class="form-group"><label class="form-label" for="f-city">Ville *</label><input class="form-input" id="f-city" type="text" placeholder="Douala" autocomplete="address-level2"></div>
-        </div>
-        <div class="form-group"><label class="form-label" for="f-email">Email (optionnel)</label><input class="form-input" id="f-email" type="email" placeholder="vous@exemple.com" autocomplete="email"></div>
-        <div class="form-check"><input type="checkbox" id="f-consent"><label for="f-consent" style="cursor:pointer">J'accepte le règlement du concours et que mes données soient utilisées pour me contacter en cas de gain. Je certifie avoir 18 ans ou plus.</label></div>
-        <button class="btn btn-primary" onclick="goToStep2()">Continuer →</button>
-      </div>
-
-      <div class="form-step" id="step-2">
-        <div class="quiz-progress"><div class="quiz-progress-fill" id="quiz-fill" style="width:0%"></div></div>
-        <div class="quiz-q-num" id="quiz-q-num"></div>
-        <div class="quiz-question" id="quiz-question">Chargement…</div>
-        <div class="quiz-options" id="quiz-options"></div>
-        <div class="quiz-nav"><button class="btn btn-outline" id="quiz-prev" onclick="quizPrev()" style="visibility:hidden">← Retour</button><button class="btn btn-primary" id="quiz-next" onclick="quizNext()" disabled>Suivant →</button></div>
-      </div>
-
-      <div class="form-step" id="step-3">
-        <div class="form-title">Dernière étape : Partagez !</div>
-        <p class="form-sub">Pour valider votre participation, partagez votre lien à <strong>5 groupes WhatsApp</strong> différents.</p>
-        <div class="share-box">
-          <div class="share-icon"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg></div>
-          <div class="share-title">Partager sur WhatsApp</div>
-          <div class="share-desc">Envoyez ce message à au moins 5 groupes différents.</div>
-          <button class="share-btn" onclick="doShare()"><svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Partager</button>
-          <button class="confirm-btn" onclick="confirmShare()" id="share-confirm-btn">J'ai envoyé à 5 groupes ✓</button>
-        </div>
-        <div class="progress-wrap">
-          <div class="progress-label"><span>Progression</span><span id="progress-pct">0%</span></div>
-          <div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
-        </div>
-      </div>
-
-      <div class="form-step" id="step-4">
-        <div class="success-wrap">
-          <svg class="success-icon" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-          <h2 class="success-title" id="success-title-text">Félicitations !</h2>
-          <div id="score-display-container"></div>
-          <p class="success-msg" id="success-msg-text">Votre participation est validée. Nous vous contacterons sur WhatsApp si vous êtes tiré(e) au sort !</p>
-          <div class="success-card" id="success-card"></div>
-          <a href="index.html" class="btn btn-outline" style="text-decoration:none">Retour à la boutique</a>
-        </div>
-      </div>
-
+    <div class="section-head">
+      <div class="section-eyebrow" data-i18n="entryEyebrow">Inscription Officielle</div>
+      <h2 class="section-title" data-i18n="entryTitle">Déposer votre <em>Participation</em></h2>
     </div>
+
+    <div class="form-card" id="closed-notice-card" style="display:none;text-align:center">
+      <h3 style="font-family:var(--font-display);font-size:28px;margin-bottom:8px" id="closed-title">Participations clôturées</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:20px" id="closed-message"></p>
+      <a href="#winners-section" class="btn btn-outline" data-i18n="btnCheckResults">Consulter les résultats</a>
+    </div>
+
+    <div class="form-card" id="participation-card">
+      <div id="entry-error" class="alert error hidden" role="alert"></div>
+
+      <!-- STEP 1: DETAILS -->
+      <div class="form-step active" id="step-1">
+        <h3 style="font-family:var(--font-display);font-size:26px;font-weight:400;margin-bottom:6px" data-i18n="step1Title">Vos coordonnées</h3>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:20px" data-i18n="step1Sub">Participation gratuite et sans obligation d’achat. Une inscription par participant.</p>
+        <form id="entry-form" onsubmit="event.preventDefault();handleStep1Next();">
+          <div class="form-group">
+            <label class="form-label" for="f-name" data-i18n="labelFullName">Nom complet *</label>
+            <input class="form-input" id="f-name" type="text" placeholder="Ex : Marie Claire" autocomplete="name" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="f-phone" data-i18n="labelWhatsapp">Téléphone WhatsApp *</label>
+              <input class="form-input" id="f-phone" type="tel" placeholder="+237 6XX XXX XXX" autocomplete="tel" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="f-city" data-i18n="labelCity">Ville *</label>
+              <input class="form-input" id="f-city" type="text" placeholder="Douala" autocomplete="address-level2" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="f-email" data-i18n="labelEmailOpt">Adresse e-mail (optionnelle)</label>
+            <input class="form-input" id="f-email" type="email" placeholder="vous@exemple.com" autocomplete="email">
+          </div>
+          <label class="form-check">
+            <input type="checkbox" id="f-consent">
+            <span data-i18n="consentLabel">Je certifie être âgé(e) de 18 ans ou plus et j’accepte le règlement officiel du jeu concours.</span>
+          </label>
+          <button type="submit" class="btn btn-primary btn-full" id="step1-btn" data-i18n="btnContinue">Continuer</button>
+        </form>
+      </div>
+
+      <!-- STEP 2: QUIZ (IF REQUIRED) -->
+      <div class="form-step" id="step-2">
+        <div class="quiz-bar"><div class="quiz-bar-fill" id="quiz-fill" style="width:0%"></div></div>
+        <div style="font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:6px" id="quiz-q-num"></div>
+        <h3 style="font-family:var(--font-display);font-size:24px;font-weight:400;line-height:1.25" id="quiz-question"></h3>
+        <div class="quiz-options" id="quiz-options"></div>
+        <div style="display:flex;justify-content:space-between;gap:10px">
+          <button type="button" class="btn btn-outline" id="quiz-prev" onclick="quizPrev()" data-i18n="btnBack">Retour</button>
+          <button type="button" class="btn btn-primary" id="quiz-next" onclick="quizNext()" disabled data-i18n="btnNext">Suivant</button>
+        </div>
+      </div>
+
+      <!-- STEP 3: SHARE (ONLY IF ADMIN REQUIRES IT) -->
+      <div class="form-step" id="step-3">
+        <h3 style="font-family:var(--font-display);font-size:26px;font-weight:400;margin-bottom:6px" data-i18n="shareTitle">Partage de l’édition</h3>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:20px" data-i18n="shareDesc">Partagez l’invitation sur WhatsApp puis confirmez votre inscription ci-dessous.</p>
+        <div style="display:grid;gap:12px">
+          <button type="button" class="btn btn-outline btn-full" onclick="openWhatsAppShare()" data-i18n="btnShareWhatsapp">Ouvrir le partage WhatsApp</button>
+          <button type="button" class="btn btn-primary btn-full" id="step3-submit-btn" onclick="submitParticipationToBackend()" data-i18n="btnValidateEntry">Valider ma participation</button>
+        </div>
+      </div>
+
+      <!-- STEP 4: SERVER-CONFIRMED RECEIPT -->
+      <div class="form-step" id="step-4">
+        <div style="text-align:center">
+          <div style="font-size:10px;letter-spacing:.24em;text-transform:uppercase;color:var(--success);margin-bottom:8px" data-i18n="receiptVerifiedTag">Enregistrement confirmé</div>
+          <h3 style="font-family:var(--font-display);font-size:32px;font-weight:400;color:var(--gold);margin-bottom:10px" id="success-title-text">Participation enregistrée</h3>
+          <p style="font-size:13px;color:var(--muted);max-width:460px;margin:0 auto" id="success-msg-text"></p>
+          <div class="receipt-box" id="receipt-details"></div>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-outline" onclick="openWhatsAppShare()" data-i18n="btnShareOptional">Partager le concours</button>
+            <a href="index.html" class="btn btn-primary" data-i18n="btnBackShop">Retour à la boutique</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- RESULTS & WINNERS -->
+<section class="section" id="winners-section" style="background:var(--obsidian);border-bottom:none">
+  <div class="container">
+    <div class="section-head">
+      <div class="section-eyebrow" data-i18n="resultsEyebrow">Palmarès Officiel</div>
+      <h2 class="section-title" data-i18n="resultsTitle">Résultats & <em>Lauréats</em></h2>
+      <p class="section-sub" id="results-subtitle"></p>
+    </div>
+    <div id="winners-container"></div>
   </div>
 </section>
 
 <footer class="footer">
   <div class="container">
-    <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:4px">L'EMPREINTE D'EMIL</div>
-    <div>© 2026 · Douala, Cameroun · Jeu concours gratuit sans obligation d'achat</div>
-    <div class="footer-slogan">Signez votre passage, imposez votre style</div>
+    <div class="footer-brand">L'EMPREINTE D'EMIL</div>
+    <div>Douala, Cameroun · Jeu concours officiel sans obligation d’achat</div>
+    <div class="footer-links">
+      <a href="index.html" data-i18n="navShop">Boutique</a>
+      <a href="mon-compte.html" data-i18n="navAccount">Mon Compte</a>
+      <a href="concours.html" data-i18n="navConcours">Concours</a>
+    </div>
   </div>
 </footer>
 
-<div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
@@ -295,21 +518,408 @@ function emilApiUrl(path) {
   const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
   return (EMIL_API_BASE || '') + p;
 }
-const RTDB_URL = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
-const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: RTDB_URL, projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
-let db = null;
-function tryInitConcoursFirebase() {
-  if (db) return db;
-  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
-  if (!key || typeof firebase === 'undefined') return null;
-  FIREBASE_CONFIG.apiKey = key;
-  try {
-    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
-  } catch (e) { console.error(e); }
-  return db;
+
+const I18N = {
+  fr: {
+    navShop: 'Boutique', navAccount: 'Mon Compte', navConcours: 'Concours',
+    cdDays: 'Jours', cdHours: 'Heures', cdMins: 'Minutes', cdSecs: 'Secondes',
+    heroCta: 'Participer maintenant', heroSeePrizes: 'Découvrir les lots',
+    lotsEyebrow: 'Dotations de la Maison', lotsTitle: 'Lots à Remporter', lotsSub: 'Une sélection exclusive orchestrée par L’Empreinte D’Emil.',
+    rulesEyebrow: 'Transparence & Équité', rulesTitle: 'Règlement & Déroulement',
+    rule1Title: 'Conditions d’accès', rule2Title: 'Parcours', rule3Title: 'Clôture', rule4Title: 'Désignation',
+    entryEyebrow: 'Inscription Officielle', entryTitle: 'Déposer votre Participation',
+    btnCheckResults: 'Consulter les résultats',
+    step1Title: 'Vos coordonnées', step1Sub: 'Participation gratuite et sans obligation d’achat.',
+    labelFullName: 'Nom complet *', labelWhatsapp: 'Téléphone WhatsApp *', labelCity: 'Ville *', labelEmailOpt: 'Adresse e-mail (optionnelle)',
+    consentLabel: 'Je certifie être âgé(e) de 18 ans ou plus et j’accepte le règlement officiel du jeu concours.',
+    btnContinue: 'Continuer', btnBack: 'Retour', btnNext: 'Suivant',
+    shareTitle: 'Partage de l’édition', shareDesc: 'Partagez l’invitation sur WhatsApp puis confirmez votre inscription ci-dessous.',
+    btnShareWhatsapp: 'Ouvrir le partage WhatsApp', btnValidateEntry: 'Valider ma participation',
+    receiptVerifiedTag: 'Enregistrement confirmé', btnShareOptional: 'Partager le concours', btnBackShop: 'Retour à la boutique',
+    resultsEyebrow: 'Palmarès Officiel', resultsTitle: 'Résultats & Lauréats',
+    statusOpen: 'Inscriptions ouvertes', statusUpcoming: 'Ouverture prochaine', statusClosed: 'Inscriptions closes',
+    statusResults: 'Résultats publiés', statusDraft: 'Campagne en préparation'
+  },
+  en: {
+    navShop: 'Boutique', navAccount: 'My Account', navConcours: 'Contest',
+    cdDays: 'Days', cdHours: 'Hours', cdMins: 'Minutes', cdSecs: 'Seconds',
+    heroCta: 'Enter now', heroSeePrizes: 'Discover prizes',
+    lotsEyebrow: 'Maison Curated Prizes', lotsTitle: 'Prizes to Win', lotsSub: 'An exclusive curation selected by L’Empreinte D’Emil.',
+    rulesEyebrow: 'Transparency & Fairness', rulesTitle: 'Rules & Timeline',
+    rule1Title: 'Eligibility', rule2Title: 'How to Enter', rule3Title: 'Closing Date', rule4Title: 'Winner Selection',
+    entryEyebrow: 'Official Entry', entryTitle: 'Submit your Entry',
+    btnCheckResults: 'View results',
+    step1Title: 'Your details', step1Sub: 'Complimentary entry with no purchase required.',
+    labelFullName: 'Full name *', labelWhatsapp: 'WhatsApp phone *', labelCity: 'City *', labelEmailOpt: 'Email address (optional)',
+    consentLabel: 'I confirm I am 18 years or older and accept the official contest rules.',
+    btnContinue: 'Continue', btnBack: 'Back', btnNext: 'Next',
+    shareTitle: 'Share this Edition', shareDesc: 'Share the invitation via WhatsApp, then submit your entry below.',
+    btnShareWhatsapp: 'Open WhatsApp Share', btnValidateEntry: 'Submit my entry',
+    receiptVerifiedTag: 'Verified Registration', btnShareOptional: 'Share contest', btnBackShop: 'Back to boutique',
+    resultsEyebrow: 'Official Results', resultsTitle: 'Results & Winners',
+    statusOpen: 'Entries open', statusUpcoming: 'Opening soon', statusClosed: 'Entries closed',
+    statusResults: 'Results published', statusDraft: 'Campaign preparing'
+  }
+};
+
+let lang = (typeof localStorage !== 'undefined' && localStorage.getItem('lemil_lang') === 'en') ? 'en' : 'fr';
+let contestData = null;
+let countdownTimer = null;
+let formData = { name: '', phone: '', city: '', email: '', consent: false };
+let quizAnswers = [];
+let currentQuizIdx = 0;
+let shareClicked = false;
+
+function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.fr[key] || key; }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(lang === 'en' ? 'en-US' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
-tryInitConcoursFirebase();
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window.__concToastT);
+  window.__concToastT = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function setLang(nextLang) {
+  lang = nextLang === 'en' ? 'en' : 'fr';
+  try { localStorage.setItem('lemil_lang', lang); } catch (_) {}
+  applyStaticI18n();
+  if (contestData) renderContestPage();
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = lang;
+  document.getElementById('lang-fr')?.classList.toggle('active', lang === 'fr');
+  document.getElementById('lang-en')?.classList.toggle('active', lang === 'en');
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    if (key) el.textContent = t(key);
+  });
+}
+
+async function loadPublicContest() {
+  try {
+    const res = await fetch(emilApiUrl('/api/concours/public'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok) {
+      contestData = data;
+      renderContestPage();
+    }
+  } catch (err) {
+    console.warn('[Concours] Erreur chargement:', err);
+  }
+}
+
+function startCountdown(targetIso) {
+  if (countdownTimer) clearInterval(countdownTimer);
+  const box = document.getElementById('c-countdown');
+  if (!targetIso) { box?.classList.add('hidden'); return; }
+  const targetMs = Date.parse(targetIso);
+  if (!Number.isFinite(targetMs)) { box?.classList.add('hidden'); return; }
+
+  const tick = () => {
+    const diff = targetMs - Date.now();
+    if (diff <= 0) {
+      document.getElementById('cd-days').textContent = '00';
+      document.getElementById('cd-hours').textContent = '00';
+      document.getElementById('cd-mins').textContent = '00';
+      document.getElementById('cd-secs').textContent = '00';
+      clearInterval(countdownTimer);
+      return;
+    }
+    const d = Math.floor(diff / 86400000);
+    const h = Math.floor((diff % 86400000) / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    const s = Math.floor((diff % 60000) / 1000);
+    document.getElementById('cd-days').textContent = String(d).padStart(2, '0');
+    document.getElementById('cd-hours').textContent = String(h).padStart(2, '0');
+    document.getElementById('cd-mins').textContent = String(m).padStart(2, '0');
+    document.getElementById('cd-secs').textContent = String(s).padStart(2, '0');
+  };
+  box?.classList.remove('hidden');
+  tick();
+  countdownTimer = setInterval(tick, 1000);
+}
+
+function renderContestPage() {
+  if (!contestData) return;
+  const { config, campaignStatus, acceptingEntries, lots, quiz, participantCount, winners } = contestData;
+
+  document.getElementById('c-eyebrow').textContent = (lang === 'en' ? config.eyebrowEN : config.eyebrowFR) || '';
+  const titleRaw = (lang === 'en' ? config.titleEN : config.titleFR) || 'Jeu Concours';
+  const parts = titleRaw.split(/\s+/);
+  if (parts.length > 1) {
+    const last = parts.pop();
+    document.getElementById('c-title').innerHTML = `${esc(parts.join(' '))} <em>${esc(last)}</em>`;
+  } else {
+    document.getElementById('c-title').textContent = titleRaw;
+  }
+  document.getElementById('c-desc').textContent = (lang === 'en' ? config.descriptionEN : config.descriptionFR) || '';
+
+  const badgeEl = document.getElementById('c-status-badge');
+  const statusMap = {
+    open: { label: t('statusOpen'), cls: 'open' },
+    upcoming: { label: t('statusUpcoming'), cls: '' },
+    closed: { label: t('statusClosed'), cls: 'closed' },
+    results_published: { label: t('statusResults'), cls: 'open' },
+    draft: { label: t('statusDraft'), cls: 'closed' }
+  };
+  const st = statusMap[campaignStatus] || statusMap.closed;
+  badgeEl.textContent = st.label;
+  badgeEl.className = `status-tag ${st.cls}`;
+
+  const countWord = lang === 'en'
+    ? (participantCount === 1 ? 'participant registered' : 'participants registered')
+    : (participantCount === 1 ? 'participant inscrit' : 'participants inscrits');
+  document.getElementById('c-participants-count').innerHTML = `<strong>${Number(participantCount || 0).toLocaleString('fr-FR')}</strong> ${esc(countWord)}`;
+
+  const targetDate = campaignStatus === 'upcoming' ? config.startDate : (campaignStatus === 'open' ? config.endDate : null);
+  startCountdown(targetDate);
+
+  document.getElementById('c-dates-row').innerHTML = `
+    <span>${esc(lang === 'en' ? 'Opening' : 'Ouverture')} : <strong style="color:var(--ivory)">${esc(fmtDateTime(config.startDate))}</strong></span>
+    <span>${esc(lang === 'en' ? 'Closing' : 'Clôture')} : <strong style="color:var(--ivory)">${esc(fmtDateTime(config.endDate))}</strong></span>
+    ${config.resultsDate ? `<span>${esc(lang === 'en' ? 'Results' : 'Résultats')} : <strong style="color:var(--gold)">${esc(fmtDateTime(config.resultsDate))}</strong></span>` : ''}
+  `;
+
+  // Hero Image
+  const frameEl = document.getElementById('c-hero-frame');
+  if (config.heroImageUrl) {
+    frameEl.innerHTML = `<img src="${esc(config.heroImageUrl)}" alt="${esc(titleRaw)}" referrerpolicy="no-referrer" onerror="this.remove()">`;
+  } else {
+    frameEl.innerHTML = `<div class="hero-frame-monogram"><div class="seal">E</div><div class="sub">L’Empreinte D’Emil · Maison</div></div>`;
+  }
+
+  // Lots
+  const lotsEl = document.getElementById('lots-grid');
+  const rankLabels = {
+    first: lang === 'en' ? '1st Prize' : '1er Prix',
+    second: lang === 'en' ? '2nd Prize' : '2e Prix',
+    third: lang === 'en' ? '3rd Prize' : '3e Prix',
+    consolation: lang === 'en' ? 'Special Prize' : 'Prix Spécial'
+  };
+  if (!lots || !lots.length) {
+    lotsEl.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:32px;border:1px solid var(--gold-dim)">${esc(lang === 'en' ? 'Prizes will be unveiled shortly.' : 'Les dotations seront dévoilées prochainement.')}</div>`;
+  } else {
+    lotsEl.innerHTML = lots.map((lot, i) => `
+      <article class="lot-card">
+        <div class="lot-media">
+          ${lot.img
+            ? `<img src="${esc(lot.img)}" alt="${esc(lang === 'en' ? lot.nameEN : lot.nameFR)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+            : `<div class="lot-fallback">L'EMPREINTE</div>`}
+          <div class="lot-rank">${esc(rankLabels[lot.rank] || `Lot ${i + 1}`)}</div>
+        </div>
+        <div class="lot-body">
+          <h3 class="lot-title">${esc(lang === 'en' ? lot.nameEN : lot.nameFR)}</h3>
+          ${lot.valueText ? `<div class="lot-value">${esc(lang === 'en' ? 'Estimated value: ' : 'Valeur indicative : ')}${esc(lot.valueText)}</div>` : ''}
+          <p class="lot-desc">${esc(lang === 'en' ? lot.descEN : lot.descFR)}</p>
+          ${(lang === 'en' ? lot.conditionEN : lot.conditionFR) ? `<div class="lot-cond">${esc(lang === 'en' ? lot.conditionEN : lot.conditionFR)}</div>` : ''}
+        </div>
+      </article>`).join('');
+  }
+
+  // Rules
+  document.getElementById('r-eligibility').textContent = (lang === 'en' ? config.eligibilityEN : config.eligibilityFR) || '';
+  const maxStr = config.allowDuplicateEntries ? Number(config.maxEntriesPerPerson || 1) : 1;
+  const quizStepTxt = (config.requireQuiz && quiz && quiz.length)
+    ? (lang === 'en' ? `Details + ${quiz.length} question quiz (max ${maxStr} entry).` : `Coordonnées + mini-quiz (${quiz.length} question(s), max ${maxStr} participation).`)
+    : (lang === 'en' ? `Direct online registration (max ${maxStr} entry).` : `Inscription directe en ligne (max ${maxStr} participation par personne).`);
+  document.getElementById('r-steps').textContent = quizStepTxt;
+  document.getElementById('r-deadline').textContent = `${lang === 'en' ? 'Open until' : 'Clôture le'} ${fmtDateTime(config.endDate)}.`;
+  document.getElementById('r-selection').textContent = `${(lang === 'en' ? config.selectionMethodEN : config.selectionMethodFR) || ''} ${(lang === 'en' ? config.resultsAnnouncementEN : config.resultsAnnouncementFR) || ''}`;
+  document.getElementById('r-summary').textContent = (lang === 'en' ? config.rulesSummaryEN : config.rulesSummaryFR) || '';
+
+  // Participation availability
+  const ctaBtn = document.getElementById('hero-cta-btn');
+  const partCard = document.getElementById('participation-card');
+  const closedCard = document.getElementById('closed-notice-card');
+  if (acceptingEntries) {
+    ctaBtn?.classList.remove('hidden');
+    partCard.style.display = 'block';
+    closedCard.style.display = 'none';
+  } else {
+    ctaBtn?.classList.add('hidden');
+    partCard.style.display = 'none';
+    closedCard.style.display = 'block';
+    document.getElementById('closed-title').textContent = st.label;
+    document.getElementById('closed-message').textContent = (lang === 'en' ? config.closedMsgEN : config.closedMsgFR) || '';
+  }
+
+  // Winners section
+  const resSub = document.getElementById('results-subtitle');
+  const winContainer = document.getElementById('winners-container');
+  if (config.resultsPublished) {
+    resSub.textContent = lang === 'en'
+      ? `Official results among ${participantCount} registered participants.`
+      : `Palmarès officiel établi parmi ${participantCount} participant(s) enregistré(s).`;
+    if (!winners || !winners.length) {
+      winContainer.innerHTML = `<div style="text-align:center;color:var(--muted);padding:24px;border:1px solid var(--gold-dim)">${esc(lang === 'en' ? 'No winners listed yet.' : 'Aucun lauréat renseigné.')}</div>`;
+    } else {
+      winContainer.innerHTML = `<div class="winners-grid">${winners.map(w => `
+        <article class="winner-card">
+          <div class="winner-rank">${esc(rankLabels[w.rank] || 'Lauréat')}</div>
+          <div class="winner-name">${esc(w.displayName)}</div>
+          <div class="winner-city">${esc(w.city)}</div>
+          <div class="winner-prize">${esc(lang === 'en' ? w.prizeNameEN : w.prizeNameFR)}</div>
+        </article>`).join('')}</div>`;
+    }
+  } else {
+    resSub.textContent = lang === 'en'
+      ? `Results will be announced on ${fmtDateTime(config.resultsDate)}. ${participantCount} entry(ies) currently registered.`
+      : `Annonce officielle prévue le ${fmtDateTime(config.resultsDate)}. Actuellement ${participantCount} participation(s) enregistrée(s).`;
+    winContainer.innerHTML = `<div style="text-align:center;padding:28px;border:1px solid var(--gold-dim);color:var(--muted);max-width:680px;margin:0 auto">${esc(lang === 'en' ? config.resultsAnnouncementEN : config.resultsAnnouncementFR)}</div>`;
+  }
+}
+
+function showEntryError(msg) {
+  const el = document.getElementById('entry-error');
+  if (!el) return;
+  if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function showStep(num) {
+  document.querySelectorAll('.form-step').forEach(el => el.classList.remove('active'));
+  document.getElementById(`step-${num}`)?.classList.add('active');
+}
+
+async function handleStep1Next() {
+  showEntryError('');
+  const name = document.getElementById('f-name').value.trim();
+  const phone = document.getElementById('f-phone').value.trim();
+  const city = document.getElementById('f-city').value.trim();
+  const email = document.getElementById('f-email').value.trim();
+  const consent = document.getElementById('f-consent').checked;
+
+  if (!name || name.length < 2) return showEntryError(lang === 'en' ? 'Please enter your full name.' : 'Veuillez entrer votre nom complet.');
+  if (!phone || phone.replace(/\D/g, '').length < 8) return showEntryError(lang === 'en' ? 'Invalid phone number.' : 'Numéro de téléphone WhatsApp invalide.');
+  if (!city || city.length < 2) return showEntryError(lang === 'en' ? 'Please enter your city.' : 'Veuillez indiquer votre ville.');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return showEntryError(lang === 'en' ? 'Invalid email address.' : 'Adresse e-mail invalide.');
+  if (!consent) return showEntryError(lang === 'en' ? 'You must accept the official rules (18+).' : 'Vous devez accepter le règlement officiel et certifier avoir 18 ans ou plus.');
+
+  formData = { name, phone, city, email, consent };
+  const quiz = contestData?.quiz || [];
+  if (contestData?.config?.requireQuiz && quiz.length > 0) {
+    quizAnswers = new Array(quiz.length).fill(null);
+    currentQuizIdx = 0;
+    showStep(2);
+    renderQuizStep();
+    return;
+  }
+  if (contestData?.config?.requireShare) {
+    showStep(3);
+    return;
+  }
+  await submitParticipationToBackend();
+}
+
+function renderQuizStep() {
+  const quiz = contestData?.quiz || [];
+  const q = quiz[currentQuizIdx];
+  if (!q) return;
+  document.getElementById('quiz-fill').style.width = `${((currentQuizIdx + 1) / quiz.length) * 100}%`;
+  document.getElementById('quiz-q-num').textContent = `Question ${currentQuizIdx + 1} / ${quiz.length}`;
+  document.getElementById('quiz-question').textContent = lang === 'en' ? q.questionEN : q.questionFR;
+  const answers = (lang === 'en' ? q.answersEN : q.answersFR) || [];
+  document.getElementById('quiz-options').innerHTML = answers.map((ans, idx) => `
+    <button type="button" class="quiz-option ${quizAnswers[currentQuizIdx] === idx ? 'selected' : ''}" onclick="selectQuizOpt(${idx})">${esc(ans)}</button>
+  `).join('');
+  document.getElementById('quiz-prev').style.visibility = currentQuizIdx === 0 ? 'hidden' : 'visible';
+  document.getElementById('quiz-next').disabled = quizAnswers[currentQuizIdx] === null;
+  document.getElementById('quiz-next').textContent = currentQuizIdx === quiz.length - 1
+    ? (contestData?.config?.requireShare ? t('btnContinue') : t('btnValidateEntry'))
+    : t('btnNext');
+}
+
+function selectQuizOpt(idx) {
+  quizAnswers[currentQuizIdx] = idx;
+  document.querySelectorAll('#quiz-options .quiz-option').forEach((b, i) => b.classList.toggle('selected', i === idx));
+  document.getElementById('quiz-next').disabled = false;
+}
+
+function quizPrev() {
+  if (currentQuizIdx > 0) {
+    currentQuizIdx -= 1;
+    renderQuizStep();
+  }
+}
+
+async function quizNext() {
+  const quiz = contestData?.quiz || [];
+  if (quizAnswers[currentQuizIdx] === null) return;
+  if (currentQuizIdx < quiz.length - 1) {
+    currentQuizIdx += 1;
+    renderQuizStep();
+    return;
+  }
+  if (contestData?.config?.requireShare) {
+    showStep(3);
+    return;
+  }
+  await submitParticipationToBackend();
+}
+
+function openWhatsAppShare() {
+  shareClicked = true;
+  const cfg = contestData?.config || {};
+  const msg = (lang === 'en' ? cfg.shareMessageEN : cfg.shareMessageFR) || 'Découvrez le Jeu Concours L’Empreinte D’Emil !';
+  const link = cfg.shareLink || window.location.href;
+  window.open('https://wa.me/?text=' + encodeURIComponent(`${msg} ${link}`), '_blank', 'noopener,noreferrer');
+}
+
+async function submitParticipationToBackend() {
+  showEntryError('');
+  const btns = [document.getElementById('step1-btn'), document.getElementById('quiz-next'), document.getElementById('step3-submit-btn')].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const res = await fetch(emilApiUrl('/api/concours/participate'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        name: formData.name,
+        phone: formData.phone,
+        city: formData.city,
+        email: formData.email,
+        consent: formData.consent,
+        quizAnswers,
+        shared: shareClicked
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.receipt) {
+      showStep(1);
+      throw new Error(data.error || (lang === 'en' ? 'Registration failed.' : 'Inscription impossible.'));
+    }
+
+    const r = data.receipt;
+    document.getElementById('success-title-text').textContent = lang === 'en' ? 'Entry Confirmed' : 'Participation confirmée';
+    document.getElementById('success-msg-text').textContent = (lang === 'en' ? r.messageEN : r.messageFR) || '';
+    document.getElementById('receipt-details').innerHTML = `
+      <div class="receipt-row"><span>${esc(lang === 'en' ? 'Reference' : 'Référence')}</span><strong style="color:var(--gold)">${esc(r.id)}</strong></div>
+      <div class="receipt-row"><span>${esc(lang === 'en' ? 'Participant' : 'Participant')}</span><span>${esc(r.name)}</span></div>
+      <div class="receipt-row"><span>${esc(lang === 'en' ? 'City' : 'Ville')}</span><span>${esc(r.city)}</span></div>
+      ${r.totalQuestions > 0 ? `<div class="receipt-row"><span>Quiz</span><strong class="tabular" style="color:var(--gold)">${Number(r.score)} / ${Number(r.totalQuestions)}</strong></div>` : ''}
+      <div class="receipt-row"><span>${esc(lang === 'en' ? 'Date' : 'Date')}</span><span>${esc(fmtDateTime(r.createdAt))}</span></div>
+    `;
+    showStep(4);
+    await loadPublicContest();
+    showToast(lang === 'en' ? 'Entry registered!' : 'Participation enregistrée avec succès');
+  } catch (err) {
+    showEntryError(err.message);
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+  }
+}
+
 (function loadConcoursFirebaseConfig() {
   if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
   try {
@@ -317,163 +927,14 @@ tryInitConcoursFirebase();
     s.src = emilApiUrl('/api/firebase-config.js');
     s.async = true;
     s.crossOrigin = 'anonymous';
-    s.onload = () => { if (tryInitConcoursFirebase()) loadConfig(); };
-    s.onerror = () => {};
     document.head.appendChild(s);
   } catch (_) {}
 })();
 
-let lots = [], quizQuestions = [], shareConfig = { link: '', message: '' }, quizSettings = { successMsg: '', failMsg: '', passScore: 3 };
-let formData = { name: '', phone: '', city: '', email: '' };
-let quizAnswers = [], currentQuizIdx = 0, selectedQuizOption = null, correctAnswersCount = 0;
-let isShared = false, lastShareClickTime = 0;
-
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function toast(msg, icon = '✦') { const t = document.getElementById('toast'); document.getElementById('toast-msg').textContent = msg; t.querySelector('.toast-icon').textContent = icon; t.classList.add('show'); clearTimeout(window.__toastT); window.__toastT = setTimeout(() => t.classList.remove('show'), 3200); }
-function showStep(n) { document.querySelectorAll('.form-step').forEach(s => s.classList.remove('active')); document.getElementById('step-' + n).classList.add('active'); document.getElementById('form-section').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-
-async function fetchRtdbJson(path) {
-  const res = await fetch(`${RTDB_URL}/${path}.json`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-  if (!res.ok) return null;
-  return await res.json().catch(() => null);
-}
-
-async function loadConfig() {
-  tryInitConcoursFirebase();
-  try {
-    let lotsVal, quizVal, shareVal, settingsVal;
-    if (db) {
-      const [lotsSnap, quizSnap, shareSnap, settingsSnap] = await Promise.all([
-        db.ref('concours/lots').once('value'), db.ref('concours/quiz').once('value'), db.ref('concours/shareConfig').once('value'), db.ref('concours/settings').once('value')
-      ]);
-      lotsVal = lotsSnap.val(); quizVal = quizSnap.val(); shareVal = shareSnap.val(); settingsVal = settingsSnap.val();
-    } else {
-      [lotsVal, quizVal, shareVal, settingsVal] = await Promise.all([
-        fetchRtdbJson('concours/lots'), fetchRtdbJson('concours/quiz'), fetchRtdbJson('concours/shareConfig'), fetchRtdbJson('concours/settings')
-      ]);
-    }
-    lots = lotsVal ? Object.values(lotsVal).filter(Boolean) : [];
-    quizQuestions = quizVal ? Object.values(quizVal).filter(Boolean) : [];
-    shareConfig = shareVal || { link: window.location.href, message: '🎉 Je participe au jeu concours L\'Empreinte D\'Emil ! Inscris-toi aussi :' };
-    if (shareConfig.link === '') shareConfig.link = window.location.origin + window.location.pathname;
-    if (settingsVal) quizSettings = { ...quizSettings, ...settingsVal };
-    renderLots(); updateParticipantCount();
-  } catch (e) { console.error(e); }
-}
-
-async function updateParticipantCount() {
-  try {
-    let count = 0;
-    if (db) {
-      const snap = await db.ref('concours/participants').once('value');
-      count = snap.val() ? Object.keys(snap.val()).length : 0;
-    } else {
-      const res = await fetch(`${RTDB_URL}/concours/participants.json?shallow=true`, { headers: { Accept: 'application/json' } });
-      if (res.ok) {
-        const val = await res.json().catch(() => null);
-        count = val && typeof val === 'object' ? Object.keys(val).length : 0;
-      }
-    }
-    const el = document.getElementById('hero-participant-count');
-    if (count > 0 && el) el.textContent = count + ' personne' + (count > 1 ? 's' : '') + ' déjà inscrite' + (count > 1 ? 's' : '');
-  } catch (e) {}
-}
-
-function renderLots() {
-  const grid = document.getElementById('lots-grid');
-  if (!lots.length) { grid.innerHTML = `<div class="lots-empty"><p>Les lots seront bientôt dévoilés.</p></div>`; return; }
-  const rankLabel = { first: '1er Prix', second: '2e Prix', third: '3e Prix', consolation: 'Consolation' };
-  const trophySvg = `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>`;
-  grid.innerHTML = lots.map((lot, i) => `
-    <div class="lot-card">
-      <div class="lot-img">${lot.img ? `<img src="${esc(lot.img)}" alt="${esc(lot.name)}" onerror="this.parentElement.innerHTML='<div class=\\'lot-img-placeholder\\'>${trophySvg}</div>'">` : `<div class="lot-img-placeholder">${trophySvg}</div>`}
-      <div class="lot-rank ${lot.rank || (i === 0 ? 'first' : i === 1 ? 'second' : 'third')}">${trophySvg} ${rankLabel[lot.rank] || ('Lot ' + (i + 1))}</div></div>
-      <div class="lot-info"><div class="lot-name">${esc(lot.name)}</div><div class="lot-desc">${esc(lot.desc || '')}</div></div>
-    </div>`).join('');
-}
-
-function goToStep2() {
-  const name = document.getElementById('f-name').value.trim(), phone = document.getElementById('f-phone').value.trim(), city = document.getElementById('f-city').value.trim(), email = document.getElementById('f-email').value.trim(), consent = document.getElementById('f-consent').checked;
-  if (!name || name.length < 2) return toast('Entrez votre nom complet', '⚠️');
-  if (!phone || phone.replace(/\D/g, '').length < 8) return toast('Numéro de téléphone invalide', '⚠️');
-  if (!city) return toast('Entrez votre ville', '⚠️');
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('Email invalide', '⚠️');
-  if (!consent) return toast('Vous devez accepter le règlement', '⚠️');
-  formData = { name, phone, city, email }; quizAnswers = []; currentQuizIdx = 0; selectedQuizOption = null; correctAnswersCount = 0;
-  if (quizQuestions.length === 0) { showStep(3); return; }
-  showStep(2); renderQuizQuestion();
-}
-
-function renderQuizQuestion() {
-  const q = quizQuestions[currentQuizIdx];
-  if (!q) return;
-  document.getElementById('quiz-fill').style.width = ((currentQuizIdx + 1) / quizQuestions.length * 100) + '%';
-  document.getElementById('quiz-q-num').textContent = 'Question ' + (currentQuizIdx + 1) + ' / ' + quizQuestions.length;
-  document.getElementById('quiz-question').textContent = q.question;
-  document.getElementById('quiz-options').innerHTML = q.answers.map((a, i) => `<button class="quiz-option ${quizAnswers[currentQuizIdx] === i ? 'selected' : ''}" onclick="selectQuizAnswer(${i})">${esc(a)}</button>`).join('');
-  selectedQuizOption = quizAnswers[currentQuizIdx] !== undefined ? quizAnswers[currentQuizIdx] : null;
-  document.getElementById('quiz-prev').style.visibility = currentQuizIdx === 0 ? 'hidden' : 'visible';
-  document.getElementById('quiz-next').disabled = selectedQuizOption === null;
-  document.getElementById('quiz-next').textContent = currentQuizIdx === quizQuestions.length - 1 ? 'Terminer ✓' : 'Suivant →';
-}
-
-function selectQuizAnswer(i) {
-  selectedQuizOption = i; quizAnswers[currentQuizIdx] = i;
-  document.querySelectorAll('.quiz-option').forEach((el, idx) => el.classList.toggle('selected', idx === i));
-  document.getElementById('quiz-next').disabled = false;
-}
-
-function quizPrev() { if (currentQuizIdx > 0) { currentQuizIdx--; renderQuizQuestion(); } }
-function quizNext() {
-  if (selectedQuizOption === null) return;
-  if (quizAnswers[currentQuizIdx] === quizQuestions[currentQuizIdx].correct) { if (!quizAnswers[currentQuizIdx].counted) { correctAnswersCount++; quizAnswers[currentQuizIdx].counted = true; } }
-  else { if (quizAnswers[currentQuizIdx].counted) { correctAnswersCount--; quizAnswers[currentQuizIdx].counted = false; } }
-  
-  if (currentQuizIdx < quizQuestions.length - 1) { currentQuizIdx++; renderQuizQuestion(); }
-  else { showStep(3); }
-}
-
-function doShare() {
-  const now = Date.now(); if (now - lastShareClickTime < 3000) return toast('Patientez un instant', '⏳'); lastShareClickTime = now;
-  const msg = shareConfig.message || '🎉 Participe au jeu concours L\'Empreinte D\'Emil !';
-  const fullText = msg + ' ' + (shareConfig.link || window.location.href);
-  window.open('https://wa.me/?text=' + encodeURIComponent(fullText), '_blank');
-}
-
-function confirmShare() {
-  const btn = document.getElementById('share-confirm-btn');
-  btn.disabled = true; btn.textContent = '✓ Validé';
-  isShared = true;
-  document.getElementById('progress-fill').style.width = '100%';
-  document.getElementById('progress-pct').textContent = '100%';
-  setTimeout(() => finishParticipation(), 1000);
-}
-
-async function finishParticipation() {
-  const participant = { id: 'P' + Date.now() + Math.random().toString(36).slice(2, 6).toUpperCase(), ...formData, quizAnswers, score: correctAnswersCount, totalQuestions: quizQuestions.length, shares: 5, date: new Date().toISOString(), status: 'validated' };
-  if (db) { try { await db.ref('concours/participants/' + participant.id).set(participant); } catch (e) {} }
-  
-  const isSuccess = correctAnswersCount >= quizSettings.passScore;
-  document.getElementById('success-title-text').textContent = isSuccess ? 'Félicitations !' : 'Participation validée !';
-  document.getElementById('success-msg-text').textContent = isSuccess ? (quizSettings.successMsg || 'Vous êtes officiellement inscrit(e). Nous vous contacterons si vous gagnez.') : (quizSettings.failMsg || 'Merci pour votre participation. Tentez votre chance la prochaine fois !');
-  
-  if (quizQuestions.length > 0) {
-    document.getElementById('score-display-container').innerHTML = `
-      <div class="score-card">
-        <div class="score-num">${correctAnswersCount}<span class="score-total">/${quizQuestions.length}</span></div>
-        <div class="score-label">Votre score au quiz</div>
-      </div>`;
-  }
-
-  document.getElementById('success-card').innerHTML = `
-    <div class="success-card-title">Récapitulatif</div>
-    <div class="success-card-row"><span>Numéro</span><span>${esc(participant.id)}</span></div>
-    <div class="success-card-row"><span>Nom</span><span>${esc(participant.name)}</span></div>
-    <div class="success-card-row"><span>Partages</span><span>Confirmé (5 groupes)</span></div>`;
-  showStep(4); updateParticipantCount(); toast('Participation validée !', '🎉');
-}
-
-document.addEventListener('DOMContentLoaded', async () => { loadConfig(); });
+document.addEventListener('DOMContentLoaded', async () => {
+  applyStaticI18n();
+  await loadPublicContest();
+});
 </script>
 </body>
 </html>

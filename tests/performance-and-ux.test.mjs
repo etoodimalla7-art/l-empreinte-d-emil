@@ -201,10 +201,10 @@ async function withIsolatedServer(options = {}, fn) {
   }
 }
 
-test('P1. Index.html non-blocking head, immediate pre-rendered promo banner, GPU CSS & splash decoupling checks', async () => {
+test('P1. Index.html non-blocking head, immediate Hero promo card + circular counter, GPU CSS & splash decoupling checks', async () => {
   const html = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
 
-  // 1) External SDK scripts in <head> must all be deferred so body/banner parses immediately
+  // 1) External SDK scripts in <head> must all be deferred so body/hero parses immediately
   const headHtml = extractBetween(html, '<head>', '</head>', '<head>');
   const externalScripts = [...headHtml.matchAll(/<script\b([^>]*\bsrc="[^"]+"[^>]*)>/gi)];
   assert.ok(externalScripts.length >= 5, 'Expected Firebase/Supabase/NotchPay/OneSignal SDK scripts in <head>');
@@ -212,18 +212,26 @@ test('P1. Index.html non-blocking head, immediate pre-rendered promo banner, GPU
     assert.match(match[1], /\bdefer\b/i, `External <head> script must have defer: <script ${match[1]}>`);
   }
 
-  // 2) Initial HTML activates banner & positions splash below 30px banner so promo banner is visible at 0 ms
-  assert.match(html, /<body\s+class="free-delivery-banner-active">/, '<body> should opt into free-delivery-banner-active immediately');
-  assert.match(html, /<div\s+id="free-delivery-banner"\s+class="is-active"/, '#free-delivery-banner must render active on initial HTML');
-  assert.match(html, /#luxe-splash\s*\{[\s\S]*?top:\s*var\(--promo-ribbon-h,\s*30px\)/, '#luxe-splash must leave the 30px promo ribbon uncovered');
+  // 2) Old scrolling top marquee banner is completely removed from DOM & CSS; #luxe-splash covers top: 0
+  assert.equal(html.includes('id="free-delivery-banner"'), false, 'Old top scrolling #free-delivery-banner must be removed');
+  assert.equal(html.includes('@keyframes emilMarquee'), false, 'Old marquee animation CSS must be removed');
+  assert.match(html, /#luxe-splash\s*\{[\s\S]*?top:\s*0;/, '#luxe-splash must align at top: 0');
   assert.match(html, /__LUXE_SPLASH_ANIMATION_MS__\s*=\s*450\b/, 'Splash min animation window should be <= 450ms');
   assert.match(html, /setTimeout\(\(\)\s*=>\s*\{\s*if\s*\(typeof window\.closeLuxeSplash === 'function'\)\s*window\.closeLuxeSplash\(\);\s*\},\s*1500\)/, 'Splash safety fallback should be 1500ms');
 
-  // 3) GPU-composited marquee + containment + mobile rules
-  assert.match(html, /#free-delivery-banner\{[^}]*contain:\s*layout style paint/, 'Banner CSS should isolate layout/paint');
-  assert.match(html, /\.fdb-track\{[^}]*transform:\s*translate3d\(0,0,0\)/, 'Banner track should use translate3d GPU layer');
-  assert.match(html, /@keyframes emilMarquee\{0%\{transform:translate3d\(0,0,0\)\}100%\{transform:translate3d\(-50%,0,0\)\}\}/, 'Marquee animation must use translate3d');
-  assert.match(html, /@media\(max-width:600px\)\{\s*\.fdb-copy\{/, 'Mobile banner breakpoint rules must exist');
+  // 3) Luxury Hero promo card + circular counter exist inside #hero above hero-eyebrow with responsive breakpoints
+  const heroHtml = extractBetween(html, '<section id="hero">', '</section>', '#hero');
+  assert.match(heroHtml, /id="hero-promo-card"/, 'Hero must render #hero-promo-card');
+  assert.match(heroHtml, /id="hero-promo-counter"/, 'Hero promo card must include circular counter #hero-promo-counter');
+  assert.match(heroHtml, /id="hero-promo-count">—<\/span>/, 'Circular counter must not hardcode a fake slot count before backend hydration');
+  assert.match(heroHtml, /OFFRE SPÉCIALE/, 'Hero promo card must display OFFRE SPÉCIALE');
+  assert.match(heroHtml, /LIVRAISON GRATUITE/, 'Hero promo card must display LIVRAISON GRATUITE');
+  assert.match(heroHtml, /Jusqu'au 2 janvier 2027/, 'Hero promo card must display deadline 2 janvier 2027');
+  assert.match(heroHtml, /Réservée aux 10 premières commandes confirmées\./, 'Hero promo card must display confirmed orders condition');
+  assert.match(heroHtml, /PLACES RESTANTES/, 'Circular counter must display PLACES RESTANTES label');
+  assert.ok(heroHtml.indexOf('id="hero-promo-card"') < heroHtml.indexOf('class="hero-eyebrow"'), 'Promo card must sit above Hero eyebrow/title');
+  assert.match(html, /\.hero-promo-card\{[^}]*contain:\s*layout style paint/, 'Hero promo card should isolate layout/paint');
+  assert.match(html, /@media\(max-width:768px\)\{[\s\S]*?#hero\{margin-top:64px/, 'Mobile breakpoint must align #hero directly beneath mobile navbar');
 
   // 4) Startup guard decouples splash close from remote Firebase/Supabase network reads
   assert.match(html, /mark\('products'\);\s*mark\('images'\);\s*[\r\n\s]*\/\/\s*2\) Load Firebase \+ Supabase in the background/, 'criticalStartup must mark local products/images ready before background network catalogue sync');
@@ -234,15 +242,15 @@ test('P1. Index.html non-blocking head, immediate pre-rendered promo banner, GPU
   assert.equal(onCityChangeBlock.includes('fetch('), false, 'onCityChange must not issue fetch calls');
 });
 
-test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase offline & 600ms slow backend', async () => {
+test('P2. Hero promo card & circular counter reflect real backend confirmedRemaining, ignore unconfirmed holds, handle sold_out & deadline', async () => {
   const html = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
 
-  const navHtml = extractBetween(html, '<div id="free-delivery-banner"', '</nav>', 'nav');
-  const earlyBannerBlock = extractBetween(
-    navHtml,
+  const heroHtml = extractBetween(html, '<section id="hero">', '</section>', '#hero');
+  const earlyPromoBlock = extractBetween(
+    heroHtml,
     '<script>',
     '</script>',
-    'inline early banner bootstrap'
+    'inline hero promo bootstrap'
   ).replace(/^<script>/, '');
   const promoFuncsBlock = extractBetween(
     html,
@@ -251,33 +259,49 @@ test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase of
     'promo functions'
   );
 
-  const bannerEl = createMockElement('div', 'free-delivery-banner');
-  bannerEl.className = 'is-active';
-  const txtEl = createMockElement('span', 'free-delivery-banner-text');
-  txtEl.innerHTML = 'LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU\'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN';
-  const dupEl = createMockElement('span', 'free-delivery-banner-text-dup');
-  dupEl.innerHTML = txtEl.innerHTML;
+  const cardEl = createMockElement('div', 'hero-promo-card');
+  cardEl.className = 'hero-promo-card is-active';
+  const kickerEl = createMockElement('div', 'hero-promo-kicker');
+  const titleEl = createMockElement('div', 'hero-promo-headline');
+  titleEl.textContent = 'LIVRAISON GRATUITE';
+  const deadlineEl = createMockElement('div', 'hero-promo-deadline');
+  deadlineEl.textContent = "Jusqu'au 2 janvier 2027";
+  const noteEl = createMockElement('div', 'hero-promo-note');
+  noteEl.textContent = 'Réservée aux 10 premières commandes confirmées.';
+  const counterEl = createMockElement('div', 'hero-promo-counter');
+  const countEl = createMockElement('span', 'hero-promo-count');
+  countEl.textContent = '—';
+  const labelEl = createMockElement('div', 'hero-promo-counter-label');
+  labelEl.textContent = 'PLACES RESTANTES';
+  const ringEl = createMockElement('circle', 'hero-promo-ring-progress');
   const cartDrawerEl = createMockElement('div', 'cart-drawer');
   const checkoutModalEl = createMockElement('div', 'checkout-modal');
 
-  const { document, body } = createMockDocument({
-    'free-delivery-banner': bannerEl,
-    'free-delivery-banner-text': txtEl,
-    'free-delivery-banner-text-dup': dupEl,
+  const { document } = createMockDocument({
+    'hero-promo-card': cardEl,
+    'hero-promo-kicker': kickerEl,
+    'hero-promo-headline': titleEl,
+    'hero-promo-deadline': deadlineEl,
+    'hero-promo-note': noteEl,
+    'hero-promo-counter': counterEl,
+    'hero-promo-count': countEl,
+    'hero-promo-counter-label': labelEl,
+    'hero-promo-ring-progress': ringEl,
     'cart-drawer': cartDrawerEl,
     'checkout-modal': checkoutModalEl
   });
-  body.className = 'free-delivery-banner-active';
 
   let fetchCount = 0;
+  // Unconfirmed reservations (reservedCount: 3) MUST NOT decrease confirmedRemaining (stays 10)
   let delayedResponse = {
     ok: true,
     enabled: true,
     status: 'active',
     maxSlots: 10,
-    confirmedCount: 3,
-    reservedCount: 0,
+    confirmedCount: 0,
+    reservedCount: 3,
     remainingSlots: 7,
+    confirmedRemaining: 10,
     eligibleNow: true,
     deadlineAt: '2027-01-02T23:59:59+01:00'
   };
@@ -296,7 +320,7 @@ test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase of
     renderCart: () => {},
     fetch: async () => {
       fetchCount++;
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 80));
       return {
         ok: true,
         async json() {
@@ -311,27 +335,45 @@ test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase of
   vm.createContext(sandbox);
 
   const t0 = performance.now();
-  vm.runInContext(earlyBannerBlock, sandbox);
+  vm.runInContext(earlyPromoBlock, sandbox);
   const bootstrapMs = performance.now() - t0;
 
-  // Immediately visible BEFORE slow backend responds and with Firebase/Supabase unavailable
-  assert.ok(bootstrapMs < 25, `Inline banner bootstrap should finish nearly instantaneously, took ${bootstrapMs.toFixed(3)}ms`);
-  assert.equal(bannerEl.classList.contains('is-active'), true);
-  assert.equal(body.classList.contains('free-delivery-banner-active'), true);
-  assert.match(txtEl.innerHTML, /LIVRAISON OFFERTE/);
+  // Before slow backend responds: card renders immediately with loading dash (never hardcoded 10)
+  assert.ok(bootstrapMs < 25, `Inline promo bootstrap should finish nearly instantaneously, took ${bootstrapMs.toFixed(3)}ms`);
+  assert.equal(cardEl.classList.contains('is-active'), true);
+  assert.equal(countEl.textContent, '—');
   assert.equal(fetchCount, 1, 'Early bootstrap kicks off background status fetch');
 
-  // Evaluate main promo functions and verify slow fetch updates remaining slots when settled
+  // Pending reservations only (confirmedCount: 0, reservedCount: 3) -> counter remains 10
   vm.runInContext(promoFuncsBlock, sandbox);
   await sandbox.__emilEarlyPromoFetch;
-  assert.match(txtEl.innerHTML, /PLUS QUE 7 PLACES DISPONIBLES/);
-  assert.equal(bannerEl.classList.contains('is-active'), true);
+  assert.equal(countEl.textContent, '10', 'Unconfirmed pending reservations must not reduce confirmedRemaining counter');
+  assert.equal(titleEl.textContent, 'LIVRAISON GRATUITE');
+  assert.equal(cardEl.classList.contains('is-active'), true);
 
   // Calling refreshFreeDeliveryPromo within 2000ms reuses __emilEarlyPromoFetch (0 extra fetch!)
   await sandbox.refreshFreeDeliveryPromo(false);
   assert.equal(fetchCount, 1, 'refreshFreeDeliveryPromo must reuse in-flight/recent early fetch');
 
-  // Forced refresh when campaign reaches sold_out updates banner cleanly to .is-ended
+  // Confirmed order reduces confirmedRemaining (e.g. 3 confirmed -> 7 remaining)
+  delayedResponse = {
+    ok: true,
+    enabled: true,
+    status: 'active',
+    maxSlots: 10,
+    confirmedCount: 3,
+    reservedCount: 1,
+    remainingSlots: 6,
+    confirmedRemaining: 7,
+    eligibleNow: true,
+    deadlineAt: '2027-01-02T23:59:59+01:00'
+  };
+  await sandbox.refreshFreeDeliveryPromo(true);
+  assert.equal(countEl.textContent, '7');
+  assert.equal(titleEl.textContent, 'LIVRAISON GRATUITE');
+  assert.equal(cardEl.classList.contains('is-active'), true);
+
+  // When 10 confirmed orders reached -> 0 and OFFRE TERMINÉE
   delayedResponse = {
     ok: true,
     enabled: true,
@@ -340,13 +382,33 @@ test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase of
     confirmedCount: 10,
     reservedCount: 0,
     remainingSlots: 0,
+    confirmedRemaining: 0,
     eligibleNow: false,
     deadlineAt: '2027-01-02T23:59:59+01:00'
   };
   await sandbox.refreshFreeDeliveryPromo(true);
-  assert.equal(bannerEl.classList.contains('is-ended'), true);
-  assert.equal(bannerEl.classList.contains('is-active'), false);
-  assert.match(txtEl.textContent, /OFFRE LIVRAISON OFFERTE TERMINÉE/);
+  assert.equal(countEl.textContent, '0');
+  assert.equal(cardEl.classList.contains('is-ended'), true);
+  assert.equal(cardEl.classList.contains('is-active'), false);
+  assert.equal(titleEl.textContent, 'OFFRE TERMINÉE');
+
+  // Deadline expired even if confirmedCount < 10 -> must show 0 and OFFRE TERMINÉE (never fake availability)
+  delayedResponse = {
+    ok: true,
+    enabled: true,
+    status: 'expired',
+    maxSlots: 10,
+    confirmedCount: 4,
+    reservedCount: 0,
+    remainingSlots: 6,
+    confirmedRemaining: 6,
+    eligibleNow: false,
+    deadlineAt: '2020-01-01T00:00:00Z'
+  };
+  await sandbox.refreshFreeDeliveryPromo(true);
+  assert.equal(countEl.textContent, '0');
+  assert.equal(cardEl.classList.contains('is-ended'), true);
+  assert.equal(titleEl.textContent, 'OFFRE TERMINÉE');
 
   // English UI check while active
   sandbox.lang = 'en';
@@ -358,11 +420,14 @@ test('P2. Instant promo banner rendering (< 5 ms) even with Firebase/Supabase of
     confirmedCount: 1,
     reservedCount: 0,
     remainingSlots: 9,
+    confirmedRemaining: 9,
     eligibleNow: true,
     deadlineAt: '2027-01-02T23:59:59+01:00'
   };
   sandbox.updateFreeDeliveryBanner();
-  assert.match(txtEl.innerHTML, /FREE DELIVERY.*ONLY 9 SLOTS LEFT/);
+  assert.equal(countEl.textContent, '9');
+  assert.equal(titleEl.textContent, 'FREE DELIVERY');
+  assert.equal(labelEl.textContent, 'SLOTS LEFT');
 });
 
 test('P3. Instant client-side delivery fee & total update across Douala Zones A-E + Cameroon cities with 0 network waits & stale-response safety', async () => {
@@ -388,7 +453,7 @@ test('P3. Instant client-side delivery fee & total update across Douala Zones A-
     'quartier-label', 'c-city', 'quartier-group', 'c-quartier', 'quartier-info',
     'c-name', 'c-phone', 'c-address', 'promo-code',
     'co-subtotal', 'co-delivery', 'co-delivery-original', 'co-delivery-promo-note', 'co-total',
-    'free-delivery-banner', 'free-delivery-banner-text', 'free-delivery-banner-text-dup'
+    'hero-promo-card', 'hero-promo-headline', 'hero-promo-count'
   ];
   const elements = Object.fromEntries(ids.map((id) => {
     const tag = (id === 'c-city' || id === 'c-quartier') ? 'select' : (id === 'c-name' || id === 'c-phone' || id === 'c-address' || id === 'promo-code') ? 'input' : 'div';

@@ -43,7 +43,6 @@
 // Configuration Supabase : renseigner ces valeurs sans modifier Firebase.
 const SUPABASE_URL = "https://qlddwmimgmrqnsfqrftd.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsZGR3bWltZ21ycW5zZnFyZnRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NjExNDEsImV4cCI6MjEwNTEzNzE0MX0.wpE5jA-ssMkenHoQDp_eFB3tKFiV8WIv3jqn_USQfZo";
-const ADMIN_EMAIL = "admin@lempreintedemil.com";
 let supabaseClient = null;
 function initSupabaseClient() {
   if (supabaseClient) return supabaseClient;
@@ -156,7 +155,7 @@ function esc(str) {
 	/* LUXE SPLASH SCREEN */
 	#luxe-splash {
 	  position: fixed;
-	  top: var(--promo-ribbon-h, 30px);
+	  top: 0;
 	  left: 0;
 	  right: 0;
 	  bottom: 0;
@@ -272,30 +271,8 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 ::-webkit-scrollbar-track{background:var(--dark)}
 ::-webkit-scrollbar-thumb{background:var(--gold-dark);border-radius:2px}
 
-/* PROMO RIBBON + NAV */
+/* NAV */
 :root{--promo-ribbon-h:0px}
-body.free-delivery-banner-active{--promo-ribbon-h:30px}
-#free-delivery-banner{display:none;height:30px;background:linear-gradient(90deg,#090909 0%,#14110A 50%,#090909 100%);border-bottom:1px solid rgba(201,168,76,.28);color:var(--gold-light);overflow:hidden;position:relative;align-items:center;contain:layout style paint}
-#free-delivery-banner.is-active{display:flex}
-#free-delivery-banner.is-ended{display:flex;background:#100E0C;border-bottom-color:rgba(201,168,76,.16);color:var(--muted);justify-content:center;padding:0 12px}
-#free-delivery-banner.is-ended .fdb-track{animation:none!important;width:100%;justify-content:center}
-#free-delivery-banner.is-ended .fdb-copy-dup{display:none!important}
-#free-delivery-banner.is-ended .fdb-copy{padding-right:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.fdb-track{display:flex;width:max-content;align-items:center;will-change:transform;backface-visibility:hidden;transform:translate3d(0,0,0);animation:emilMarquee 26s linear infinite}
-#free-delivery-banner:hover .fdb-track,#free-delivery-banner:focus-within .fdb-track{animation-play-state:paused}
-.fdb-copy{display:inline-flex;align-items:center;gap:14px;padding-right:42px;font-family:var(--font-body);font-size:10.5px;font-weight:500;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap;color:var(--gold-light);font-variant-numeric:tabular-nums}
-.fdb-diamond{color:var(--gold);font-size:9px;opacity:.9}
-@keyframes emilMarquee{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(-50%,0,0)}}
-@media(max-width:600px){
-  .fdb-copy{font-size:9.5px;letter-spacing:.12em;gap:10px;padding-right:28px}
-  .fdb-track{animation-duration:22s}
-}
-@media (prefers-reduced-motion:reduce){
-  #free-delivery-banner{justify-content:center;padding:0 12px}
-  .fdb-track{animation:none!important;width:100%;justify-content:center}
-  .fdb-copy-dup{display:none!important}
-  .fdb-copy{padding-right:0;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-size:10px;letter-spacing:.12em}
-}
 #navbar{position:fixed;top:0;left:0;right:0;z-index:1000;background:rgba(10,10,10,0.96);backdrop-filter:blur(20px);border-bottom:1px solid rgba(201,168,76,0.15)}
 .nav-inner{max-width:1400px;margin:0 auto;padding:0 16px;height:64px;display:flex;align-items:center;gap:12px}
 .nav-logo{font-family:var(--font-display);font-size:18px;font-weight:600;color:var(--gold);letter-spacing:.05em;cursor:pointer;line-height:1.1;flex-shrink:0}
@@ -319,16 +296,69 @@ body.free-delivery-banner-active{--promo-ribbon-h:30px}
 .nav-cat-btn:hover,.nav-cat-btn.active{color:var(--gold);border-bottom-color:var(--gold)}
 
 /* HERO */
-#hero{margin-top:calc(104px + var(--promo-ribbon-h, 0px));min-height:86vh;display:flex;align-items:center;position:relative;overflow:hidden;background:linear-gradient(135deg,var(--noir) 0%,var(--dark-2) 50%,var(--dark-3) 100%)}
+#hero{margin-top:104px;min-height:86vh;display:flex;align-items:center;position:relative;overflow:hidden;background:linear-gradient(135deg,var(--noir) 0%,var(--dark-2) 50%,var(--dark-3) 100%)}
 .hero-bg{position:absolute;inset:0;z-index:2;background:radial-gradient(ellipse 80% 60% at 70% 50%,rgba(201,168,76,.08) 0%,transparent 60%),radial-gradient(ellipse 40% 40% at 20% 80%,rgba(201,168,76,.04) 0%,transparent 50%)}
 .hero-grid{position:absolute;inset:0;z-index:2;background-image:linear-gradient(rgba(201,168,76,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(201,168,76,.04) 1px,transparent 1px);background-size:60px 60px}
-.hero-content{position:relative;z-index:3;padding:60px 16px;max-width:700px}
+.hero-content{position:relative;z-index:3;padding:34px 16px 56px;max-width:720px;width:100%}
+/* HERO PROMO CARD & CIRCULAR REMAINING-SLOTS COUNTER */
+.hero-promo-card{position:relative;width:100%;max-width:620px;margin-bottom:28px;padding:20px 22px 18px;border-radius:6px;background:linear-gradient(135deg,rgba(12,11,9,.96) 0%,rgba(23,19,12,.94) 55%,rgba(11,10,8,.98) 100%);border:1px solid rgba(201,168,76,.36);box-shadow:0 18px 44px rgba(0,0,0,.55),inset 0 1px 0 rgba(232,201,122,.16);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px 20px;overflow:hidden;contain:layout style paint;transition:border-color .25s ease,box-shadow .25s ease}
+.hero-promo-card::before{content:'';position:absolute;top:0;left:24px;right:24px;height:1px;background:linear-gradient(90deg,transparent,rgba(232,201,122,.85),transparent);pointer-events:none}
+.hero-promo-card::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at 88% 22%,rgba(201,168,76,.11) 0%,transparent 54%);pointer-events:none}
+.hero-promo-card:hover{border-color:rgba(201,168,76,.58);box-shadow:0 20px 48px rgba(0,0,0,.62),0 0 28px rgba(201,168,76,.12),inset 0 1px 0 rgba(232,201,122,.24)}
+.hero-promo-card.is-ended{border-color:rgba(201,168,76,.18);background:linear-gradient(135deg,rgba(14,13,12,.94) 0%,rgba(20,18,16,.92) 100%);box-shadow:0 14px 32px rgba(0,0,0,.45)}
+.hero-promo-card.is-ended::before{opacity:.35}
+.hero-promo-main{position:relative;z-index:1;min-width:0}
+.hero-promo-kicker{display:flex;align-items:center;gap:10px;font-family:var(--font-body);font-size:10px;font-weight:600;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
+.hero-promo-kicker::before{content:'';width:22px;height:1px;background:linear-gradient(90deg,var(--gold),rgba(201,168,76,.2));flex-shrink:0}
+.hero-promo-title{font-family:var(--font-display);font-size:clamp(24px,3.8vw,34px);font-weight:400;letter-spacing:.04em;line-height:1.06;color:var(--gold-light);margin-bottom:10px;text-wrap:balance}
+.hero-promo-card.is-ended .hero-promo-title{color:var(--muted)}
+.hero-promo-divider{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.hero-promo-divider-line{width:56px;height:1px;background:linear-gradient(90deg,rgba(201,168,76,.65),transparent)}
+.hero-promo-diamond{font-size:9px;color:var(--gold);line-height:1;opacity:.85}
+.hero-promo-deadline{font-family:var(--font-body);font-size:12.5px;font-weight:500;letter-spacing:.06em;color:var(--gold-light);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.hero-promo-card.is-ended .hero-promo-deadline{color:var(--muted)}
+.hero-promo-note{font-family:var(--font-display);font-size:15px;font-style:italic;font-weight:400;color:rgba(245,240,232,.8);line-height:1.35}
+.hero-promo-card.is-ended .hero-promo-note{color:rgba(136,136,136,.9)}
+.hero-promo-counter-wrap{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:7px;flex-shrink:0;padding-top:2px}
+.hero-promo-counter{position:relative;width:84px;height:84px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#1F1A11 0%,#0B0A08 74%);border:1px solid rgba(201,168,76,.46);box-shadow:0 0 0 4px rgba(201,168,76,.07),0 10px 24px rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;transition:transform .25s ease,border-color .25s ease}
+.hero-promo-ring{position:absolute;inset:-3px;width:calc(100% + 6px);height:calc(100% + 6px);transform:rotate(-90deg);pointer-events:none}
+.hero-promo-ring-track{fill:none;stroke:rgba(201,168,76,.14);stroke-width:2}
+.hero-promo-ring-progress{fill:none;stroke:var(--gold-light);stroke-width:2;stroke-linecap:round;transition:stroke-dashoffset .45s cubic-bezier(.16,1,.3,1)}
+.hero-promo-card.is-ended .hero-promo-counter{border-color:rgba(201,168,76,.22);box-shadow:0 6px 16px rgba(0,0,0,.45)}
+.hero-promo-card.is-ended .hero-promo-ring-progress{stroke:rgba(136,136,136,.45)}
+.hero-promo-count{position:relative;z-index:1;font-family:var(--font-display);font-size:36px;font-weight:600;line-height:1;color:var(--gold-light);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.hero-promo-card.is-ended .hero-promo-count{color:var(--muted)}
+.hero-promo-counter-label{font-family:var(--font-body);font-size:9px;font-weight:600;letter-spacing:.15em;text-transform:uppercase;color:var(--gold);text-align:center;line-height:1.2;max-width:92px}
+.hero-promo-card.is-ended .hero-promo-counter-label{color:var(--muted)}
+@media(max-width:768px){
+  #hero{margin-top:64px;min-height:calc(100svh - 64px);align-items:flex-start}
+  .hero-content{padding:20px 16px 44px}
+  .hero-promo-card{margin-bottom:24px;padding:16px 15px 15px;gap:10px 14px}
+  .hero-promo-kicker{font-size:9.5px;letter-spacing:.24em;margin-bottom:6px}
+  .hero-promo-title{font-size:clamp(22px,6.2vw,28px);margin-bottom:8px}
+  .hero-promo-deadline{font-size:11.5px}
+  .hero-promo-note{font-size:13.5px}
+  .hero-promo-counter{width:74px;height:74px}
+  .hero-promo-count{font-size:31px}
+  .hero-promo-counter-label{font-size:8.5px;letter-spacing:.12em;max-width:82px}
+}
+@media(max-width:360px){
+  .hero-promo-card{padding:14px 12px;gap:8px 10px}
+  .hero-promo-counter{width:64px;height:64px}
+  .hero-promo-count{font-size:27px}
+  .hero-promo-counter-label{font-size:8px;max-width:74px}
+}
 .hero-eyebrow{font-family:var(--font-body);font-size:11px;font-weight:500;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);margin-bottom:20px;display:flex;align-items:center;gap:12px}
 .hero-eyebrow::before{content:'';display:block;width:40px;height:1px;background:var(--gold)}
 .hero-title{font-family:var(--font-display);font-size:clamp(44px,8vw,90px);font-weight:300;line-height:.95;margin-bottom:24px}
 .hero-title em{font-style:italic;color:var(--gold)}
 .hero-sub{font-size:15px;color:var(--muted);line-height:1.7;margin-bottom:40px;max-width:480px}
 .hero-actions{display:flex;gap:16px;flex-wrap:wrap}
+@media(max-width:768px){
+  .hero-eyebrow{margin-bottom:14px}
+  .hero-title{margin-bottom:16px}
+  .hero-sub{margin-bottom:26px}
+}
 .btn-primary{background:var(--gold);color:var(--noir);border:none;padding:14px 28px;font-family:var(--font-body);font-size:12px;font-weight:600;letter-spacing:.15em;text-transform:uppercase;cursor:pointer;border-radius:2px;transition:var(--transition)}
 .btn-primary:hover{background:var(--gold-light);box-shadow:var(--shadow-gold);transform:translateY(-1px)}
 .btn-outline{background:transparent;color:var(--light);border:1px solid rgba(245,240,232,.3);padding:14px 28px;font-family:var(--font-body);font-size:12px;font-weight:500;letter-spacing:.15em;text-transform:uppercase;cursor:pointer;border-radius:2px;transition:var(--transition)}
@@ -792,7 +822,8 @@ footer{background:var(--dark-2);border-top:1px solid rgba(201,168,76,.1);padding
 #flash-promo-bar .promo-close{position:absolute;right:14px;background:none;border:none;color:var(--noir);font-size:18px;cursor:pointer;font-weight:700;opacity:.7}
 #flash-promo-bar .promo-close:hover{opacity:1}
 body.promo-active #navbar{top:40px}
-body.promo-active #hero{margin-top:calc(144px + var(--promo-ribbon-h, 0px))}
+body.promo-active #hero{margin-top:144px}
+@media(max-width:768px){body.promo-active #hero{margin-top:104px}}
 
 /* ── ADMIN FREE DELIVERY PROMO PANEL ─────────────────────────── */
 .promo-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
@@ -2334,7 +2365,7 @@ img,svg,video,iframe{max-width:100%}
   });
 </script>
 </head>
-<body class="free-delivery-banner-active">
+<body>
 <!-- LUXE SPLASH SCREEN -->
 <div id="luxe-splash">
   <div class="splash-content">
@@ -2490,105 +2521,6 @@ img,svg,video,iframe{max-width:100%}
 </div>
 
 <nav id="navbar">
-  <div id="free-delivery-banner" class="is-active" role="region" aria-label="Offre livraison offerte">
-    <div class="fdb-track" id="free-delivery-banner-track">
-      <span class="fdb-copy" id="free-delivery-banner-text">LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN</span>
-      <span class="fdb-copy fdb-copy-dup" id="free-delivery-banner-text-dup" aria-hidden="true">LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN</span>
-    </div>
-  </div>
-  <script>
-    (function () {
-      'use strict';
-      var CACHE_KEY = 'lemil_free_delivery_promo_cache';
-      var DEFAULT_DEADLINE = '2027-01-02T23:59:59+01:00';
-      var banner = document.getElementById('free-delivery-banner');
-      var txtEl = document.getElementById('free-delivery-banner-text');
-      var dupEl = document.getElementById('free-delivery-banner-text-dup');
-
-      function applyEarlyPromoState(s) {
-        if (!banner || !txtEl) return;
-        var deadlineMs = Date.parse((s && s.deadlineAt) || DEFAULT_DEADLINE);
-        if (s && (s.enabled === false || s.status === 'disabled' || s.status === 'expired' || (Number.isFinite(deadlineMs) && Date.now() > deadlineMs))) {
-          banner.classList.remove('is-active', 'is-ended');
-          document.body.classList.remove('free-delivery-banner-active');
-          window.__emilLastBannerRenderKey = 'hidden';
-          return;
-        }
-        var currentLang = 'fr';
-        try { currentLang = JSON.parse(localStorage.getItem('lemil_lang') || '"fr"') || 'fr'; } catch (_) {}
-        if (s && (s.status === 'sold_out' || s.status === 'held_full')) {
-          var maxSlots = Number(s.maxSlots || 10);
-          var endedCopy = currentLang === 'en'
-            ? ('FREE DELIVERY CAMPAIGN ENDED · ALL ' + maxSlots + ' SLOTS CLAIMED · STANDARD DELIVERY RATES APPLY')
-            : ('OFFRE LIVRAISON OFFERTE TERMINÉE · LES ' + maxSlots + ' PLACES ONT ÉTÉ ATTRIBUÉES · TARIFS STANDARDS EN VIGUEUR');
-          var endedKey = 'ended|' + endedCopy;
-          if (window.__emilLastBannerRenderKey !== endedKey) {
-            txtEl.textContent = endedCopy;
-            if (dupEl) dupEl.textContent = '';
-            window.__emilLastBannerRenderKey = endedKey;
-          }
-          banner.classList.remove('is-active');
-          banner.classList.add('is-ended');
-          document.body.classList.add('free-delivery-banner-active');
-          return;
-        }
-        var maxS = Number((s && s.maxSlots) || 10);
-        var rem = s && s.remainingSlots !== undefined
-          ? Math.max(0, Number(s.remainingSlots))
-          : maxS;
-        var activeCopy = currentLang === 'en'
-          ? ('FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ' + maxS + ' CONFIRMED ORDERS · ONLY ' + rem + ' SLOT' + (rem > 1 ? 'S' : '') + ' LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON')
-          : ('LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ' + maxS + ' PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ' + rem + ' PLACE' + (rem > 1 ? 'S' : '') + ' DISPONIBLE' + (rem > 1 ? 'S' : '') + ' JUSQU\'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN');
-        var activeKey = 'active|' + activeCopy;
-        if (window.__emilLastBannerRenderKey !== activeKey) {
-          txtEl.innerHTML = activeCopy;
-          if (dupEl) dupEl.innerHTML = activeCopy;
-          window.__emilLastBannerRenderKey = activeKey;
-        }
-        banner.classList.remove('is-ended');
-        banner.classList.add('is-active');
-        document.body.classList.add('free-delivery-banner-active');
-      }
-
-      try {
-        var rawCache = localStorage.getItem(CACHE_KEY);
-        if (rawCache) {
-          var cached = JSON.parse(rawCache);
-          if (cached && cached.ok) {
-            window.__emilFreeDeliveryPromo = cached;
-            applyEarlyPromoState(cached);
-          }
-        } else if (Date.now() > Date.parse(DEFAULT_DEADLINE)) {
-          banner.classList.remove('is-active');
-          document.body.classList.remove('free-delivery-banner-active');
-        }
-      } catch (_) {}
-
-      if (typeof fetch === 'function' && typeof emilApiUrl === 'function') {
-        window.__emilPromoFetchStartedAt = Date.now();
-        window.__emilEarlyPromoFetch = fetch(emilApiUrl('/api/promo/free-delivery/status'), {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          cache: 'no-store'
-        }).then(function (res) {
-          return res.ok ? res.json() : null;
-        }).then(function (data) {
-          if (data && data.ok) {
-            window.__emilFreeDeliveryPromo = data;
-            try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (_) {}
-            if (typeof window.updateFreeDeliveryBanner === 'function') {
-              window.updateFreeDeliveryBanner();
-            } else {
-              applyEarlyPromoState(data);
-            }
-          }
-          return data;
-        }).catch(function () {
-          return window.__emilFreeDeliveryPromo || null;
-        });
-      }
-    })();
-  </script>
   <div class="nav-inner">
     <button class="nav-menu-btn" onclick="openNavDrawer()" id="nav-hamburger" aria-label="Menu">
       <span></span><span></span><span></span>
@@ -3038,6 +2970,9 @@ img,svg,video,iframe{max-width:100%}
       <div class="admin-nav-item" data-section="heatmap-admin" onclick="adminNav(this)"><span class="icon">🗺️</span> Sales Heatmap</div>
       <div class="admin-nav-item" data-section="promos-admin" onclick="adminNav(this)"><span class="icon">🔥</span> Flash Promos</div>
       <div class="admin-nav-item" data-section="gift-admin" onclick="adminNav(this)"><span class="icon">🎀</span> Option Cadeau</div>
+      <div class="admin-nav-group">Espace Client & Concours</div>
+      <div class="admin-nav-item" data-section="account-admin" onclick="adminNav(this)"><span class="icon">👤</span> Mon Compte & Clients</div>
+      <div class="admin-nav-item" data-section="concours-admin" onclick="adminNav(this)"><span class="icon">🏆</span> Jeu Concours</div>
       <div class="admin-nav-item" data-section="settings" onclick="adminNav(this)"><span class="icon">⚙️</span> Paramètres</div>
     </div>
     <div class="admin-content">
@@ -4061,6 +3996,214 @@ Action: Immediate restocking required.</textarea></div>
         </div>
       </div>
 
+      <!-- MON COMPTE & CLIENTS ADMIN -->
+      <div class="admin-section" id="admin-account-admin">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+          <div class="admin-section-title" style="margin-bottom:0">Mon Compte & Clients</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="loadAdminAccountSection()">↻ Actualiser</button>
+            <button type="button" class="admin-btn admin-btn-sm" onclick="openAdminLivePreview('mon-compte.html','Aperçu public — Mon Compte')">👁 Aperçu Mon Compte</button>
+          </div>
+        </div>
+        <div class="stats-grid" id="adm-acct-kpis" style="margin-bottom:20px"></div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <h3 style="margin-bottom:12px;color:var(--gold)">Personnalisation de l'espace Mon Compte (FR / EN)</h3>
+          <div class="admin-form-grid">
+            <div>
+              <label class="admin-label">Image bannière (URL HTTPS)</label>
+              <div style="display:flex;gap:6px">
+                <input class="admin-input" id="adm-acct-banner-url" placeholder="https://...">
+                <label class="admin-btn admin-btn-ghost admin-btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAdminAsset(this,'adm-acct-banner-url','account-banner')"></label>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:18px">
+              <label style="font-size:12px"><input type="checkbox" id="adm-acct-show-dash"> Aperçu</label>
+              <label style="font-size:12px"><input type="checkbox" id="adm-acct-show-orders"> Commandes</label>
+              <label style="font-size:12px"><input type="checkbox" id="adm-acct-show-favs"> Favoris</label>
+              <label style="font-size:12px"><input type="checkbox" id="adm-acct-show-ref"> Parrainage</label>
+              <label style="font-size:12px"><input type="checkbox" id="adm-acct-show-rev"> Avis</label>
+            </div>
+            <div><label class="admin-label">Sur-titre (FR)</label><input class="admin-input" id="adm-acct-eyebrow-fr"></div>
+            <div><label class="admin-label">Sur-titre (EN)</label><input class="admin-input" id="adm-acct-eyebrow-en"></div>
+            <div><label class="admin-label">Titre principal (FR)</label><input class="admin-input" id="adm-acct-title-fr"></div>
+            <div><label class="admin-label">Titre principal (EN)</label><input class="admin-input" id="adm-acct-title-en"></div>
+            <div><label class="admin-label">Sous-titre (FR)</label><input class="admin-input" id="adm-acct-sub-fr"></div>
+            <div><label class="admin-label">Sous-titre (EN)</label><input class="admin-input" id="adm-acct-sub-en"></div>
+            <div>
+              <label class="admin-label"><input type="checkbox" id="adm-acct-notice-active"> Bandeau info client (FR)</label>
+              <input class="admin-input" id="adm-acct-notice-fr">
+            </div>
+            <div><label class="admin-label">Bandeau info client (EN)</label><input class="admin-input" id="adm-acct-notice-en"></div>
+            <div><label class="admin-label">Texte parrainage (FR)</label><input class="admin-input" id="adm-acct-welcome-fr"></div>
+            <div><label class="admin-label">Texte parrainage (EN)</label><input class="admin-input" id="adm-acct-welcome-en"></div>
+            <div><label class="admin-label">Pts Parrain / Filleul / Valeur 1000 pts</label>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+                <input class="admin-input" type="number" id="adm-acct-pts-parrain" title="Points parrain">
+                <input class="admin-input" type="number" id="adm-acct-pts-filleul" title="Points filleul">
+                <input class="admin-input" type="number" id="adm-acct-val-pts" title="FCFA pour 1000 pts">
+              </div>
+            </div>
+          </div>
+          <button type="button" class="admin-btn" style="margin-top:14px" onclick="saveAdminAccountConfig()">💾 Enregistrer la configuration Mon Compte</button>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <div class="admin-toolbar">
+            <h3>Répertoire Clients (sans données sensibles)</h3>
+            <input class="admin-search" id="adm-acct-search" placeholder="Rechercher nom, téléphone, ville..." oninput="renderAdminCustomersTable()">
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>Client</th><th>Téléphone</th><th>Ville</th><th>Commandes</th><th>Favoris & Fidélité</th><th>Activité</th></tr></thead>
+              <tbody id="adm-acct-customers-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px">
+          <div class="admin-toolbar"><h3>Statuts Commandes visibles dans Mon Compte</h3></div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>Commande</th><th>Client</th><th>Total</th><th>Statut Client</th></tr></thead>
+              <tbody id="adm-acct-orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- JEU CONCOURS ADMIN -->
+      <div class="admin-section" id="admin-concours-admin">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+          <div class="admin-section-title" style="margin-bottom:0">Jeu Concours</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="loadAdminConcoursSection()">↻ Actualiser</button>
+            <button type="button" class="admin-btn admin-btn-sm" onclick="openAdminLivePreview('concours.html','Aperçu public — Jeu Concours')">👁 Aperçu Concours</button>
+          </div>
+        </div>
+        <div class="stats-grid" id="adm-conc-kpis" style="margin-bottom:20px"></div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <h3 style="margin-bottom:12px;color:var(--gold)">Campagne, Dates, Règles & Publication</h3>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding:10px;background:var(--dark-3);border-radius:6px">
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-published"> Page publiée publiquement</label>
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-active"> Inscriptions ouvertes</label>
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-results-published"> Résultats / Gagnants publiés</label>
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-require-quiz"> Activer le Quiz</label>
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-require-share"> Partage WhatsApp requis</label>
+            <label style="font-size:12px"><input type="checkbox" id="adm-conc-allow-dup"> Autoriser multi-participations</label>
+          </div>
+          <div class="admin-form-grid">
+            <div>
+              <label class="admin-label">Image principale Hero (URL HTTPS)</label>
+              <div style="display:flex;gap:6px">
+                <input class="admin-input" id="adm-conc-hero-url" placeholder="https://...">
+                <label class="admin-btn admin-btn-ghost admin-btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAdminAsset(this,'adm-conc-hero-url','concours-hero')"></label>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <div><label class="admin-label">Max par personne</label><input class="admin-input" type="number" min="1" id="adm-conc-max-entries"></div>
+              <div><label class="admin-label">Score min quiz</label><input class="admin-input" type="number" min="0" id="adm-conc-pass-score"></div>
+            </div>
+            <div><label class="admin-label">Date d'ouverture</label><input class="admin-input" type="datetime-local" id="adm-conc-start"></div>
+            <div><label class="admin-label">Date de clôture</label><input class="admin-input" type="datetime-local" id="adm-conc-end"></div>
+            <div><label class="admin-label">Date annonce résultats</label><input class="admin-input" type="datetime-local" id="adm-conc-results-date"></div>
+            <div></div>
+            <div><label class="admin-label">Titre (FR)</label><input class="admin-input" id="adm-conc-title-fr"></div>
+            <div><label class="admin-label">Titre (EN)</label><input class="admin-input" id="adm-conc-title-en"></div>
+            <div><label class="admin-label">Description (FR)</label><textarea class="admin-textarea" rows="2" id="adm-conc-desc-fr"></textarea></div>
+            <div><label class="admin-label">Description (EN)</label><textarea class="admin-textarea" rows="2" id="adm-conc-desc-en"></textarea></div>
+            <div><label class="admin-label">Conditions d'éligibilité (FR)</label><input class="admin-input" id="adm-conc-elig-fr"></div>
+            <div><label class="admin-label">Conditions d'éligibilité (EN)</label><input class="admin-input" id="adm-conc-elig-en"></div>
+            <div><label class="admin-label">Règlement officiel résumé (FR)</label><textarea class="admin-textarea" rows="2" id="adm-conc-rules-fr"></textarea></div>
+            <div><label class="admin-label">Règlement officiel résumé (EN)</label><textarea class="admin-textarea" rows="2" id="adm-conc-rules-en"></textarea></div>
+            <div><label class="admin-label">Message confirmation (FR)</label><input class="admin-input" id="adm-conc-success-fr"></div>
+            <div><label class="admin-label">Message confirmation (EN)</label><input class="admin-input" id="adm-conc-success-en"></div>
+            <div><label class="admin-label">Message clôture (FR)</label><input class="admin-input" id="adm-conc-closed-fr"></div>
+            <div><label class="admin-label">Message clôture (EN)</label><input class="admin-input" id="adm-conc-closed-en"></div>
+          </div>
+          <button type="button" class="admin-btn" style="margin-top:14px" onclick="saveAdminConcoursConfig()">💾 Enregistrer la campagne Concours</button>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <h3 style="margin-bottom:12px;color:var(--gold)">Lots & Dotations (Ajouter / Réordonner / Masquer)</h3>
+          <div class="admin-form-grid" style="margin-bottom:12px">
+            <div><label class="admin-label">Nom du lot (FR) *</label><input class="admin-input" id="adm-lot-name-fr" placeholder="Coffret Signature Oud"></div>
+            <div><label class="admin-label">Nom du lot (EN)</label><input class="admin-input" id="adm-lot-name-en" placeholder="Signature Oud Coffret"></div>
+            <div><label class="admin-label">Description (FR)</label><input class="admin-input" id="adm-lot-desc-fr"></div>
+            <div><label class="admin-label">Description (EN)</label><input class="admin-input" id="adm-lot-desc-en"></div>
+            <div><label class="admin-label">Valeur estimative (optionnel)</label><input class="admin-input" id="adm-lot-value" placeholder="85 000 FCFA"></div>
+            <div><label class="admin-label">Rang</label><select class="admin-select" id="adm-lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Prix Spécial</option></select></div>
+            <div><label class="admin-label">Condition remise (FR)</label><input class="admin-input" id="adm-lot-cond-fr" placeholder="Remise à Douala ou expédition"></div>
+            <div>
+              <label class="admin-label">Image du lot</label>
+              <div style="display:flex;gap:6px">
+                <input class="admin-input" id="adm-lot-img-url" placeholder="https://...">
+                <label class="admin-btn admin-btn-ghost admin-btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAdminAsset(this,'adm-lot-img-url','concours-lots')"></label>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="admin-btn admin-btn-sm" style="margin-bottom:14px" onclick="adminAddConcoursLot()">➕ Ajouter ce lot</button>
+          <div id="adm-conc-lots-list"></div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <h3 style="margin-bottom:12px;color:var(--gold)">Questions du Quiz</h3>
+          <div class="admin-form-grid" style="margin-bottom:10px">
+            <div><label class="admin-label">Question (FR)</label><input class="admin-input" id="adm-quiz-q-fr" placeholder="Quelle est la ville du showroom ?"></div>
+            <div><label class="admin-label">Question (EN)</label><input class="admin-input" id="adm-quiz-q-en"></div>
+            <div><label class="admin-label">Réponses séparées par |</label><input class="admin-input" id="adm-quiz-answers" placeholder="Douala | Yaoundé | Kribi"></div>
+            <div><label class="admin-label">N° bonne réponse (1, 2...)</label><input class="admin-input" type="number" min="1" value="1" id="adm-quiz-correct"></div>
+          </div>
+          <button type="button" class="admin-btn admin-btn-sm" style="margin-bottom:12px" onclick="adminAddConcoursQuiz()">➕ Ajouter question</button>
+          <div id="adm-conc-quiz-list"></div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px;margin-bottom:20px">
+          <div class="admin-toolbar">
+            <h3>Lauréats & Publication des Résultats</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="admin-btn admin-btn-sm" onclick="adminDrawWinners(false)">🎲 Tirage aléatoire</button>
+              <button type="button" class="admin-btn admin-btn-success admin-btn-sm" onclick="adminDrawWinners(true)">🏆 Tirer & Publier</button>
+              <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="adminTogglePublishResults(false)">Masquer résultats</button>
+            </div>
+          </div>
+          <div id="adm-conc-winners-list"></div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.14);border-radius:8px;padding:18px">
+          <div class="admin-toolbar">
+            <h3>Participants Inscrits</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="admin-search" id="adm-conc-part-search" placeholder="Filtrer nom, tél, ville..." oninput="renderAdminConcoursParticipants()">
+              <select class="admin-select" id="adm-conc-part-filter" style="width:auto" onchange="renderAdminConcoursParticipants()">
+                <option value="all">Tous</option>
+                <option value="qualified">Éligibles quiz</option>
+                <option value="unqualified">Non qualifiés</option>
+              </select>
+              <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="adminExportConcoursCsv()">📥 Export CSV</button>
+            </div>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>Participant</th><th>Contact</th><th>Ville</th><th>Score</th><th>Date</th><th>Action</th></tr></thead>
+              <tbody id="adm-conc-parts-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- LIVE PREVIEW MODAL -->
+      <div id="adm-live-preview-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.85);padding:20px;align-items:center;justify-content:center">
+        <div style="width:100%;max-width:1100px;height:88vh;background:var(--dark);border:1px solid rgba(201,168,76,.35);border-radius:10px;display:flex;flex-direction:column;overflow:hidden">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid rgba(201,168,76,.2)">
+            <strong id="adm-live-preview-title" style="color:var(--gold)">Aperçu public</strong>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="closeAdminLivePreview()">✕ Fermer</button>
+          </div>
+          <iframe id="adm-live-preview-frame" title="Aperçu public" style="flex:1;width:100%;border:none;background:#0A0A0A"></iframe>
+        </div>
+      </div>
+
       <!-- SETTINGS -->
       <div class="admin-section" id="admin-settings">
         <div class="admin-section-title">Paramètres</div>
@@ -4101,6 +4244,186 @@ Action: Immediate restocking required.</textarea></div>
       <video id="hero-video-bg" autoplay muted loop playsinline preload="none" style="display:none"></video>
       <div class="hero-bg"></div><div class="hero-grid"></div>
       <div class="container hero-content">
+        <div id="hero-promo-card" class="hero-promo-card is-active" role="region" aria-label="Offre spéciale livraison gratuite">
+          <div class="hero-promo-main">
+            <div class="hero-promo-kicker" id="hero-promo-kicker">OFFRE SPÉCIALE</div>
+            <div class="hero-promo-title" id="hero-promo-headline">LIVRAISON GRATUITE</div>
+            <div class="hero-promo-divider" aria-hidden="true">
+              <span class="hero-promo-divider-line"></span>
+              <span class="hero-promo-diamond">✦</span>
+            </div>
+            <div class="hero-promo-deadline" id="hero-promo-deadline">Jusqu'au 2 janvier 2027</div>
+            <div class="hero-promo-note" id="hero-promo-note">Réservée aux 10 premières commandes confirmées.</div>
+          </div>
+          <div class="hero-promo-counter-wrap">
+            <div class="hero-promo-counter" id="hero-promo-counter" aria-live="polite" aria-busy="true">
+              <svg class="hero-promo-ring" viewBox="0 0 88 88" aria-hidden="true">
+                <circle class="hero-promo-ring-track" cx="44" cy="44" r="41"></circle>
+                <circle class="hero-promo-ring-progress" id="hero-promo-ring-progress" cx="44" cy="44" r="41" stroke-dasharray="257.61" stroke-dashoffset="257.61"></circle>
+              </svg>
+              <span class="hero-promo-count" id="hero-promo-count">—</span>
+            </div>
+            <div class="hero-promo-counter-label" id="hero-promo-counter-label">PLACES RESTANTES</div>
+          </div>
+        </div>
+        <script>
+          (function () {
+            'use strict';
+            var CACHE_KEY = 'lemil_free_delivery_promo_cache';
+            var DEFAULT_DEADLINE = '2027-01-02T23:59:59+01:00';
+            var RING_CIRCUMFERENCE = 257.61;
+
+            function readLang() {
+              try {
+                if (typeof lang !== 'undefined' && (lang === 'fr' || lang === 'en')) return lang;
+                var stored = JSON.parse(localStorage.getItem('lemil_lang') || '"fr"');
+                return stored === 'en' ? 'en' : 'fr';
+              } catch (_) {
+                return 'fr';
+              }
+            }
+
+            function applyHeroPromoPresentation(s) {
+              var card = document.getElementById('hero-promo-card');
+              var kickerEl = document.getElementById('hero-promo-kicker');
+              var titleEl = document.getElementById('hero-promo-headline');
+              var deadlineEl = document.getElementById('hero-promo-deadline');
+              var noteEl = document.getElementById('hero-promo-note');
+              var counterEl = document.getElementById('hero-promo-counter');
+              var countEl = document.getElementById('hero-promo-count');
+              var labelEl = document.getElementById('hero-promo-counter-label');
+              var ringEl = document.getElementById('hero-promo-ring-progress');
+              if (!card || !titleEl || !countEl) return;
+
+              var currentLang = readLang();
+              var maxSlots = Math.max(1, Number((s && s.maxSlots) || 10));
+              var deadlineMs = Date.parse((s && s.deadlineAt) || DEFAULT_DEADLINE);
+              var isPastDeadline = Number.isFinite(deadlineMs) && Date.now() > deadlineMs;
+              var isDisabled = Boolean(s && (s.enabled === false || s.status === 'disabled'));
+              var isExpired = Boolean((s && s.status === 'expired') || isPastDeadline);
+
+              var confirmedRemaining = null;
+              if (s && s.ok !== false) {
+                if (typeof s.confirmedRemaining === 'number' && Number.isFinite(s.confirmedRemaining)) {
+                  confirmedRemaining = Math.max(0, Math.min(maxSlots, Math.trunc(s.confirmedRemaining)));
+                } else if (typeof s.confirmedCount === 'number' && Number.isFinite(s.confirmedCount)) {
+                  confirmedRemaining = Math.max(0, Math.min(maxSlots, maxSlots - Math.trunc(s.confirmedCount)));
+                }
+              }
+
+              var isSoldOut = Boolean(
+                (s && s.status === 'sold_out') ||
+                (confirmedRemaining !== null && confirmedRemaining <= 0)
+              );
+              var isEnded = isDisabled || isExpired || isSoldOut;
+
+              var nextKicker = currentLang === 'en' ? 'SPECIAL OFFER' : 'OFFRE SPÉCIALE';
+              var nextTitle = isEnded
+                ? (currentLang === 'en' ? 'OFFER ENDED' : 'OFFRE TERMINÉE')
+                : (currentLang === 'en' ? 'FREE DELIVERY' : 'LIVRAISON GRATUITE');
+
+              var nextDeadline = currentLang === 'en' ? 'Until January 2, 2027' : 'Jusqu\'au 2 janvier 2027';
+              var nextNote = currentLang === 'en'
+                ? ('Reserved for the first ' + maxSlots + ' confirmed orders.')
+                : ('Réservée aux ' + maxSlots + ' premières commandes confirmées.');
+
+              if (isExpired) {
+                nextDeadline = currentLang === 'en' ? 'Offer closed on January 2, 2027' : 'Offre clôturée le 2 janvier 2027';
+                nextNote = currentLang === 'en' ? 'Standard delivery rates are in effect.' : 'Les tarifs de livraison standards sont en vigueur.';
+              } else if (isDisabled) {
+                nextDeadline = currentLang === 'en' ? 'Offer temporarily suspended' : 'Offre temporairement suspendue';
+                nextNote = currentLang === 'en' ? 'Standard delivery rates are in effect.' : 'Les tarifs de livraison standards sont en vigueur.';
+              } else if (isSoldOut) {
+                nextNote = currentLang === 'en'
+                  ? ('All ' + maxSlots + ' confirmed order slots have been claimed.')
+                  : ('Les ' + maxSlots + ' premières commandes confirmées ont été attribuées.');
+              }
+
+              var nextCountText = isEnded
+                ? '0'
+                : (confirmedRemaining !== null ? String(confirmedRemaining) : '—');
+              var nextCounterLabel = currentLang === 'en' ? 'SLOTS LEFT' : 'PLACES RESTANTES';
+              var ratio = isEnded
+                ? 0
+                : (confirmedRemaining !== null ? Math.max(0, Math.min(1, confirmedRemaining / maxSlots)) : 0);
+              var dashOffset = (RING_CIRCUMFERENCE * (1 - ratio)).toFixed(2);
+              var renderKey = [
+                currentLang,
+                isEnded ? 'ended' : 'active',
+                nextTitle,
+                nextDeadline,
+                nextNote,
+                nextCountText,
+                dashOffset
+              ].join('|');
+
+              if (window.__emilLastHeroPromoRenderKey !== renderKey) {
+                if (kickerEl && kickerEl.textContent !== nextKicker) kickerEl.textContent = nextKicker;
+                if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
+                if (deadlineEl && deadlineEl.textContent !== nextDeadline) deadlineEl.textContent = nextDeadline;
+                if (noteEl && noteEl.textContent !== nextNote) noteEl.textContent = nextNote;
+                if (countEl.textContent !== nextCountText) countEl.textContent = nextCountText;
+                if (labelEl && labelEl.textContent !== nextCounterLabel) labelEl.textContent = nextCounterLabel;
+                if (ringEl) ringEl.setAttribute('stroke-dashoffset', dashOffset);
+                if (counterEl) {
+                  counterEl.setAttribute('aria-busy', (!isEnded && confirmedRemaining === null) ? 'true' : 'false');
+                  counterEl.setAttribute('aria-label', nextCountText + ' ' + nextCounterLabel);
+                }
+                window.__emilLastHeroPromoRenderKey = renderKey;
+              }
+
+              card.classList.toggle('is-ended', isEnded);
+              card.classList.toggle('is-active', !isEnded);
+            }
+
+            window.__emilApplyPromoPresentation = applyHeroPromoPresentation;
+
+            try {
+              var rawCache = localStorage.getItem(CACHE_KEY);
+              if (rawCache) {
+                var cached = JSON.parse(rawCache);
+                if (cached && cached.ok) {
+                  window.__emilFreeDeliveryPromo = cached;
+                  applyHeroPromoPresentation(cached);
+                }
+              } else if (Date.now() > Date.parse(DEFAULT_DEADLINE)) {
+                applyHeroPromoPresentation({
+                  ok: true,
+                  enabled: true,
+                  status: 'expired',
+                  maxSlots: 10,
+                  confirmedCount: 0,
+                  confirmedRemaining: 0,
+                  deadlineAt: DEFAULT_DEADLINE
+                });
+              }
+            } catch (_) {}
+
+            if (typeof fetch === 'function' && typeof emilApiUrl === 'function') {
+              window.__emilPromoFetchStartedAt = Date.now();
+              window.__emilEarlyPromoFetch = fetch(emilApiUrl('/api/promo/free-delivery/status'), {
+                method: 'GET',
+                headers: { Accept: 'application/json' },
+                cache: 'no-store'
+              }).then(function (res) {
+                return res.ok ? res.json() : null;
+              }).then(function (data) {
+                if (data && data.ok) {
+                  window.__emilFreeDeliveryPromo = data;
+                  try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+                  if (typeof window.updateFreeDeliveryBanner === 'function') {
+                    window.updateFreeDeliveryBanner();
+                  } else {
+                    applyHeroPromoPresentation(data);
+                  }
+                }
+                return data;
+              }).catch(function () {
+                return window.__emilFreeDeliveryPromo || null;
+              });
+            }
+          })();
+        </script>
         <div class="hero-eyebrow" data-i18n="hero_eyebrow">Douala, Cameroun</div>
         <h1 class="hero-title">L'<em>Empreinte</em><br>D'Emil</h1>
         <p class="hero-sub" id="hero-slogan">Signez votre passage, imposez votre style</p>
@@ -6114,6 +6437,7 @@ function applyTR() {
   document.getElementById('search-input').placeholder = lang==='fr'?'Rechercher...':'Search...';
   document.getElementById('hero-slogan').textContent = settings.sloganFR && lang==='fr' ? settings.sloganFR : settings.sloganEN || t('slogan');
   document.getElementById('footer-slogan').textContent = lang==='fr' ? (settings.sloganFR||t('slogan')) : (settings.sloganEN||t('slogan'));
+  if (typeof updateFreeDeliveryBanner === 'function') updateFreeDeliveryBanner();
 }
 
 
@@ -6588,74 +6912,12 @@ function isFreeDeliveryPromoActive(forCheckout = false) {
 window.isFreeDeliveryPromoActive = isFreeDeliveryPromoActive;
 
 function updateFreeDeliveryBanner() {
-  const banner = document.getElementById('free-delivery-banner');
-  const txtEl = document.getElementById('free-delivery-banner-text');
-  const dupEl = document.getElementById('free-delivery-banner-text-dup');
-  if (!banner || !txtEl) return;
-  const s = window.__emilFreeDeliveryPromo;
-  const currentLang = (typeof lang === 'undefined' || lang === 'fr') ? 'fr' : 'en';
-
-  if (!s) {
-    const deadlineMs = Date.parse('2027-01-02T23:59:59+01:00');
-    if (Date.now() <= deadlineMs) {
-      const defaultCopy = currentLang === 'fr'
-        ? 'LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES 10 PREMIÈRES COMMANDES CONFIRMÉES · JUSQU\'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN'
-        : 'FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST 10 CONFIRMED ORDERS · UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON';
-      const defaultKey = 'default|' + defaultCopy;
-      if (window.__emilLastBannerRenderKey !== defaultKey) {
-        txtEl.innerHTML = defaultCopy;
-        if (dupEl) dupEl.innerHTML = defaultCopy;
-        window.__emilLastBannerRenderKey = defaultKey;
-      }
-      banner.classList.remove('is-ended');
-      banner.classList.add('is-active');
-      document.body.classList.add('free-delivery-banner-active');
-      return;
-    }
+  if (typeof window.__emilApplyPromoPresentation === 'function') {
+    window.__emilApplyPromoPresentation(window.__emilFreeDeliveryPromo);
   }
-
-  const active = isFreeDeliveryPromoActive(false);
-  if (active && s) {
-    const rem = Math.max(0, Number(s.remainingSlots ?? (Number(s.maxSlots || 10) - Number(s.confirmedCount || 0) - Number(s.reservedCount || 0))));
-    const copy = currentLang === 'fr'
-      ? `LIVRAISON OFFERTE <span class="fdb-diamond">✦</span> LES ${s.maxSlots || 10} PREMIÈRES COMMANDES CONFIRMÉES · PLUS QUE ${rem} PLACE${rem > 1 ? 'S' : ''} DISPONIBLE${rem > 1 ? 'S' : ''} JUSQU'AU 02/01/2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROUN`
-      : `FREE DELIVERY <span class="fdb-diamond">✦</span> FIRST ${s.maxSlots || 10} CONFIRMED ORDERS · ONLY ${rem} SLOT${rem > 1 ? 'S' : ''} LEFT UNTIL JAN 2, 2027 <span class="fdb-diamond">✦</span> DOUALA &amp; CAMEROON`;
-    const activeKey = 'active|' + copy;
-    if (window.__emilLastBannerRenderKey !== activeKey) {
-      txtEl.innerHTML = copy;
-      if (dupEl) dupEl.innerHTML = copy;
-      window.__emilLastBannerRenderKey = activeKey;
-    }
-    banner.classList.remove('is-ended');
-    banner.classList.add('is-active');
-    document.body.classList.add('free-delivery-banner-active');
-    return;
-  }
-  if (s && s.enabled !== false && (s.status === 'sold_out' || s.status === 'held_full')) {
-    const maxSlots = Number(s.maxSlots || 10);
-    const endedCopy = currentLang === 'fr'
-      ? `OFFRE LIVRAISON OFFERTE TERMINÉE · LES ${maxSlots} PLACES ONT ÉTÉ ATTRIBUÉES · TARIFS STANDARDS EN VIGUEUR`
-      : `FREE DELIVERY CAMPAIGN ENDED · ALL ${maxSlots} SLOTS CLAIMED · STANDARD DELIVERY RATES APPLY`;
-    const endedKey = 'ended|' + endedCopy;
-    if (window.__emilLastBannerRenderKey !== endedKey) {
-      txtEl.textContent = endedCopy;
-      if (dupEl) dupEl.textContent = '';
-      window.__emilLastBannerRenderKey = endedKey;
-    }
-    banner.classList.remove('is-active');
-    banner.classList.add('is-ended');
-    document.body.classList.add('free-delivery-banner-active');
-    return;
-  }
-  if (window.__emilLastBannerRenderKey !== 'hidden') {
-    txtEl.innerHTML = '';
-    if (dupEl) dupEl.innerHTML = '';
-    window.__emilLastBannerRenderKey = 'hidden';
-  }
-  banner.classList.remove('is-active', 'is-ended');
-  document.body.classList.remove('free-delivery-banner-active');
 }
 window.updateFreeDeliveryBanner = updateFreeDeliveryBanner;
+window.updateHeroPromoCard = updateFreeDeliveryBanner;
 
 async function refreshFreeDeliveryPromo(force = false) {
   try {
@@ -6689,6 +6951,40 @@ async function refreshFreeDeliveryPromo(force = false) {
   }
 }
 window.refreshFreeDeliveryPromo = refreshFreeDeliveryPromo;
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__emilPromoAutoSyncInstalled) {
+  window.__emilPromoAutoSyncInstalled = true;
+  let lastAutoSyncAt = 0;
+  const triggerLivePromoSync = () => {
+    const now = Date.now();
+    if (now - lastAutoSyncAt < 4000) return;
+    lastAutoSyncAt = now;
+    refreshFreeDeliveryPromo(true);
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') triggerLivePromoSync();
+    });
+  }
+  window.addEventListener('focus', triggerLivePromoSync);
+  window.addEventListener('storage', (ev) => {
+    if (ev && ev.key === 'lemil_free_delivery_promo_cache' && ev.newValue) {
+      try {
+        const parsed = JSON.parse(ev.newValue);
+        if (parsed && parsed.ok) {
+          window.__emilFreeDeliveryPromo = parsed;
+          updateFreeDeliveryBanner();
+        }
+      } catch (_) {}
+    }
+  });
+  setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const s = window.__emilFreeDeliveryPromo;
+    if (s && (s.status === 'sold_out' || s.status === 'expired')) return;
+    refreshFreeDeliveryPromo(true);
+  }, 20000);
+}
 
 function calcCartTotals(city='Douala') {
   let subtotal = 0;
@@ -7587,6 +7883,8 @@ function adminNav(el) {
   document.getElementById('admin-'+section).classList.add('active');
   if (section === 'push-notif-admin') setTimeout(loadPushNotificationMessages, 0);
   if (section === 'promo-delivery' && typeof loadAdminPromoDelivery === 'function') setTimeout(loadAdminPromoDelivery, 0);
+  if (section === 'account-admin' && typeof loadAdminAccountSection === 'function') setTimeout(loadAdminAccountSection, 0);
+  if (section === 'concours-admin' && typeof loadAdminConcoursSection === 'function') setTimeout(loadAdminConcoursSection, 0);
   // Close sidebar on mobile after nav
   if (window.innerWidth <= 900) closeSidebar();
 }
@@ -7660,22 +7958,28 @@ function switchProductTab(el, tab) {
 }
 
 async function handleImgUpload(input) {
-  const files = Array.from(input.files);
+  const files = Array.from(input?.files || []);
   if (!files.length) return;
-  
-  // Si on télécharge de nouvelles images, on vide les anciennes (Remplacement Automatique)
-  currentImgs = [];
-  
+
+  const nextImgs = [];
   for (const file of files) {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      showToast('Format non pris en charge : sélectionnez une image JPG, PNG ou WebP.', '⚠️');
+      continue;
+    }
     try {
       const compressedDataUrl = await compressImage(file, 800, 0.7);
-      currentImgs.push(compressedDataUrl);
+      nextImgs.push(compressedDataUrl);
     } catch (err) {
       console.error('Erreur compression:', err);
-      showToast('Erreur lors de la compression', '❌');
+      showToast('Erreur lors de la compression de l’image.', '❌');
     }
   }
-  renderAdminImgs();
+  if (nextImgs.length) {
+    // Remplacement uniquement si au moins une nouvelle image est valide et compressée
+    currentImgs = nextImgs;
+    renderAdminImgs();
+  }
 }
 
 function renderAdminImgs() {
@@ -7761,17 +8065,28 @@ async function uploadImageToExternalHost(dataUrl, productId, index) {
       throw new Error('Cloudinary upload failed: ' + (result.error?.message || response.status));
     }
     publicUrl = result.secure_url;
-  } else if (provider === 'imgbb') {
+  } else if (provider === 'imgbb' || provider === 'supabase' || !provider) {
+    if (!window.__emilAdminToken) {
+      throw new Error('Session administrateur requise pour téléverser une image produit.');
+    }
     const response = await fetch(emilApiUrl('/api/upload'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        ...(window.__emilAdminToken ? { Authorization: 'Bearer ' + window.__emilAdminToken } : {})
+        Authorization: 'Bearer ' + window.__emilAdminToken
       },
-      body: JSON.stringify({ dataUrl, folder: 'products', name: `${productId}-${index}` })
+      body: JSON.stringify({
+        dataUrl,
+        folder: 'products',
+        productId: String(productId || 'general'),
+        name: `${productId}-${index}`
+      })
     });
     const result = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
     if (!response.ok || (!result.imageUrl && !result.url && !result.dataUrl)) {
       throw new Error(result.error || 'Upload serveur impossible (' + response.status + ').');
     }
@@ -7780,7 +8095,7 @@ async function uploadImageToExternalHost(dataUrl, productId, index) {
     throw new Error('Fournisseur d’images inconnu : ' + provider);
   }
 
-  if (!/^(https:\/\/|data:image\/)/i.test(publicUrl)) {
+  if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/|data:image\/)/i.test(publicUrl)) {
     throw new Error('L’hébergeur n’a pas retourné une image publique valide.');
   }
   return publicUrl;
@@ -7792,12 +8107,10 @@ async function uploadProductImages(productId, imageSources) {
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index];
     if (typeof source !== 'string' || !/^data:image\//i.test(source)) {
-      if (source && /^https:\/\//i.test(source)) uploadedUrls.push(source);
+      if (source && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/i.test(source)) uploadedUrls.push(source);
       continue;
     }
-    if (window.supabaseClient && window.uploadSupabaseMedia) {
-      uploadedUrls.push(await window.uploadSupabaseMedia(dataUrlToBlob(source), 'product-media', String(productId)));
-    } else uploadedUrls.push(await uploadImageToExternalHost(source, productId, index));
+    uploadedUrls.push(await uploadImageToExternalHost(source, productId, index));
   }
   return uploadedUrls;
 }
@@ -7818,18 +8131,52 @@ window.resolveFirebaseProductKey = async function(id, preferredFallbackIdx) {
   return String(preferredFallbackIdx ?? 0);
 };
 
-async function saveProductFirebaseSafe(productToSave, fallbackIdx) {
-  if (window.supabaseClient && window.saveProductToSupabase) {
-    await window.saveProductToSupabase(productToSave);
-  } else if (firebaseDb) {
+async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions = {}) {
+  if (window.__emilAdminToken) {
+    const res = await fetch(emilApiUrl('/api/admin/products'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({
+        product: productToSave,
+        removedImageUrls: Array.isArray(syncOptions.removedImageUrls) ? syncOptions.removedImageUrls : []
+      })
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && payload.ok) {
+      return payload;
+    }
+    if (res.status !== 503 || payload?.reason !== 'not_configured') {
+      throw new Error(payload?.error || 'Échec de synchronisation produit (' + res.status + ').');
+    }
+  }
+
+  if (productToSave.source === 'firebase' && typeof firebaseDb !== 'undefined' && firebaseDb) {
     const realKey = await window.resolveFirebaseProductKey(productToSave.id, fallbackIdx);
     await firebaseDb.ref('storedData/products/' + realKey).set(productToSave);
-  } else {
-    throw new Error('Aucun backend disponible.');
+    return { ok: true, savedToFirebase: true };
   }
+  if (window.supabaseClient && window.saveProductToSupabase) {
+    await window.saveProductToSupabase(productToSave);
+    return { ok: true, savedToSupabase: true };
+  }
+  if (typeof firebaseDb !== 'undefined' && firebaseDb) {
+    const realKey = await window.resolveFirebaseProductKey(productToSave.id, fallbackIdx);
+    await firebaseDb.ref('storedData/products/' + realKey).set(productToSave);
+    return { ok: true, savedToFirebase: true };
+  }
+  throw new Error('Aucun backend disponible.');
 }
 
 async function saveProduct() {
+  if (!checkAdminSession()) {
+    showToast('Session administrateur expirée. Veuillez vous reconnecter.', '⚠️');
+    return false;
+  }
+
   const nameFR = document.getElementById('p-name-fr').value.trim();
   const price = parseInt(document.getElementById('p-price').value)||0;
   if (!nameFR||!price) { showToast('Remplissez les champs obligatoires','⚠️'); return false; }
@@ -7859,8 +8206,7 @@ async function saveProduct() {
     options: volumes,
   };
 
-  // Supabase est la source d’écriture principale ; Firebase reste le fallback legacy.
-  if (!window.supabaseClient && (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb)) {
+  if (!window.__emilAdminToken && !window.supabaseClient && (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb)) {
     const error = new Error('Aucun backend disponible.');
     console.error('[saveProduct] Backend indisponible :', error);
     showToast('Échec : aucun backend disponible pour enregistrer le produit.', '❌');
@@ -7872,6 +8218,7 @@ async function saveProduct() {
   if (saveButton) saveButton.disabled = true;
   let idx = -1;
   let previousProduct = null;
+  let previousImgs = [];
   let productToSave;
   let isNewProduct = false;
 
@@ -7883,35 +8230,45 @@ async function saveProduct() {
       if (saveButton) saveButton.disabled = false;
       return false;
     }
-    previousProduct = products[idx];
-    productToSave = {...previousProduct, ...data};
-    if (currentImgs.length) productToSave.imgs = currentImgs;
+    previousProduct = JSON.parse(JSON.stringify(products[idx]));
+    previousImgs = Array.isArray(previousProduct.imgs) ? [...previousProduct.imgs] : [];
+    productToSave = { ...previousProduct, ...data };
+    if (currentImgs.length) productToSave.imgs = [...currentImgs];
   } else {
     isNewProduct = true;
     idx = products.length;
-    productToSave = { id: 'p' + Date.now(), ...data, imgs: currentImgs.length ? currentImgs : [] };
+    productToSave = { id: 'p' + Date.now(), ...data, imgs: currentImgs.length ? [...currentImgs] : [] };
   }
 
   try {
-    // Les aperçus Base64 restent uniquement en mémoire pendant l’édition.
-    // Avant toute écriture RTDB, ils sont remplacés par des URLs HTTPS externes.
+    // Upload sécurisé via backend (/api/upload) AVANT toute écriture produit.
+    // En cas d'échec, le produit et ses anciennes images restent intacts.
     productToSave.imgs = await uploadProductImages(productToSave.id, productToSave.imgs);
-    await saveProductFirebaseSafe(productToSave, idx);
-  } catch (firebaseError) {
-    console.error('[saveProduct] Échec de l’upload externe ou de l’écriture RTDB pour le produit ' + productToSave.id + ':', firebaseError);
-    if (isNewProduct) {
-      products.splice(idx, 0);
-    } else if (previousProduct) {
+    const removedImageUrls = previousImgs.filter(oldUrl =>
+      typeof oldUrl === 'string' &&
+      /^https:\/\//i.test(oldUrl) &&
+      !productToSave.imgs.includes(oldUrl) &&
+      !products.some(other => String(other.id) !== String(productToSave.id) && Array.isArray(other.imgs) && other.imgs.includes(oldUrl))
+    );
+    await saveProductFirebaseSafe(productToSave, idx, { removedImageUrls });
+  } catch (saveError) {
+    console.error('[saveProduct] Échec de l’upload ou de l’enregistrement pour le produit ' + productToSave.id + ':', saveError);
+    if (!isNewProduct && previousProduct && idx >= 0) {
       products[idx] = previousProduct;
     }
-    showToast('Échec : image non hébergée ou produit non enregistré. Vérifiez la configuration de l’hébergeur et la connexion.', '❌');
+    showToast(saveError?.message || 'Échec : image non téléversée ou produit non enregistré. Vous pouvez réessayer.', '❌');
     if (saveButton) saveButton.disabled = false;
     return false;
   }
 
-  // Le bouton reste verrouillé pendant l'écriture et le rechargement async.
-  // Le backend devient l'unique source de vérité : ne pas pousser manuellement
-  // le produit si le catalogue va être rechargé depuis Firebase/Supabase.
+  window.__emilLocalProductMutations = window.__emilLocalProductMutations || new Map();
+  window.__emilLocalProductMutations.set(String(productToSave.id), { product: productToSave, savedAt: Date.now() });
+  window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
+
+  if (isNewProduct) products.push(productToSave);
+  else if (idx >= 0) products[idx] = productToSave;
+  try { saveLocal(); } catch (_) {}
+
   window.__lastSavedProductId = productToSave.id;
   if (typeof window.emilPublishNewProduct === 'function') window.emilPublishNewProduct(productToSave);
   editingProductId = null;
@@ -7922,13 +8279,11 @@ async function saveProduct() {
     sanitizeData();
     renderAll();
   } else {
-    // Fallback legacy uniquement si le rechargement hybride n'est pas disponible.
-    if (isNewProduct) products.push(productToSave);
-    else products[idx] = productToSave;
     cacheSet('products', products);
     renderAdminProducts();
     renderAdminDashboard();
   }
+  showToast('Produit enregistré avec succès.', '✅');
   if (saveButton) saveButton.disabled = false;
   return true;
 }
@@ -7968,24 +8323,46 @@ function editProduct(id) {
 async function deleteProduct(id) {
   if (!id || !confirm('Supprimer ce produit ?')) return false;
   try {
-    // Suppression strictement basée sur l'identifiant unique, jamais sur l'index.
-    if (window.supabaseClient && window.deleteProductFromSupabase) {
-      await window.deleteProductFromSupabase(id);
-    } else if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-      const snapshot = await firebaseDb.ref('storedData/products').once('value');
-      const stored = snapshot.val() || {};
-      const keys = Object.keys(stored).filter(key => stored[key] && String(stored[key].id) === String(id));
-      if (!keys.length) throw new Error('Produit introuvable dans Firebase : ' + id);
-      await Promise.all(keys.map(key => firebaseDb.ref('storedData/products/' + key).remove()));
-    } else {
-      throw new Error('Aucun backend disponible.');
+    let deletedViaBackend = false;
+    if (window.__emilAdminToken) {
+      const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id)), {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        }
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload.ok) {
+        deletedViaBackend = true;
+      } else if (res.status !== 503 || payload?.reason !== 'not_configured') {
+        throw new Error(payload?.error || 'Suppression refusée (' + res.status + ').');
+      }
     }
+
+    if (!deletedViaBackend) {
+      // Fallback si backend non configuré en mode local uniquement
+      if (window.supabaseClient && window.deleteProductFromSupabase) {
+        await window.deleteProductFromSupabase(id);
+      } else if (typeof firebaseDb !== 'undefined' && firebaseDb) {
+        const snapshot = await firebaseDb.ref('storedData/products').once('value');
+        const stored = snapshot.val() || {};
+        const keys = Object.keys(stored).filter(key => stored[key] && String(stored[key].id) === String(id));
+        if (!keys.length) throw new Error('Produit introuvable dans Firebase : ' + id);
+        await Promise.all(keys.map(key => firebaseDb.ref('storedData/products/' + key).remove()));
+      } else {
+        throw new Error('Aucun backend disponible.');
+      }
+    }
+    if (window.__emilLocalProductMutations) window.__emilLocalProductMutations.delete(String(id));
+    window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
+    products = (products || []).filter(p => String(p.id) !== String(id));
+    try { saveLocal(); } catch (_) {}
     if (typeof window.loadCombinedCatalogue === 'function') {
       await window.loadCombinedCatalogue();
       sanitizeData();
       renderAll();
     } else {
-      products = (products || []).filter(p => String(p.id) !== String(id));
       cacheSet('products', products);
       renderAdminProducts();
       renderAdminDashboard();
@@ -7994,7 +8371,7 @@ async function deleteProduct(id) {
     return true;
   } catch (error) {
     console.error('[deleteProduct] Échec de la suppression par ID :', error);
-    showToast('Échec : produit non supprimé.', '❌');
+    showToast(error?.message || 'Échec : produit non supprimé.', '❌');
     return false;
   }
 }
@@ -10911,6 +11288,13 @@ function renderTrackingOrders() {
 function updateOrderStatus(orderId, status) {
   orderStatuses[orderId] = status;
   DB.set('orderStatuses', orderStatuses);
+  if (window.__emilAdminToken) {
+    fetch(emilApiUrl('/api/admin/orders/' + encodeURIComponent(orderId) + '/status'), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      body: JSON.stringify({ status })
+    }).catch(() => {});
+  }
   showToast('Statut mis à jour !','🚀');
 }
 
@@ -11702,11 +12086,28 @@ async function adjustProductStock(id) {
   );
   try {
     let updatedRemote = false;
-    if (window.supabaseClient && typeof window.saveProductToSupabase === 'function' && (nextProduct.source === 'supabase' || !(typeof firebase !== 'undefined' && initFirebase() && firebaseDb))) {
+    if (window.__emilAdminToken) {
+      const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id) + '/stock'), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({ stock: val })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload.ok) {
+        updatedRemote = true;
+      } else if (res.status !== 503 || payload?.reason !== 'not_configured') {
+        throw new Error(payload?.error || 'Mise à jour stock refusée (' + res.status + ').');
+      }
+    }
+    if (!updatedRemote && window.supabaseClient && typeof window.saveProductToSupabase === 'function' && (nextProduct.source === 'supabase' || !(typeof firebase !== 'undefined' && initFirebase() && firebaseDb))) {
       await window.saveProductToSupabase(nextProduct);
       updatedRemote = true;
     }
-    if (typeof firebase !== 'undefined' && initFirebase() && firebaseDb && (nextProduct.source !== 'supabase' || !updatedRemote)) {
+    if (!updatedRemote && typeof firebase !== 'undefined' && initFirebase() && firebaseDb && (nextProduct.source !== 'supabase' || !updatedRemote)) {
       const realKey = typeof window.resolveFirebaseProductKey === 'function'
         ? await window.resolveFirebaseProductKey(id, idx)
         : String(idx);
@@ -11722,7 +12123,7 @@ async function adjustProductStock(id) {
   } catch (error) {
     console.error('[Stock] Échec de synchronisation :', error);
     products = previousProducts;
-    showToast('Stock non enregistré : erreur de synchronisation.', '❌');
+    showToast(error?.message || 'Stock non enregistré : erreur de synchronisation.', '❌');
     return false;
   }
   renderStockNotifAdmin();
@@ -13693,10 +14094,6 @@ async function loginAdmin() {
     adminSessionStart = Date.now();
     DB.set('adminSession', { active: true, expiresAt: data.expiresAt || null });
 
-    if (window.supabaseClient?.auth && ADMIN_EMAIL) {
-      window.supabaseClient.auth.signInWithPassword({ email: ADMIN_EMAIL, password: pwd }).catch(() => {});
-    }
-
     document.getElementById('admin-login').style.display = 'none';
     showAdminPanel();
     startAdminSessionTimer();
@@ -13717,7 +14114,6 @@ function startAdminSessionTimer() {
 }
 
 function logoutAdmin() {
-  if (window.supabaseClient?.auth) window.supabaseClient.auth.signOut().catch(error => console.warn('[Admin] Déconnexion Supabase impossible :', error));
   window.__emilAdminToken = null;
   adminLoggedIn = false;
   adminSessionStart = null;
@@ -15227,6 +15623,23 @@ window.enableSmartPush=enableSmartPush;
 
   // Une source indisponible ne bloque jamais l’autre.
   window.loadCombinedCatalogue = async function loadCombinedCatalogue() {
+    window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
+    const fetchSeq = window.__emilCatalogFetchSeq;
+    const fetchStartedAt = Date.now();
+    const applyRecentMutations = (list) => {
+      const muts = window.__emilLocalProductMutations;
+      if (!(muts instanceof Map) || !muts.size) return list;
+      const outMap = new Map(list.map(p => [String(p.id), p]));
+      for (const [id, entry] of muts.entries()) {
+        if (!entry || !entry.product) continue;
+        // Preserve recent local admin save if a remote response raced or returned stale cached data
+        if (entry.savedAt >= fetchStartedAt || (Date.now() - entry.savedAt) < 15000) {
+          outMap.set(id, { ...outMap.get(id), ...entry.product });
+        }
+      }
+      return [...outMap.values()];
+    };
+
     const getLiveSnapshot = (sourceName) => {
       const listNow = Array.isArray(products) ? products : [];
       return listNow.filter(p => p && p.id && (sourceName === 'supabase' ? p.source === 'supabase' : p.source !== 'supabase'));
@@ -15274,11 +15687,12 @@ window.enableSmartPush=enableSmartPush;
     const settled = [false, false];
     const pickRichest = (live, fallback) => (live.length >= fallback.length ? live : fallback);
     const applyPartial = () => {
+      if (fetchSeq !== window.__emilCatalogFetchSeq) return;
       const cachedFb = pickRichest(getLiveSnapshot('firebase'), initialFb);
       const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
       const fbPartial = settled[0] ? (received[0].length ? received[0] : cachedFb) : cachedFb;
       const sbPartial = settled[1] ? (received[1].length ? received[1] : cachedSb) : cachedSb;
-      const partial = mergeHybridProducts(fbPartial, sbPartial);
+      const partial = applyRecentMutations(mergeHybridProducts(fbPartial, sbPartial));
       if (partial.length) {
         window.__emilRemoteCatalogApplied = true;
         products = partial;
@@ -15293,11 +15707,14 @@ window.enableSmartPush=enableSmartPush;
       settled[index] = true;
     }));
     const results = await Promise.allSettled(sources);
+    if (fetchSeq !== window.__emilCatalogFetchSeq) {
+      return Array.isArray(products) ? products : [];
+    }
     const cachedFb = pickRichest(getLiveSnapshot('firebase'), initialFb);
     const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
     const firebaseProducts = results[0].status === 'fulfilled' && results[0].value.length ? results[0].value : cachedFb;
     const supabaseProducts = results[1].status === 'fulfilled' && results[1].value.length ? results[1].value : cachedSb;
-    const combined = mergeHybridProducts(firebaseProducts, supabaseProducts);
+    const combined = applyRecentMutations(mergeHybridProducts(firebaseProducts, supabaseProducts));
     if (combined.length) {
       window.__emilRemoteCatalogApplied = true;
       products = combined;
@@ -15738,6 +16155,7 @@ window.enableSmartPush=enableSmartPush;
   }, 700));
 })();
 </script>
+<script src="admin-account-concours.js"></script>
 <script src="emil-patch.js"></script>
 </body>
 </html>

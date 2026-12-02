@@ -10,6 +10,10 @@ import {
   DEFAULT_DELIVERY_FEES,
   DEFAULT_QUARTIERS
 } from './promo-engine.js';
+import {
+  createAccountContestService,
+  CUSTOMER_SESSION_COOKIE
+} from './account-contest-service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -327,26 +331,40 @@ function initFirebaseAdmin() {
 */
 
 function getSupabaseClient() {
-  if (
-    !SUPABASE_URL ||
-    !SUPABASE_SERVICE_ROLE_KEY
-  ) {
+  const url = String(process.env.SUPABASE_URL || '').trim();
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !key) {
     return null;
   }
 
   return createClient(
-    SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY,
+    url,
+    key,
     {
       auth: {
-        persistSession:
-          false,
-
-        autoRefreshToken:
-          false
+        persistSession: false,
+        autoRefreshToken: false
       }
     }
   );
+}
+
+function hasFirebaseServiceAccount() {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()) return true;
+  return Boolean(
+    process.env.FIREBASE_PROJECT_ID?.trim() &&
+    process.env.FIREBASE_CLIENT_EMAIL?.trim() &&
+    process.env.FIREBASE_PRIVATE_KEY?.trim()
+  );
+}
+
+function getFirebaseAdminDbSafe() {
+  if (!hasFirebaseServiceAccount()) return null;
+  try {
+    return initFirebaseAdmin().database();
+  } catch {
+    return null;
+  }
 }
 
 /*
@@ -1991,52 +2009,127 @@ function hasValidImageMagicBytes(buffer, mime) {
   return false;
 }
 
-function validateBase64Image(
-  value
-) {
-  const dataUrl =
-    String(value || '')
-      .trim();
+function sanitizeStorageSegment(value, fallback = 'general') {
+  const cleaned = String(value || '')
+    .trim()
+    .replace(/\.\.+/g, '-')
+    .replace(/[^a-z0-9._-]+/gi, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+}
 
-  const match =
-    dataUrl.match(
-      /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=_-]+)$/i
-    );
+function mimeToExt(mime) {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
 
+function parseValidatedBase64Image(value) {
+  const dataUrl = String(value || '').trim();
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=_-]+)$/i);
   if (!match) {
-    throw new Error(
-      'Image invalide : data URL JPEG, PNG ou WebP attendue.'
-    );
+    throw new Error('Image invalide : data URL JPEG, PNG ou WebP attendue.');
   }
 
   const mime = match[1].toLowerCase();
-  const normalizedPayload =
-    match[2]
-      .replace(/-/g, '+')
-      .replace(/_/g, '/');
+  const normalizedPayload = match[2].replace(/-/g, '+').replace(/_/g, '/');
+  const buffer = Buffer.from(normalizedPayload, 'base64');
 
-  const buffer =
-    Buffer.from(
-      normalizedPayload,
-      'base64'
-    );
-
-  if (
-    !buffer.length ||
-    buffer.length > MAX_UPLOAD_BYTES
-  ) {
-    throw new Error(
-      'Image trop volumineuse : maximum 2 Mo après compression.'
-    );
+  if (!buffer.length || buffer.length > MAX_UPLOAD_BYTES) {
+    throw new Error('Image trop volumineuse : maximum 2 Mo après compression.');
   }
 
   if (!hasValidImageMagicBytes(buffer, mime)) {
-    throw new Error(
-      'Contenu binaire invalide : le fichier ne correspond pas à une image JPEG, PNG ou WebP.'
-    );
+    throw new Error('Contenu binaire invalide : le fichier ne correspond pas à une image JPEG, PNG ou WebP.');
   }
 
-  return `data:${mime};base64,${normalizedPayload}`;
+  return {
+    dataUrl: `data:${mime};base64,${normalizedPayload}`,
+    mime,
+    buffer,
+    ext: mimeToExt(mime)
+  };
+}
+
+function validateBase64Image(value) {
+  return parseValidatedBase64Image(value).dataUrl;
+}
+
+function extractSupabaseStorageObjectPath(publicUrl, bucket) {
+  try {
+    const raw = String(publicUrl || '').trim();
+    if (!raw) return null;
+    const parsed = new URL(raw);
+    const configuredUrl = String(process.env.SUPABASE_URL || '').trim();
+    if (configuredUrl) {
+      const expectedHost = new URL(configuredUrl).host;
+      if (parsed.host !== expectedHost) return null;
+    }
+    const marker = `/storage/v1/object/public/${bucket}/`;
+    const idx = parsed.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    const rel = decodeURIComponent(parsed.pathname.slice(idx + marker.length)).replace(/^\/+/, '');
+    if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
+    return rel;
+  } catch {
+    return null;
+  }
+}
+
+function buildSupabaseProductRow(p) {
+  const listVal = val => Array.isArray(val) ? val : (val && typeof val === 'object' ? Object.values(val) : []);
+  const titleFR = String(p.title_fr || p.title || p.nameFR || p.name_fr || p.name || '').trim();
+  const titleEN = String(p.title_en || p.nameEN || p.name_en || '').trim();
+  const descriptionFR = String(p.description_fr || p.description || p.descFR || p.desc_fr || '').trim();
+  const descriptionEN = String(p.description_en || p.descEN || p.desc_en || '').trim();
+  const bundleItems = listVal(p.bundle_items || p.bundleItems);
+  const imgs = listVal(p.imgs || p.images).filter(u => typeof u === 'string' && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/|data:image\/)/i.test(u));
+  const legacyData = { ...p, imgs };
+  return {
+    id: String(p.id),
+    title: titleFR || 'Sans titre',
+    title_fr: titleFR,
+    title_en: titleEN,
+    description: descriptionFR,
+    description_fr: descriptionFR,
+    description_en: descriptionEN,
+    name_fr: titleFR,
+    name_en: titleEN,
+    price: Math.max(0, Math.round(Number(p.price || 0))),
+    stock: Math.max(0, Math.round(Number(p.stock || 0))),
+    category_id: String(p.catId || p.category_id || 'uncategorized'),
+    product_type: p.type === 'bundle' ? 'bundle' : 'single',
+    type: p.type || 'single',
+    is_bundle: p.is_bundle === true || p.is_bundle === 'true' || p.type === 'bundle' || bundleItems.length > 0,
+    volume: p.volume || null,
+    volumes: listVal(p.volumes),
+    variants: listVal(p.variants || p.volumes),
+    options: listVal(p.options || p.variants || p.volumes),
+    sizes: listVal(p.sizes),
+    colors: listVal(p.colors),
+    bundle_items: bundleItems,
+    images: imgs,
+    videos: listVal(p.videos || p.videoUrls),
+    engraving: p.engraving && typeof p.engraving === 'object' ? p.engraving : {},
+    is_essential: Boolean(p.isEssential ?? p.is_essential),
+    active: p.active !== false,
+    source: 'supabase',
+    legacy_data: legacyData
+  };
+}
+
+async function resolveFirebaseAdminProductKey(fbDb, id) {
+  const snap = await fbDb.ref('storedData/products').once('value');
+  const raw = snap.val();
+  if (raw && typeof raw === 'object') {
+    const match = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === String(id));
+    if (match !== undefined) return { key: match, existed: true };
+    if (Array.isArray(raw)) return { key: String(raw.length), existed: false };
+    const numericKeys = Object.keys(raw).map(k => Number(k)).filter(Number.isFinite);
+    if (numericKeys.length) return { key: String(Math.max(...numericKeys) + 1), existed: false };
+  }
+  return { key: '0', existed: false };
 }
 
 /*
@@ -2167,6 +2260,14 @@ function createServer(options = {}) {
     };
   }
 
+  const accountContestService = options.accountContestService || createAccountContestService({
+    readStoreValue,
+    writeStoreValue,
+    promoEngine,
+    getFirebaseAdminDbSafe: () => options.firebaseAdminDb || getFirebaseAdminDbSafe(),
+    getNow: options.getNow
+  });
+
   const requireAdmin = async (request, response) => {
     const claims = await promoEngine.verifyAdminRequest(request);
     if (!claims) {
@@ -2179,7 +2280,59 @@ function createServer(options = {}) {
     return claims;
   };
 
-  const SENSITIVE_STORE_KEYS = new Set(['orders', 'customers', 'admin_pwd', 'adminSession', 'loyaltyCustomers', 'emilConvs']);
+  const requireCustomer = async (request, response) => {
+    const claims = await accountContestService.verifyCustomerRequest(request);
+    if (!claims) {
+      response.status(401).json({
+        ok: false,
+        error: 'Session client expirée ou absente. Veuillez vous identifier.'
+      });
+      return null;
+    }
+    return claims;
+  };
+
+  function setCustomerSessionCookie(request, response, token) {
+    const isHttps = Boolean(
+      request.secure ||
+      String(request.get('x-forwarded-proto') || '').toLowerCase().includes('https')
+    );
+    const attrs = [
+      `${CUSTOMER_SESSION_COOKIE}=${encodeURIComponent(token)}`,
+      'Path=/',
+      `Max-Age=${7 * 24 * 3600}`,
+      'HttpOnly',
+      isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax'
+    ];
+    response.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  function clearCustomerSessionCookie(request, response) {
+    const isHttps = Boolean(
+      request.secure ||
+      String(request.get('x-forwarded-proto') || '').toLowerCase().includes('https')
+    );
+    const attrs = [
+      `${CUSTOMER_SESSION_COOKIE}=`,
+      'Path=/',
+      'Max-Age=0',
+      'HttpOnly',
+      isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax'
+    ];
+    response.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  const SENSITIVE_STORE_KEYS = new Set([
+    'orders',
+    'customers',
+    'admin_pwd',
+    'adminSession',
+    'loyaltyCustomers',
+    'emilConvs',
+    'clientProfiles',
+    'concoursState',
+    'referralsData'
+  ]);
 
   /*
   |--------------------------------------------------------------------------
@@ -2198,12 +2351,13 @@ function createServer(options = {}) {
 
     if (origin) {
       response.setHeader('Access-Control-Allow-Origin', origin);
+      response.setHeader('Access-Control-Allow-Credentials', 'true');
     }
 
     response.setHeader('Vary', 'Origin');
     response.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Accept, Authorization, X-Upload-Token, X-Notch-Signature'
+      'Content-Type, Accept, Authorization, X-Upload-Token, X-Notch-Signature, X-Requested-With'
     );
     response.setHeader(
       'Access-Control-Allow-Methods',
@@ -2974,6 +3128,471 @@ function createServer(options = {}) {
     }
   });
 
+  app.patch('/api/admin/orders/:id/status', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const result = await accountContestService.updateAdminOrderFulfillmentStatus(
+        request.params.id,
+        request.body?.status
+      );
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Mise à jour statut impossible.'
+      });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | MON COMPTE CLIENT API
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/account/public-config', async (_request, response) => {
+    try {
+      const payload = await accountContestService.getAccountPublicConfig();
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Chargement configuration impossible.' });
+    }
+  });
+
+  app.post('/api/account/session', rateLimit('account-session', { windowMs: 60_000, max: 30 }), async (request, response) => {
+    try {
+      const result = await accountContestService.loginOrResumeCustomer(request.body || {});
+      setCustomerSessionCookie(request, response, result.token);
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Identification impossible.'
+      });
+    }
+  });
+
+  app.post('/api/account/logout', (request, response) => {
+    clearCustomerSessionCookie(request, response);
+    return response.json({ ok: true });
+  });
+
+  app.get('/api/account/session', async (request, response) => {
+    const customer = await accountContestService.verifyCustomerRequest(request);
+    if (!customer) {
+      return response.json({ ok: true, authenticated: false });
+    }
+    try {
+      const payload = await accountContestService.getCustomerDashboard(customer);
+      return response.json({ ...payload, authenticated: true });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Chargement compte impossible.' });
+    }
+  });
+
+  app.get('/api/account/me', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.getCustomerDashboard(customer);
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Chargement compte impossible.' });
+    }
+  });
+
+  app.put('/api/account/profile', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.updateCustomerProfile(customer, request.body || {});
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Mise à jour du profil impossible.'
+      });
+    }
+  });
+
+  app.put('/api/account/favorites', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.syncCustomerFavorites(customer, request.body?.favorites);
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Synchronisation favoris impossible.'
+      });
+    }
+  });
+
+  app.get('/api/account/orders', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.listCustomerOrders(customer);
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture commandes impossible.' });
+    }
+  });
+
+  app.get('/api/account/orders/:id', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.getCustomerOrderDetail(customer, request.params.id);
+      if (!payload) {
+        return response.status(404).json({ ok: false, error: 'Commande introuvable pour ce compte.' });
+      }
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture détail commande impossible.' });
+    }
+  });
+
+  app.post('/api/account/referral-claim', async (request, response) => {
+    const customer = await requireCustomer(request, response);
+    if (!customer) return;
+    try {
+      const payload = await accountContestService.claimReferral(customer, request.body?.refCode);
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Validation parrainage impossible.' });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | CONCOURS PUBLIC API
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/concours/public', async (_request, response) => {
+    try {
+      const payload = await accountContestService.getConcoursPublic();
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Chargement concours impossible.' });
+    }
+  });
+
+  app.post('/api/concours/participate', rateLimit('concours-participate', { windowMs: 60_000, max: 20 }), async (request, response) => {
+    try {
+      const result = await accountContestService.submitConcoursParticipation(request.body || {});
+      return response.status(201).json(result);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        code: error?.code || undefined,
+        error: error?.message || 'Inscription impossible.'
+      });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | ADMIN MON COMPTE & CONCOURS API
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/admin/account/overview', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const payload = await accountContestService.getAdminAccountOverview();
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture espace client impossible.' });
+    }
+  });
+
+  app.put('/api/admin/account/config', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const payload = await accountContestService.updateAdminAccountConfig(request.body || {});
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement configuration compte impossible.' });
+    }
+  });
+
+  app.put('/api/admin/referrals/config', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const payload = await accountContestService.updateAdminReferralConfig(request.body || {});
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement parrainage impossible.' });
+    }
+  });
+
+  app.get('/api/admin/concours/overview', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const payload = await accountContestService.getAdminConcoursOverview();
+      return response.json(payload);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture concours impossible.' });
+    }
+  });
+
+  app.put('/api/admin/concours/config', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const payload = await accountContestService.updateAdminConcoursConfig(request.body || {}, claims.sub || 'admin');
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement concours impossible.' });
+    }
+  });
+
+  app.put('/api/admin/concours/lots', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const lots = Array.isArray(request.body) ? request.body : request.body?.lots;
+      const payload = await accountContestService.updateAdminConcoursLots(lots, claims.sub || 'admin');
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement lots impossible.' });
+    }
+  });
+
+  app.put('/api/admin/concours/quiz', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const quiz = Array.isArray(request.body) ? request.body : request.body?.quiz;
+      const payload = await accountContestService.updateAdminConcoursQuiz(quiz, claims.sub || 'admin');
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement quiz impossible.' });
+    }
+  });
+
+  app.put('/api/admin/concours/winners', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const payload = await accountContestService.setOrDrawAdminConcoursWinners(request.body || {}, claims.sub || 'admin');
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Gestion des gagnants impossible.' });
+    }
+  });
+
+  app.delete('/api/admin/concours/participants/:id', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const payload = await accountContestService.deleteAdminConcoursParticipant(request.params.id, claims.sub || 'admin');
+      return response.json(payload);
+    } catch (error) {
+      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Suppression participant impossible.' });
+    }
+  });
+
+  app.get('/api/admin/concours/participants/export', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const csv = await accountContestService.exportConcoursParticipantsCsv();
+      response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      response.setHeader('Content-Disposition', 'attachment; filename="concours-participants-lempreinte-demil.csv"');
+      return response.status(200).send(csv);
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Export CSV impossible.' });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | ADMIN PRODUCTS SYNC & SAFE CLEANUP (Server service_role / Firebase Admin)
+  |--------------------------------------------------------------------------
+  */
+
+  app.post('/api/admin/products', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const fbAdminDb = options.firebaseAdminDb || getFirebaseAdminDbSafe();
+      if (!supaAdmin && !fbAdminDb) {
+        return response.status(503).json({
+          ok: false,
+          reason: 'not_configured',
+          error: 'Aucun service de persistance produit configuré côté serveur.'
+        });
+      }
+
+      const rawProduct = request.body?.product;
+      if (!rawProduct || typeof rawProduct !== 'object' || Array.isArray(rawProduct)) {
+        return response.status(400).json({ ok: false, error: 'Objet produit invalide.' });
+      }
+      const id = cleanText(rawProduct.id, '');
+      const nameFR = cleanText(rawProduct.nameFR || rawProduct.title_fr || rawProduct.title, '');
+      const price = Number(rawProduct.price);
+      if (!id || !nameFR || !Number.isFinite(price) || price <= 0) {
+        return response.status(400).json({ ok: false, error: 'Identifiant, nom français et prix valide obligatoires.' });
+      }
+
+      const sanitizedImgs = (Array.isArray(rawProduct.imgs) ? rawProduct.imgs : (Array.isArray(rawProduct.images) ? rawProduct.images : []))
+        .filter(u => typeof u === 'string' && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/|data:image\/)/i.test(u));
+
+      const normalizedProduct = {
+        ...rawProduct,
+        id,
+        nameFR,
+        price: Math.round(price),
+        stock: Math.max(0, Math.round(Number(rawProduct.stock || 0))),
+        imgs: sanitizedImgs
+      };
+
+      let savedToSupabase = false;
+      let savedToFirebase = false;
+      const preferFirebaseOnly = normalizedProduct.source === 'firebase' && fbAdminDb;
+
+      if (fbAdminDb && (preferFirebaseOnly || !supaAdmin)) {
+        const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
+        await fbAdminDb.ref(`storedData/products/${key}`).set({ ...normalizedProduct, source: 'firebase' });
+        savedToFirebase = true;
+      }
+
+      if (supaAdmin) {
+        let shouldUpsertSupabase = !preferFirebaseOnly;
+        if (preferFirebaseOnly) {
+          const existingSb = await supaAdmin.from('products').select('id').eq('id', id).maybeSingle();
+          if (existingSb?.data?.id) shouldUpsertSupabase = true;
+        }
+        if (shouldUpsertSupabase) {
+          const row = buildSupabaseProductRow(normalizedProduct);
+          const { error } = await supaAdmin.from('products').upsert(row, { onConflict: 'id' });
+          if (error) {
+            throw new Error(error.message || 'Écriture Supabase products refusée.');
+          }
+          savedToSupabase = true;
+        }
+      }
+
+      if (!savedToSupabase && !savedToFirebase) {
+        return response.status(502).json({ ok: false, error: 'Aucune source de données produit n’a confirmé l’enregistrement.' });
+      }
+
+      // Cleanup obsolete Supabase product-media objects only AFTER confirmed save and if unused elsewhere
+      const removedUrls = Array.isArray(request.body?.removedImageUrls) ? request.body.removedImageUrls : [];
+      if (supaAdmin && removedUrls.length) {
+        try {
+          const safeProductPrefix = sanitizeStorageSegment(id, 'general') + '/';
+          const candidatePaths = removedUrls
+            .filter(u => !sanitizedImgs.includes(u))
+            .map(u => ({ url: u, path: extractSupabaseStorageObjectPath(u, 'product-media') }))
+            .filter(item => Boolean(item.path) && item.path.startsWith(safeProductPrefix));
+
+          if (candidatePaths.length) {
+            const { data: allRows } = await supaAdmin.from('products').select('id,images');
+            const referencedElsewhere = new Set();
+            (Array.isArray(allRows) ? allRows : []).forEach(r => {
+              if (String(r.id) === id) return;
+              const imgs = Array.isArray(r.images) ? r.images : [];
+              imgs.forEach(u => referencedElsewhere.add(u));
+            });
+            const safeDeletePaths = candidatePaths
+              .filter(item => !referencedElsewhere.has(item.url))
+              .map(item => item.path);
+            if (safeDeletePaths.length) {
+              await supaAdmin.storage.from('product-media').remove(safeDeletePaths);
+            }
+          }
+        } catch (cleanupError) {
+          console.warn('[Products] Nettoyage différé Storage ignoré :', cleanupError?.message || cleanupError);
+        }
+      }
+
+      return response.json({
+        ok: true,
+        product: normalizedProduct,
+        savedToSupabase,
+        savedToFirebase
+      });
+    } catch (error) {
+      return response.status(502).json({
+        ok: false,
+        error: error?.message || 'Enregistrement produit impossible.'
+      });
+    }
+  });
+
+  app.delete('/api/admin/products/:id', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const fbAdminDb = options.firebaseAdminDb || getFirebaseAdminDbSafe();
+      if (!supaAdmin && !fbAdminDb) {
+        return response.status(503).json({ ok: false, reason: 'not_configured', error: 'Service produit non configuré.' });
+      }
+
+      const id = cleanText(request.params.id, '');
+      if (!id) return response.status(400).json({ ok: false, error: 'Identifiant produit manquant.' });
+
+      let deletedAny = false;
+      if (supaAdmin) {
+        const { error } = await supaAdmin.from('products').delete().eq('id', id);
+        if (error) throw new Error(error.message || 'Suppression Supabase impossible.');
+        deletedAny = true;
+      }
+      if (fbAdminDb) {
+        const snap = await fbAdminDb.ref('storedData/products').once('value');
+        const raw = snap.val() || {};
+        const keys = Object.keys(raw).filter(k => raw[k] && String(raw[k].id) === id);
+        if (keys.length) {
+          await Promise.all(keys.map(k => fbAdminDb.ref(`storedData/products/${k}`).remove()));
+          deletedAny = true;
+        }
+      }
+
+      return response.json({ ok: true, id, deletedAny });
+    } catch (error) {
+      return response.status(502).json({ ok: false, error: error?.message || 'Suppression produit impossible.' });
+    }
+  });
+
+  app.patch('/api/admin/products/:id/stock', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const fbAdminDb = options.firebaseAdminDb || getFirebaseAdminDbSafe();
+      if (!supaAdmin && !fbAdminDb) {
+        return response.status(503).json({ ok: false, reason: 'not_configured', error: 'Service produit non configuré.' });
+      }
+
+      const id = cleanText(request.params.id, '');
+      const stock = Number(request.body?.stock);
+      if (!id || !Number.isFinite(stock) || stock < 0) {
+        return response.status(400).json({ ok: false, error: 'Stock ou identifiant invalide.' });
+      }
+      const nextStock = Math.round(stock);
+
+      if (supaAdmin) {
+        const { error } = await supaAdmin.from('products').update({ stock: nextStock }).eq('id', id);
+        if (error) throw new Error(error.message || 'Mise à jour stock Supabase impossible.');
+      }
+      if (fbAdminDb) {
+        const snap = await fbAdminDb.ref('storedData/products').once('value');
+        const raw = snap.val() || {};
+        const keys = Object.keys(raw).filter(k => raw[k] && String(raw[k].id) === id);
+        if (keys.length) {
+          await Promise.all(keys.map(k => fbAdminDb.ref(`storedData/products/${k}`).update({ stock: nextStock })));
+        }
+      }
+
+      return response.json({ ok: true, id, stock: nextStock });
+    } catch (error) {
+      return response.status(502).json({ ok: false, error: error?.message || 'Mise à jour stock impossible.' });
+    }
+  });
+
   /*
   |--------------------------------------------------------------------------
   | STORE GLOBAL
@@ -3239,9 +3858,9 @@ function createServer(options = {}) {
 
   app.post('/api/upload', rateLimit('upload', { windowMs: 60_000, max: 30 }), async (request, response) => {
     try {
-      const { dataUrl, folder } = request.body || {};
+      const { dataUrl, folder, productId, name } = request.body || {};
       if (folder !== 'products' && folder !== 'reviews') {
-        return response.status(400).json({ error: 'Dossier invalide.' });
+        return response.status(400).json({ ok: false, error: 'Dossier invalide.' });
       }
 
       const expectedToken = String(process.env.UPLOAD_TOKEN || '').trim();
@@ -3250,17 +3869,69 @@ function createServer(options = {}) {
       if (!hasUploadToken && folder === 'products') {
         const claims = await promoEngine.verifyAdminRequest(request);
         if (!claims) {
-          return response.status(401).json({ error: 'Upload produit non autorisé.' });
+          return response.status(401).json({ ok: false, error: 'Upload produit non autorisé.' });
         }
       }
 
       if (!dataUrl) {
-        return response.status(400).json({ error: 'dataUrl obligatoire.' });
+        return response.status(400).json({ ok: false, error: 'dataUrl obligatoire.' });
       }
 
-      const normalizedDataUrl = validateBase64Image(dataUrl);
-
+      const parsedImage = parseValidatedBase64Image(dataUrl);
+      const normalizedDataUrl = parsedImage.dataUrl;
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
       const imgbbKey = String(process.env.IMGBB_API_KEY || '').trim();
+
+      let storageErrorMessage = '';
+      if (supaAdmin) {
+        const bucket = folder === 'reviews' ? 'review-images' : 'product-media';
+        const safeSubfolder = sanitizeStorageSegment(productId || name, 'general');
+        const safeName = sanitizeStorageSegment(name, 'media');
+        const digest16 = cryptoModule.createHash('sha256').update(parsedImage.buffer).digest('hex').slice(0, 16);
+        const objectPath = `${safeSubfolder}/${digest16}-${safeName}.${parsedImage.ext}`;
+
+        try {
+          const { error: uploadError } = await supaAdmin.storage
+            .from(bucket)
+            .upload(objectPath, parsedImage.buffer, {
+              contentType: parsedImage.mime,
+              cacheControl: '31536000',
+              upsert: false
+            });
+
+          const isAlreadyExists = Boolean(
+            uploadError && (
+              String(uploadError.statusCode || '') === '409' ||
+              uploadError.status === 409 ||
+              /already exists|duplicate/i.test(String(uploadError.message || ''))
+            )
+          );
+
+          if (!uploadError || isAlreadyExists) {
+            const { data: pubData } = supaAdmin.storage.from(bucket).getPublicUrl(objectPath);
+            const publicUrl = String(pubData?.publicUrl || '').trim();
+            if (publicUrl && /^https?:\/\//i.test(publicUrl)) {
+              return response.status(201).json({
+                ok: true,
+                provider: 'supabase-storage',
+                bucket,
+                path: objectPath,
+                url: publicUrl,
+                imageUrl: publicUrl,
+                deduplicated: isAlreadyExists,
+                contentType: parsedImage.mime
+              });
+            }
+            storageErrorMessage = 'URL publique non générée par Supabase Storage.';
+          } else {
+            storageErrorMessage = uploadError.message || 'Erreur Supabase Storage.';
+          }
+        } catch (supaErr) {
+          storageErrorMessage = supaErr?.message || 'Erreur réseau Supabase Storage.';
+        }
+        console.warn('[Upload] Échec Supabase Storage:', storageErrorMessage);
+      }
+
       if (imgbbKey) {
         try {
           const base64Body = normalizedDataUrl.split(',')[1] || '';
@@ -3279,12 +3950,22 @@ function createServer(options = {}) {
               url: hostedUrl,
               imageUrl: hostedUrl,
               path: folder,
-              contentType: 'image'
+              contentType: parsedImage.mime
             });
           }
+          storageErrorMessage = imgbbJson?.error?.message || `ImgBB HTTP ${imgbbRes.status}`;
         } catch (proxyErr) {
-          console.warn('[Upload] ImgBB proxy fallback to validated dataUrl:', proxyErr?.message || proxyErr);
+          storageErrorMessage = proxyErr?.message || 'ImgBB indisponible.';
+          console.warn('[Upload] ImgBB fallback error:', storageErrorMessage);
         }
+      }
+
+      // If an external storage provider was configured and failed, fail explicitly instead of silently returning base64
+      if (supaAdmin || imgbbKey) {
+        return response.status(502).json({
+          ok: false,
+          error: storageErrorMessage || 'Échec du téléversement vers le stockage cloud.'
+        });
       }
 
       return response.status(201).json({
@@ -3294,11 +3975,11 @@ function createServer(options = {}) {
         imageUrl: normalizedDataUrl,
         dataUrl: normalizedDataUrl,
         path: folder,
-        contentType: 'image'
+        contentType: parsedImage.mime
       });
     } catch (error) {
       console.error('[Upload] Échec validation Base64:', error);
-      return response.status(400).json({ error: error?.message || 'Upload impossible.' });
+      return response.status(400).json({ ok: false, error: error?.message || 'Upload impossible.' });
     }
   });
 

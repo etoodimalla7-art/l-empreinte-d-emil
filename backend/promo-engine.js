@@ -167,7 +167,7 @@ function signToken(payload, secret) {
   return `${headerB64}.${bodyB64}.${sig}`;
 }
 
-function verifyToken(token, secret) {
+function verifyToken(token, secret, nowMs = Date.now()) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) return null;
   const [headerB64, bodyB64, sigB64] = parts;
@@ -182,7 +182,7 @@ function verifyToken(token, secret) {
   }
   try {
     const decoded = JSON.parse(Buffer.from(bodyB64, 'base64url').toString('utf8'));
-    if (!decoded || typeof decoded.exp !== 'number' || decoded.exp < Date.now()) {
+    if (!decoded || typeof decoded.exp !== 'number' || decoded.exp < nowMs) {
       return null;
     }
     return decoded;
@@ -551,7 +551,7 @@ export function createPromoEngine({
         const match = auth.match(/^Bearer\s+(.+)$/i);
         if (!match) return null;
         const token = match[1].trim();
-        return verifyToken(token, getSigningSecretLocked());
+        return verifyToken(token, getSigningSecretLocked(), getNow());
       });
     },
 
@@ -1483,6 +1483,39 @@ export function createPromoEngine({
           await persistState();
         }
         return state.orders;
+      });
+    },
+
+    async getSigningSecret() {
+      return withLock(async () => {
+        await ensureLoaded();
+        return getSigningSecretLocked();
+      });
+    },
+
+    async updateOrderStatus(orderId, statusLabel) {
+      const targetId = String(orderId || '').trim();
+      const nextStatus = String(statusLabel || '').trim();
+      if (!targetId || !nextStatus) return { ok: false, updated: false };
+      const nowIso = new Date(getNow()).toISOString();
+      const client = getSupabaseClient?.();
+      if (await ensureSupabaseSchema(client)) {
+        await client
+          .from('orders')
+          .update({ status: nextStatus, updated_at: nowIso })
+          .eq('id', targetId)
+          .catch(() => {});
+      }
+      return withLock(async () => {
+        await ensureLoaded();
+        const order = state.orders.find(o => o.id === targetId || o.reference === targetId);
+        if (order) {
+          order.status = nextStatus;
+          order.updatedAt = nowIso;
+          await persistState();
+          return { ok: true, updated: true, orderId: order.id, status: nextStatus };
+        }
+        return { ok: true, updated: false, orderId: targetId, status: nextStatus };
       });
     }
   };

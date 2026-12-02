@@ -5,241 +5,656 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
 <meta name="theme-color" content="#0A0A0A">
 <title>Mon Compte — L'Empreinte D'Emil</title>
+<meta name="description" content="Votre espace privé L'Empreinte D'Emil : profil, suivi de commandes, pièces favorites et privilèges Maison.">
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=Jost:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <style>
-:root{--gold:#C9A84C;--gold-light:#E8C97A;--gold-dark:#9A7530;--noir:#0A0A0A;--dark:#111111;--dark-2:#1A1A1A;--dark-3:#222222;--dark-4:#2E2E2E;--muted:#888888;--light:#F5F0E8;--danger:#C0392B;--success:#27AE60;--font-display:'Cormorant Garamond',serif;--font-body:'Jost',sans-serif;--transition:.3s cubic-bezier(.25,.46,.45,.94);--shadow:0 8px 32px rgba(0,0,0,.4)}
+:root{
+  --noir:#0A0A0A;
+  --obsidian:#111111;
+  --surface:#161616;
+  --surface-2:#1E1E1E;
+  --gold:#C9A84C;
+  --gold-light:#E8C97A;
+  --gold-dim:rgba(201,168,76,.18);
+  --ivory:#F5F0E8;
+  --muted:#9A958C;
+  --danger:#C0392B;
+  --success:#2E9E63;
+  --info:#5B8FD6;
+  --font-display:'Cormorant Garamond',Georgia,serif;
+  --font-body:'Jost',sans-serif;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-body{font-family:var(--font-body);background:var(--noir);color:var(--light);font-size:14px;line-height:1.6;overflow-x:hidden}
-img{max-width:100%;display:block;height:auto}a{color:var(--gold);text-decoration:none}button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-input,textarea,select{font-family:inherit;font-size:16px}
-.container{max-width:1200px;margin:0 auto;padding:0 clamp(16px, 4vw, 24px)}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  font-family:var(--font-body);
+  background:var(--noir);
+  color:var(--ivory);
+  font-size:14px;
+  line-height:1.6;
+  overflow-x:hidden;
+  font-feature-settings:"tnum" 1;
+}
+img{max-width:100%;display:block;height:auto}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,textarea,select{font-family:inherit;font-size:16px;color:var(--ivory)}
 .hidden{display:none!important}
-.svg-icon{width:clamp(14px, 3vw, 18px);height:clamp(14px, 3vw, 18px);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.tabular{font-variant-numeric:tabular-nums}
+.container{max-width:1220px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
 
 /* NAV */
-.nav{position:sticky;top:0;z-index:100;background:rgba(10,10,10,.96);backdrop-filter:blur(20px);border-bottom:1px solid rgba(201,168,76,.15);padding:clamp(10px, 2vw, 12px) 0}
-.nav-inner{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1200px;margin:0 auto;padding:0 clamp(12px, 4vw, 16px);flex-wrap:wrap}
-.nav-logo{font-family:var(--font-display);font-size:clamp(16px, 4vw, 18px);font-weight:600;color:var(--gold);letter-spacing:.05em;line-height:1.1;flex-shrink:0}
+.nav{
+  position:sticky;top:0;z-index:100;
+  background:rgba(10,10,10,.94);
+  backdrop-filter:blur(18px);
+  border-bottom:1px solid var(--gold-dim);
+}
+.nav-inner{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  max-width:1220px;margin:0 auto;padding:14px clamp(16px,4vw,32px);
+}
+.nav-logo{
+  font-family:var(--font-display);font-size:clamp(17px,3.2vw,22px);
+  font-weight:500;letter-spacing:.08em;color:var(--gold);line-height:1.05;flex-shrink:0;
+}
 .nav-logo em{font-style:italic;font-weight:300}
-.nav-logo small{display:block;font-size:clamp(8px, 2vw, 9px);letter-spacing:.2em;font-weight:300;color:rgba(201,168,76,.6);margin-top:2px}
-.nav-links{display:flex;gap:clamp(4px, 1.5vw, 6px);align-items:center;flex-wrap:wrap}
-.nav-links a{padding:clamp(6px, 1.5vw, 6px) clamp(8px, 2vw, 12px);font-size:clamp(9px, 2.5vw, 11px);font-weight:600;color:var(--muted);border-radius:6px;transition:var(--transition);letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;gap:clamp(4px, 1vw, 6px)}
-.nav-links a:hover{color:var(--gold);background:rgba(201,168,76,.08)}
-.nav-links a.active { color: var(--gold); }
+.nav-logo small{
+  display:block;font-family:var(--font-body);font-size:9px;
+  letter-spacing:.26em;text-transform:uppercase;color:var(--muted);margin-top:3px;
+}
+.nav-right{display:flex;align-items:center;gap:clamp(6px,1.8vw,16px);flex-wrap:wrap;justify-content:flex-end}
+.nav-links{display:flex;align-items:center;gap:4px}
+.nav-links a{
+  padding:8px 12px;font-size:11px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);transition:color .25s var(--ease),border-color .25s;
+  border-bottom:1px solid transparent;white-space:nowrap;
+}
+.nav-links a:hover{color:var(--ivory)}
+.nav-links a.active{color:var(--gold);border-bottom-color:var(--gold)}
+.lang-toggle{
+  display:inline-flex;border:1px solid var(--gold-dim);border-radius:2px;overflow:hidden;flex-shrink:0;
+}
+.lang-toggle button{
+  padding:5px 9px;font-size:10px;font-weight:600;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);transition:all .2s;
+}
+.lang-toggle button.active{background:var(--gold);color:var(--noir)}
+@media(max-width:640px){
+  .nav-inner{flex-wrap:wrap;gap:10px;padding:12px 16px}
+  .nav-logo{max-width:100%}
+  .nav-right{width:100%;justify-content:space-between;gap:8px}
+  .nav-links{flex-wrap:wrap;gap:2px}
+  .nav-links a{padding:6px 8px;font-size:10px;letter-spacing:.1em}
+}
 
-.hero{padding:clamp(32px, 8vw, 48px) 0 clamp(24px, 6vw, 32px);text-align:center;background:linear-gradient(135deg,var(--noir),var(--dark-2));border-bottom:1px solid rgba(201,168,76,.1)}
-.hero-title{font-family:var(--font-display);font-size:clamp(28px, 8vw, 56px);font-weight:300;line-height:1;margin-bottom:8px}
+/* NOTICE STRIP */
+.maison-notice{
+  background:linear-gradient(90deg,rgba(201,168,76,.1),rgba(201,168,76,.04));
+  border-bottom:1px solid var(--gold-dim);
+  padding:10px clamp(16px,4vw,32px);
+  text-align:center;font-size:12px;letter-spacing:.04em;color:var(--gold-light);
+}
+
+/* HERO */
+.hero{
+  position:relative;overflow:hidden;
+  padding:clamp(40px,8vw,72px) 0 clamp(36px,7vw,56px);
+  border-bottom:1px solid var(--gold-dim);
+  background:radial-gradient(ellipse 75% 70% at 50% 0%,rgba(201,168,76,.11),transparent 70%),linear-gradient(180deg,var(--obsidian),var(--noir));
+}
+.hero-bg-img{
+  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  opacity:.24;pointer-events:none;filter:saturate(.85);
+}
+.hero-inner{position:relative;z-index:2;text-align:center;max-width:720px;margin:0 auto}
+.hero-eyebrow{
+  display:inline-flex;align-items:center;gap:14px;
+  font-size:10px;font-weight:600;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);
+  margin-bottom:14px;
+}
+.hero-eyebrow::before,.hero-eyebrow::after{content:'';width:26px;height:1px;background:rgba(201,168,76,.55)}
+.hero-title{
+  font-family:var(--font-display);font-size:clamp(34px,7vw,60px);
+  font-weight:300;line-height:1.03;letter-spacing:.02em;margin-bottom:12px;
+}
 .hero-title em{font-style:italic;color:var(--gold)}
-.hero-sub{font-size:clamp(12px, 3vw, 13px);color:var(--muted);max-width:480px;margin:0 auto}
+.hero-sub{font-size:clamp(13px,2.5vw,15px);color:var(--muted);max-width:540px;margin:0 auto}
 
-.tabs-bar{display:flex;gap:4px;margin:clamp(16px, 4vw, 24px) auto;max-width:600px;padding:4px;background:var(--dark-2);border-radius:10px;border:1px solid rgba(201,168,76,.12);overflow-x:auto;scrollbar-width:none}
-.tabs-bar::-webkit-scrollbar{display:none}
-.tab-btn{flex:1;padding:clamp(8px, 2vw, 10px) clamp(10px, 3vw, 14px);border-radius:7px;font-size:clamp(10px, 2.5vw, 11px);font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);transition:var(--transition);display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
-.tab-btn.active{background:var(--gold);color:var(--noir)}
-.tab-btn:hover:not(.active){color:var(--gold);background:rgba(201,168,76,.08)}
+/* AUTHENTICATION CARD */
+.auth-wrap{padding:clamp(32px,7vw,64px) 0}
+.auth-card{
+  max-width:460px;margin:0 auto;
+  background:var(--surface);border:1px solid var(--gold-dim);
+  padding:clamp(24px,5vw,40px);
+}
+.auth-title{font-family:var(--font-display);font-size:clamp(24px,5vw,30px);font-weight:400;text-align:center;margin-bottom:8px}
+.auth-sub{font-size:13px;color:var(--muted);text-align:center;margin-bottom:24px}
+.auth-note{
+  margin-top:16px;padding-top:16px;border-top:1px solid rgba(245,240,232,.07);
+  font-size:11px;color:var(--muted);text-align:center;line-height:1.5;
+}
 
-.tab-panel{display:none;padding-bottom:clamp(32px, 8vw, 48px)}
-.tab-panel.active{display:block;animation:fadeUp .3s ease}
-@keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+/* FORMS & BUTTONS */
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:640px){.form-grid{grid-template-columns:1fr}}
+.form-group{margin-bottom:16px}
+.form-label{
+  display:block;font-size:10px;font-weight:600;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--gold);margin-bottom:7px;
+}
+.form-input,.form-select,.form-textarea{
+  width:100%;background:var(--obsidian);border:1px solid rgba(201,168,76,.22);
+  border-radius:2px;padding:12px 14px;color:var(--ivory);outline:none;
+  transition:border-color .25s,box-shadow .25s;
+}
+.form-input:focus,.form-select:focus,.form-textarea:focus{
+  border-color:var(--gold);box-shadow:0 0 0 2px rgba(201,168,76,.12);
+}
+.form-input[readonly]{opacity:.68;cursor:not-allowed;background:rgba(255,255,255,.03)}
+.form-hint{font-size:11px;color:var(--muted);margin-top:5px}
 
-/* FAVORITES */
-.fav-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 160px),1fr));gap:clamp(8px, 2vw, 12px)}
-@media(min-width:560px){.fav-grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}}
-.fav-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:12px;overflow:hidden;transition:var(--transition);position:relative;display:flex;flex-direction:column}
-.fav-card:hover{border-color:rgba(201,168,76,.35);transform:translateY(-3px);box-shadow:var(--shadow)}
-.fav-img{width:100%; aspect-ratio: 1 / 1; background:var(--dark-3); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative}
-.fav-img img {position: absolute;top: 0; left: 0;width: 100%;height: 100%;object-fit: cover;}
-.fav-img-placeholder{color:var(--muted);opacity:.4; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;}
-.fav-img-placeholder svg{width:40px;height:40px}
-.fav-heart{position:absolute;top:8px;right:8px;width:clamp(28px, 8vw, 32px);height:clamp(28px, 8vw, 32px);border-radius:50%;background:rgba(10,10,10,.75);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;color:#e74c3c;cursor:pointer;transition:var(--transition);z-index:2;border:1px solid rgba(231,76,60,.3)}
-.fav-heart:hover{background:#e74c3c;color:#fff;transform:scale(1.1)}
-.fav-heart svg{width:clamp(14px, 4vw, 16px);height:clamp(14px, 4vw, 16px);fill:currentColor}
-.fav-info{padding:clamp(10px, 3vw, 12px);display:flex;flex-direction:column;flex:1}
-.fav-name{font-family:var(--font-display);font-size:clamp(13px, 3.5vw, 15px);font-weight:500;margin-bottom:4px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fav-price{font-family:var(--font-display);font-size:clamp(14px, 4vw, 16px);color:var(--gold);margin-bottom:10px;font-weight:600}
-.fav-stats{display:flex;gap:clamp(4px, 1.5vw, 6px);font-size:clamp(9px, 2.5vw, 10px);color:var(--muted);margin-bottom:8px;align-items:center;flex-wrap:wrap}
-.fav-stars{color:var(--gold);letter-spacing:1px;display:flex;align-items:center;gap:2px}
-.fav-stars svg{width:clamp(10px, 3vw, 12px);height:clamp(10px, 3vw, 12px);fill:currentColor}
-.fav-badge{background:rgba(201,168,76,.12);color:var(--gold);padding:2px 6px;border-radius:8px;border:1px solid rgba(201,168,76,.25);display:inline-flex;align-items:center;gap:3px}
-.fav-badge svg{width:clamp(8px, 2vw, 10px);height:clamp(8px, 2vw, 10px)}
-.fav-badge.success{background:rgba(39,174,96,.15);color:var(--success);border-color:rgba(39,174,96,.3)}
-.fav-actions{display:flex;gap:clamp(4px, 1.5vw, 6px);margin-top:auto}
-.fav-actions button{flex:1;padding:clamp(6px, 2vw, 8px);font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:6px;transition:var(--transition);display:flex;align-items:center;justify-content:center;gap:4px}
-.fav-actions button svg{width:clamp(10px, 3vw, 12px);height:clamp(10px, 3vw, 12px)}
-.fav-add{background:var(--gold);color:var(--noir)}
-.fav-add:hover{background:var(--gold-light)}
-.fav-view{background:var(--dark-3);color:var(--light);border:1px solid rgba(245,240,232,.1); align-items: center; justify-content: center; display: flex; text-decoration: none;}
-.fav-view:hover{border-color:var(--gold);color:var(--gold)}
-
-/* PARRAINAGE */
-.ref-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:12px;padding:clamp(20px, 5vw, 24px);max-width:600px;margin:0 auto 24px;text-align:center}
-.ref-balance{font-family:var(--font-display);font-size:clamp(36px, 10vw, 48px);color:var(--gold);font-weight:600;line-height:1;margin-bottom:4px}
-.ref-balance-lbl{font-size:clamp(9px, 2.5vw, 11px);text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:20px}
-.ref-link-box{display:flex;gap:8px;background:var(--dark-3);border:1px dashed rgba(201,168,76,.4);border-radius:8px;padding:clamp(8px, 2vw, 12px);margin-bottom:16px;flex-wrap:wrap}
-.ref-link-box input{flex:1;min-width:150px;background:transparent;border:none;color:var(--gold);font-size:clamp(11px, 2.5vw, 13px);outline:none;font-family:monospace}
-.ref-copy-btn{background:var(--gold);color:var(--noir);padding:clamp(6px, 2vw, 8px) clamp(10px, 3vw, 16px);border-radius:6px;font-size:clamp(10px, 2.5vw, 11px);font-weight:700;letter-spacing:.05em;transition:var(--transition);white-space:nowrap}
-.ref-copy-btn:hover{background:var(--gold-light)}
-.ref-share-btn{width:100%;background:#25D366;color:#fff;padding:clamp(12px, 3vw, 14px);border-radius:8px;font-size:clamp(12px, 3vw, 13px);font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;transition:var(--transition);margin-bottom:16px}
-.ref-share-btn:hover{background:#1ebc5a;transform:translateY(-1px)}
-.ref-info{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);line-height:1.6;text-align:left;background:rgba(201,168,76,.05);padding:clamp(10px, 3vw, 14px);border-radius:8px}
-.ref-info b{color:var(--gold)}
-.ref-history{max-width:600px;margin:0 auto}
-.ref-hist-item{display:flex;justify-content:space-between;align-items:center;padding:clamp(8px, 2vw, 12px);background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:8px;margin-bottom:8px}
-.ref-hist-name{font-size:clamp(12px, 3vw, 13px);font-weight:500}
-.ref-hist-date{font-size:clamp(10px, 2.5vw, 11px);color:var(--muted);margin-top:2px}
-.ref-hist-pts{font-family:var(--font-display);font-size:clamp(14px, 4vw, 16px);color:var(--success);font-weight:600}
-
-/* ORDERS & REVIEWS */
-.orders-list,.reviews-list{display:flex;flex-direction:column;gap:clamp(8px, 2vw, 12px)}
-.order-card,.review-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:12px;padding:clamp(12px, 3vw, 16px);transition:var(--transition)}
-.order-head,.review-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;flex-wrap:wrap;gap:8px}
-.order-id{font-size:clamp(9px, 2.5vw, 10px);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-.order-id strong{color:var(--gold);font-weight:600;font-size:clamp(11px, 3vw, 13px);display:block;margin-top:2px;letter-spacing:normal;text-transform:none}
-.order-date{font-size:clamp(9px, 2.5vw, 10px);color:var(--muted);text-align:right}
-.order-total{font-family:var(--font-display);font-size:clamp(16px, 4vw, 18px);color:var(--gold);text-align:right;font-weight:600}
-.order-status{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;font-size:clamp(8px, 2vw, 9px);font-weight:600;letter-spacing:.05em;text-transform:uppercase;background:rgba(39,174,96,.15);color:var(--success);border:1px solid rgba(39,174,96,.3)}
-.order-status svg{width:clamp(8px, 2vw, 10px);height:clamp(8px, 2vw, 10px)}
-.order-items{display:flex;flex-direction:column;gap:4px;margin:8px 0;padding:8px 0;border-top:1px solid rgba(245,240,232,.05);border-bottom:1px solid rgba(245,240,232,.05)}
-.order-item{display:flex;justify-content:space-between;font-size:clamp(10px, 2.5vw, 11px);gap:8px}
-.order-item-name{flex:1;color:var(--light);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.order-item-qty{color:var(--muted);flex-shrink:0}
-.order-item-price{color:var(--gold);font-weight:500;flex-shrink:0}
-
-/* EMPTY & ACCOUNT & LOGIN */
-.empty-state{text-align:center;padding:clamp(32px, 8vw, 48px) 16px;color:var(--muted)}
-.empty-icon{margin:0 auto 16px;opacity:.4;color:var(--gold)}
-.empty-icon svg{width:clamp(40px, 10vw, 56px);height:clamp(40px, 10vw, 56px)}
-.empty-title{font-family:var(--font-display);font-size:clamp(18px, 5vw, 20px);color:var(--light);margin-bottom:4px}
-.empty-sub{font-size:clamp(11px, 2.5vw, 12px);margin-bottom:16px}
-.account-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:12px;padding:clamp(16px, 4vw, 20px);max-width:480px;margin:0 auto}
-.account-avatar{width:clamp(48px, 12vw, 64px);height:clamp(48px, 12vw, 64px);border-radius:50%;background:linear-gradient(135deg,var(--gold-dark),var(--gold));color:var(--noir);font-family:var(--font-display);font-size:clamp(20px, 6vw, 28px);font-weight:700;display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
-.account-name{font-family:var(--font-display);font-size:clamp(18px, 5vw, 22px);text-align:center;margin-bottom:2px}
-.account-phone{text-align:center;font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);margin-bottom:16px}
-.account-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:clamp(4px, 1.5vw, 8px);margin-bottom:16px}
-.account-stat{background:var(--dark-3);border-radius:10px;padding:clamp(8px, 2vw, 12px);text-align:center}
-.account-stat-num{font-family:var(--font-display);font-size:clamp(18px, 5vw, 24px);color:var(--gold);font-weight:600;line-height:1}
-.account-stat-lbl{font-size:clamp(8px, 2vw, 9px);text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-top:4px}
-.account-actions{display:flex;gap:8px;flex-wrap:wrap}
-.account-actions .btn{flex:1;padding:clamp(8px, 2vw, 10px) clamp(10px, 3vw, 14px);font-size:clamp(10px, 2.5vw, 11px)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:clamp(10px, 2.5vw, 12px) clamp(14px, 4vw, 18px);font-size:clamp(10px, 2.5vw, 11px);font-weight:600;letter-spacing:.08em;text-transform:uppercase;border-radius:8px;transition:var(--transition);text-decoration:none}
-.btn svg{width:clamp(12px, 3vw, 14px);height:clamp(12px, 3vw, 14px)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:12px 20px;font-size:11px;font-weight:600;letter-spacing:.16em;
+  text-transform:uppercase;border-radius:2px;transition:all .25s var(--ease);
+  white-space:nowrap;
+}
 .btn-primary{background:var(--gold);color:var(--noir)}
 .btn-primary:hover{background:var(--gold-light)}
-.btn-outline{background:transparent;color:var(--light);border:1px solid rgba(245,240,232,.2)}
+.btn-primary:disabled{opacity:.45;cursor:not-allowed}
+.btn-outline{background:transparent;color:var(--ivory);border:1px solid rgba(201,168,76,.35)}
 .btn-outline:hover{border-color:var(--gold);color:var(--gold)}
+.btn-ghost{background:transparent;color:var(--muted);border:1px solid rgba(245,240,232,.14)}
+.btn-ghost:hover{color:var(--ivory);border-color:rgba(245,240,232,.35)}
+.btn-danger-outline{background:transparent;color:#E27C72;border:1px solid rgba(192,57,43,.4)}
+.btn-danger-outline:hover{background:rgba(192,57,43,.12)}
 .btn-full{width:100%}
-.login-card{max-width:400px;margin:clamp(24px, 6vw, 32px) auto;background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:16px;padding:clamp(20px, 5vw, 24px)}
-.login-title{font-family:var(--font-display);font-size:clamp(20px, 5vw, 22px);text-align:center;margin-bottom:4px}
-.login-sub{font-size:clamp(11px, 2.5vw, 12px);color:var(--muted);text-align:center;margin-bottom:20px;line-height:1.5}
-.form-group{margin-bottom:12px}
-.form-label{display:block;font-size:clamp(9px, 2.5vw, 10px);font-weight:600;letter-spacing:.15em;text-transform:uppercase;color:var(--gold);margin-bottom:5px}
-.form-input{width:100%;background:var(--dark-3);border:1px solid rgba(201,168,76,.2);border-radius:8px;padding:clamp(10px, 3vw, 12px) clamp(12px, 3vw, 14px);color:var(--light);font-size:16px;outline:none;transition:var(--transition)}
-.form-input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(201,168,76,.1)}
-.form-input::placeholder{color:var(--muted)}
+.btn-sm{padding:8px 14px;font-size:10px}
 
-.footer{background:var(--dark-2);border-top:1px solid rgba(201,168,76,.1);padding:clamp(20px, 5vw, 24px) 0;text-align:center;color:var(--muted);font-size:clamp(10px, 2.5vw, 11px);margin-top:clamp(32px, 8vw, 40px)}
-.footer a{color:var(--gold)}
+.alert{
+  padding:12px 14px;border-radius:2px;font-size:12px;margin-bottom:16px;
+  border-left:2px solid var(--gold);background:rgba(201,168,76,.08);color:var(--ivory);
+}
+.alert.error{border-left-color:var(--danger);background:rgba(192,57,43,.14);color:#F7C6C2}
+.alert.success{border-left-color:var(--success);background:rgba(46,158,99,.14);color:#BCEBD1}
 
-#toast{position:fixed;bottom:clamp(16px, 4vw, 20px);left:50%;transform:translateX(-50%) translateY(100px);background:rgba(19,18,14,.97);border:1px solid rgba(201,168,76,.5);border-radius:10px;padding:clamp(10px, 3vw, 12px) clamp(16px, 4vw, 20px);font-size:clamp(11px, 2.5vw, 12px);z-index:9999;transition:transform .4s cubic-bezier(.25,.46,.45,.94);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 32px);box-shadow:0 12px 34px rgba(0,0,0,.5);text-align:center;justify-content:center}
+/* ACCOUNT SHELL */
+.suite-wrap{padding:clamp(24px,5vw,44px) 0 clamp(48px,8vw,80px)}
+.member-header{
+  display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;
+  padding:clamp(20px,4vw,28px);background:var(--surface);
+  border:1px solid var(--gold-dim);margin-bottom:24px;
+}
+.member-identity{display:flex;align-items:center;gap:18px;min-width:0}
+.member-seal{
+  width:56px;height:56px;border-radius:50%;flex-shrink:0;
+  border:1px solid var(--gold);background:linear-gradient(135deg,#241D0E,#12100B);
+  color:var(--gold);font-family:var(--font-display);font-size:24px;font-weight:500;
+  display:flex;align-items:center;justify-content:center;letter-spacing:.04em;
+}
+.member-meta-eyebrow{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:2px}
+.member-name{font-family:var(--font-display);font-size:clamp(22px,4vw,30px);font-weight:400;line-height:1.1}
+.member-sub{font-size:12px;color:var(--muted);margin-top:3px;word-break:break-word}
+.member-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* TABS */
+.tabs-nav{
+  display:flex;gap:0;border-bottom:1px solid var(--gold-dim);
+  margin-bottom:28px;overflow-x:auto;scrollbar-width:none;
+}
+.tabs-nav::-webkit-scrollbar{display:none}
+.tab-btn{
+  padding:13px 18px;font-size:11px;font-weight:600;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--muted);white-space:nowrap;
+  border-bottom:2px solid transparent;transition:color .25s,border-color .25s;
+}
+.tab-btn:hover{color:var(--ivory)}
+.tab-btn.active{color:var(--gold);border-bottom-color:var(--gold)}
+.tab-panel{display:none}
+.tab-panel.active{display:block;animation:panelIn .28s var(--ease)}
+@keyframes panelIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* KPI & DASHBOARD GRID */
+.kpi-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:28px;
+}
+@media(max-width:780px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi-card{
+  background:var(--surface);border:1px solid var(--gold-dim);padding:20px;
+}
+.kpi-label{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.kpi-value{font-family:var(--font-display);font-size:clamp(28px,5vw,38px);font-weight:400;color:var(--gold);line-height:1}
+.kpi-sub{font-size:11px;color:var(--muted);margin-top:6px}
+
+.dash-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:20px}
+@media(max-width:860px){.dash-grid{grid-template-columns:1fr}}
+.editorial-card{
+  background:var(--surface);border:1px solid var(--gold-dim);padding:clamp(18px,3.5vw,26px);
+}
+.card-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid rgba(245,240,232,.07);
+}
+.card-title{font-family:var(--font-display);font-size:22px;font-weight:400}
+
+.notif-item{
+  padding:12px 0;border-bottom:1px solid rgba(245,240,232,.06);
+}
+.notif-item:last-child{border-bottom:none;padding-bottom:0}
+.notif-title{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--gold);text-transform:uppercase}
+.notif-msg{font-size:13px;color:var(--ivory);margin-top:2px}
+.notif-date{font-size:11px;color:var(--muted);margin-top:2px}
+
+/* STATUS INDICATORS (NO PILLS) */
+.status-mark{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;
+  font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;
+  border-radius:2px;border:1px solid rgba(201,168,76,.35);color:var(--gold);
+  background:rgba(201,168,76,.08);
+}
+.status-mark.success{border-color:rgba(46,158,99,.45);color:#6DD49E;background:rgba(46,158,99,.1)}
+.status-mark.info{border-color:rgba(91,143,214,.45);color:#98BCF0;background:rgba(91,143,214,.1)}
+.status-mark.danger{border-color:rgba(192,57,43,.45);color:#E58C83;background:rgba(192,57,43,.1)}
+.status-mark.neutral{border-color:rgba(245,240,232,.2);color:var(--ivory);background:rgba(245,240,232,.04)}
+
+/* ORDERS */
+.filter-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.filter-btn{
+  padding:7px 14px;font-size:10px;font-weight:600;letter-spacing:.14em;
+  text-transform:uppercase;border:1px solid var(--gold-dim);color:var(--muted);border-radius:2px;
+}
+.filter-btn.active{background:var(--gold);color:var(--noir);border-color:var(--gold)}
+.orders-stack{display:flex;flex-direction:column;gap:14px}
+.order-card{
+  background:var(--surface);border:1px solid var(--gold-dim);padding:clamp(16px,3vw,22px);
+  transition:border-color .25s;
+}
+.order-card:hover{border-color:rgba(201,168,76,.45)}
+.order-top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.order-ref{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.order-ref strong{display:block;font-family:var(--font-display);font-size:19px;color:var(--ivory);letter-spacing:.02em;text-transform:none;margin-top:2px}
+.order-total-col{text-align:right}
+.order-price{font-family:var(--font-display);font-size:22px;color:var(--gold);font-weight:500;margin-top:6px}
+.order-lines{border-top:1px solid rgba(245,240,232,.07);border-bottom:1px solid rgba(245,240,232,.07);padding:10px 0;margin-bottom:12px}
+.order-line{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:3px 0}
+.order-line-name{color:var(--ivory);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.order-line-meta{color:var(--muted);flex-shrink:0}
+.order-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+
+/* FAVORITES GRID */
+.fav-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:18px;
+}
+.fav-card{
+  background:var(--surface);border:1px solid var(--gold-dim);
+  display:flex;flex-direction:column;transition:border-color .25s,transform .25s;
+}
+.fav-card:hover{border-color:rgba(201,168,76,.45);transform:translateY(-2px)}
+.fav-media{
+  position:relative;aspect-ratio:3/4;background:linear-gradient(145deg,#1A1916,#101010);overflow:hidden;
+}
+.fav-media img{width:100%;height:100%;object-fit:cover}
+.fav-fallback{
+  width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  color:rgba(201,168,76,.4);font-family:var(--font-display);font-size:15px;letter-spacing:.12em;text-transform:uppercase;
+}
+.fav-remove{
+  position:absolute;top:10px;right:10px;width:34px;height:34px;
+  background:rgba(10,10,10,.82);border:1px solid var(--gold-dim);
+  color:var(--gold);display:flex;align-items:center;justify-content:center;
+  transition:all .2s;
+}
+.fav-remove:hover{background:var(--danger);border-color:var(--danger);color:#fff}
+.fav-body{padding:16px;display:flex;flex-direction:column;flex:1;gap:8px}
+.fav-name{font-family:var(--font-display);font-size:19px;font-weight:400;line-height:1.2}
+.fav-stock{font-size:10px;letter-spacing:.15em;text-transform:uppercase}
+.fav-stock.in{color:#6DD49E}
+.fav-stock.out{color:#E58C83}
+.fav-price{font-family:var(--font-display);font-size:18px;color:var(--gold);margin-top:auto}
+.fav-actions{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:8px}
+
+/* PARRAINAGE & REVIEWS */
+.ref-box{max-width:680px}
+.ref-link-row{
+  display:flex;gap:10px;align-items:center;background:var(--obsidian);
+  border:1px dashed rgba(201,168,76,.45);padding:10px 12px;margin:16px 0;flex-wrap:wrap;
+}
+.ref-link-row input{
+  flex:1;min-width:180px;background:transparent;border:none;color:var(--gold);font-size:13px;outline:none;
+}
+.ref-hist-row{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:12px 0;border-bottom:1px solid rgba(245,240,232,.06);font-size:13px;
+}
+
+.review-item{
+  background:var(--surface);border:1px solid var(--gold-dim);padding:18px;margin-bottom:12px;
+}
+.review-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.review-stars{display:inline-flex;gap:3px;color:var(--gold)}
+
+/* EMPTY STATE */
+.empty-box{
+  text-align:center;padding:48px 20px;background:var(--surface);border:1px solid var(--gold-dim);
+}
+.empty-title{font-family:var(--font-display);font-size:24px;margin-bottom:6px}
+.empty-sub{font-size:13px;color:var(--muted);margin-bottom:20px;max-width:420px;margin-left:auto;margin-right:auto}
+
+/* MODAL DETAIL COMMANDE */
+.modal-backdrop{
+  position:fixed;inset:0;z-index:200;background:rgba(5,5,5,.86);backdrop-filter:blur(8px);
+  display:flex;align-items:center;justify-content:center;padding:16px;
+}
+.modal-panel{
+  width:100%;max-width:680px;max-height:90vh;overflow-y:auto;
+  background:var(--surface);border:1px solid rgba(201,168,76,.35);
+  padding:clamp(20px,4vw,32px);
+}
+.modal-head{
+  display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--gold-dim);
+}
+.timeline-bar{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:16px 0 22px;
+}
+@media(max-width:540px){.timeline-bar{grid-template-columns:repeat(2,1fr)}}
+.tl-step{
+  padding:10px;border:1px solid rgba(245,240,232,.1);background:var(--obsidian);
+  font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+}
+.tl-step.done{border-color:rgba(201,168,76,.45);color:var(--gold)}
+.tl-step.active{border-color:var(--gold);background:rgba(201,168,76,.12);color:var(--ivory)}
+.modal-item{
+  display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(245,240,232,.06);
+}
+.modal-thumb{
+  width:52px;height:52px;flex-shrink:0;background:var(--obsidian);border:1px solid var(--gold-dim);overflow:hidden;
+  display:flex;align-items:center;justify-content:center;color:var(--gold);font-size:11px;
+}
+.modal-thumb img{width:100%;height:100%;object-fit:cover}
+.summary-rows{margin-top:16px;padding-top:14px;border-top:1px solid var(--gold-dim);display:grid;gap:6px;font-size:13px}
+.summary-row{display:flex;justify-content:space-between;color:var(--muted)}
+.summary-row.total{color:var(--gold);font-family:var(--font-display);font-size:20px;padding-top:6px;border-top:1px solid rgba(245,240,232,.08)}
+
+/* FOOTER */
+.footer{
+  border-top:1px solid var(--gold-dim);background:var(--obsidian);
+  padding:32px 0;text-align:center;color:var(--muted);font-size:12px;
+}
+.footer-brand{font-family:var(--font-display);font-size:20px;color:var(--gold);letter-spacing:.08em;margin-bottom:6px}
+.footer-links{display:flex;justify-content:center;gap:20px;margin-top:10px;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.footer-links a:hover{color:var(--gold)}
+
+#toast{
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(100px);
+  background:var(--surface-2);border:1px solid var(--gold);padding:12px 20px;
+  font-size:12px;letter-spacing:.04em;z-index:999;transition:transform .35s var(--ease);
+  max-width:calc(100vw - 32px);box-shadow:0 14px 36px rgba(0,0,0,.6);
+}
 #toast.show{transform:translateX(-50%) translateY(0)}
-#toast .toast-icon{color:var(--gold);font-size:clamp(14px, 4vw, 16px)}
 </style>
 </head>
 <body>
 
-<nav class="nav">
+<nav class="nav" aria-label="Navigation principale">
   <div class="nav-inner">
-    <a href="index.html" class="nav-logo">L'<em>EMPREINTE</em><small>D'EMIL · DOUALA</small></a>
-    <div class="nav-links">
-      <a href="index.html"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg> Boutique</a>
-      <a href="concours.html"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg> Concours</a>
-      <a href="mon-compte.html" class="active"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg> Compte</a>
+    <a href="index.html" class="nav-logo">L'<em>EMPREINTE</em> D'EMIL<small>Douala · Haute Sélection</small></a>
+    <div class="nav-right">
+      <div class="nav-links">
+        <a href="index.html" data-i18n="navShop">Boutique</a>
+        <a href="concours.html" data-i18n="navConcours">Concours</a>
+        <a href="mon-compte.html" class="active" data-i18n="navAccount">Mon Compte</a>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Langue">
+        <button type="button" id="lang-fr" class="active" onclick="setLang('fr')">FR</button>
+        <button type="button" id="lang-en" onclick="setLang('en')">EN</button>
+      </div>
     </div>
   </div>
 </nav>
 
+<div id="maison-notice-bar" class="maison-notice hidden"></div>
+
 <section class="hero">
-  <div class="container">
-    <h1 class="hero-title">Mon <em>Compte</em></h1>
-    <p class="hero-sub">Vos favoris, vos commandes et vos points de fidélité.</p>
+  <img id="hero-banner-img" class="hero-bg-img hidden" alt="L'Empreinte D'Emil — Espace Privé" referrerpolicy="no-referrer">
+  <div class="container hero-inner">
+    <div class="hero-eyebrow" id="hero-eyebrow">Espace Privé</div>
+    <h1 class="hero-title" id="hero-title">Mon <em>Compte</em></h1>
+    <p class="hero-sub" id="hero-sub">Retrouvez vos commandes, vos pièces favorites et vos privilèges personnels.</p>
   </div>
 </section>
 
-<div class="container" id="login-view">
-  <div class="login-card">
-    <h2 class="login-title">Identification</h2>
-    <p class="login-sub">Entrez votre numéro de téléphone pour retrouver vos favoris et vos points.</p>
-    <div class="form-group"><label class="form-label" for="login-name">Votre prénom</label><input class="form-input" id="login-name" type="text" placeholder="Ex : Marie" autocomplete="given-name"></div>
-    <div class="form-group"><label class="form-label" for="login-phone">Votre numéro de téléphone</label><input class="form-input" id="login-phone" type="tel" placeholder="6XX XXX XXX" autocomplete="tel"></div>
-    <button class="btn btn-primary btn-full" onclick="doLogin()">Accéder à mon compte →</button>
-  </div>
-</div>
-
-<div class="container hidden" id="account-view">
-  <div class="account-card">
-    <div class="account-avatar" id="acc-avatar">M</div>
-    <div class="account-name" id="acc-name">Marie</div>
-    <div class="account-phone" id="acc-phone">+237 6XX XXX XXX</div>
-    <div class="account-stats">
-      <div class="account-stat"><div class="account-stat-num" id="acc-favs">0</div><div class="account-stat-lbl">Favoris</div></div>
-      <div class="account-stat"><div class="account-stat-num" id="acc-orders">0</div><div class="account-stat-lbl">Commandes</div></div>
-      <div class="account-stat"><div class="account-stat-num" id="acc-reviews">0</div><div class="account-stat-lbl">Avis</div></div>
-      <div class="account-stat" style="background:rgba(201,168,76,.1);border:1px solid rgba(201,168,76,.3)"><div class="account-stat-num" id="acc-pts" style="color:var(--gold)">0</div><div class="account-stat-lbl" style="color:var(--gold)">Points</div></div>
-    </div>
-    <div class="account-actions">
-      <button class="btn btn-outline" onclick="doLogout()"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg> Déconnexion</button>
-      <a href="index.html" class="btn btn-primary"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg> Achats</a>
+<!-- AUTH VIEW -->
+<section class="auth-wrap" id="login-view">
+  <div class="container">
+    <div class="auth-card">
+      <h2 class="auth-title" data-i18n="loginTitle">Accéder à votre espace</h2>
+      <p class="auth-sub" data-i18n="loginSub">Identifiez-vous avec votre nom et votre numéro WhatsApp pour consulter vos commandes, modifier votre profil et gérer vos favoris.</p>
+      <div id="login-error" class="alert error hidden" role="alert"></div>
+      <form id="login-form" onsubmit="event.preventDefault();doLogin();">
+        <div class="form-group">
+          <label class="form-label" for="login-name" data-i18n="labelName">Nom complet *</label>
+          <input class="form-input" id="login-name" type="text" placeholder="Ex : Marie Claire" autocomplete="name" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="login-phone" data-i18n="labelPhone">Numéro de téléphone WhatsApp *</label>
+          <input class="form-input" id="login-phone" type="tel" placeholder="+237 6XX XXX XXX" autocomplete="tel" required>
+        </div>
+        <button class="btn btn-primary btn-full" id="login-submit-btn" type="submit" data-i18n="btnSignIn">Accéder à mon espace</button>
+      </form>
+      <p class="auth-note" data-i18n="loginHonestNote">L'accès client s'effectue sans mot de passe par votre numéro WhatsApp associé à vos commandes. Aucun changement de numéro arbitraire n'est autorisé.</p>
     </div>
   </div>
+</section>
 
-  <div class="tabs-bar">
-    <button class="tab-btn active" data-tab="favorites" onclick="switchTab('favorites')"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg> Favoris</button>
-    <button class="tab-btn" data-tab="parrainage" onclick="switchTab('parrainage')"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Parrainage</button>
-    <button class="tab-btn" data-tab="orders" onclick="switchTab('orders')"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 12v10H4V12"></path><path d="M2 7h20v5H2z"></path><path d="M12 22V7"></path></svg> Commandes</button>
-    <button class="tab-btn" data-tab="reviews" onclick="switchTab('reviews')"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg> Mes Avis</button>
-  </div>
-
-  <div class="tab-panel active" id="panel-favorites"><div id="fav-content"></div></div>
-  
-  <div class="tab-panel" id="panel-parrainage">
-    <div class="ref-card">
-      <div class="ref-balance" id="ref-points-big">0</div>
-      <div class="ref-balance-lbl">Points disponibles</div>
-      <div class="ref-link-box">
-        <input type="text" id="ref-link-input" readonly>
-        <button class="ref-copy-btn" onclick="copyRefLink()">Copier</button>
+<!-- ACCOUNT SUITE VIEW -->
+<section class="suite-wrap hidden" id="account-view">
+  <div class="container">
+    <div class="member-header">
+      <div class="member-identity">
+        <div class="member-seal" id="acc-avatar">E</div>
+        <div>
+          <div class="member-meta-eyebrow" data-i18n="memberBadge">Membre Privilège</div>
+          <div class="member-name" id="acc-name">—</div>
+          <div class="member-sub tabular" id="acc-phone">—</div>
+        </div>
       </div>
-      <button class="ref-share-btn" onclick="shareRefLink()">
-        <svg viewBox="0 0 24 24" fill="currentColor" style="width:clamp(16px,4vw,20px);height:clamp(16px,4vw,20px);"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
-        Inviter un ami
-      </button>
-      <div class="ref-info">
-        <b>Comment ça marche ?</b><br>
-        Partagez ce lien à vos amis. Lorsqu'ils s'inscrivent, vous gagnez <b>500 points</b> et ils gagnent <b>200 points</b> de bienvenue !<br><br>
-        Vos points se convertissent en réductions : <b>1000 points = 2000 FCFA</b> de réduction sur vos prochaines commandes.
+      <div class="member-actions">
+        <a href="index.html" class="btn btn-outline btn-sm" data-i18n="btnExplore">Explorer la boutique</a>
+        <button type="button" class="btn btn-ghost btn-sm" id="logout-btn" onclick="promptLogout()" data-i18n="btnLogout">Déconnexion</button>
       </div>
     </div>
-    <div class="ref-history" id="ref-history"></div>
-  </div>
 
-  <div class="tab-panel" id="panel-orders"><div id="orders-content"></div></div>
-  <div class="tab-panel" id="panel-reviews"><div id="reviews-content"></div></div>
+    <div id="logout-confirm-bar" class="alert hidden" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span data-i18n="logoutConfirmTxt">Confirmer la déconnexion de votre session privée ?</span>
+      <span style="display:flex;gap:8px">
+        <button type="button" class="btn btn-danger-outline btn-sm" onclick="doLogout()" data-i18n="btnConfirmLogout">Confirmer</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="cancelLogout()" data-i18n="btnCancel">Annuler</button>
+      </span>
+    </div>
+
+    <div class="tabs-nav" id="tabs-nav" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard')" data-i18n="tabDashboard">Aperçu</button>
+      <button type="button" class="tab-btn" data-tab="orders" onclick="switchTab('orders')" data-i18n="tabOrders">Commandes</button>
+      <button type="button" class="tab-btn" data-tab="favorites" onclick="switchTab('favorites')" data-i18n="tabFavorites">Favoris</button>
+      <button type="button" class="tab-btn" data-tab="profile" onclick="switchTab('profile')" data-i18n="tabProfile">Mon Profil</button>
+      <button type="button" class="tab-btn" data-tab="parrainage" onclick="switchTab('parrainage')" data-i18n="tabReferral">Parrainage</button>
+      <button type="button" class="tab-btn" data-tab="reviews" onclick="switchTab('reviews')" data-i18n="tabReviews">Mes Avis</button>
+    </div>
+
+    <!-- TAB: DASHBOARD -->
+    <div class="tab-panel active" id="panel-dashboard">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label" data-i18n="kpiOrders">Commandes</div>
+          <div class="kpi-value tabular" id="acc-orders">0</div>
+          <div class="kpi-sub tabular" id="acc-orders-sub">—</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label" data-i18n="kpiFavs">Pièces Favorites</div>
+          <div class="kpi-value tabular" id="acc-favs">0</div>
+          <div class="kpi-sub" data-i18n="kpiFavsSub">Sélection personnelle</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label" data-i18n="kpiPoints">Points Fidélité</div>
+          <div class="kpi-value tabular" id="acc-pts">0</div>
+          <div class="kpi-sub tabular" id="acc-pts-val">0 FCFA</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label" data-i18n="kpiReviews">Mes Avis</div>
+          <div class="kpi-value tabular" id="acc-reviews">0</div>
+          <div class="kpi-sub" data-i18n="kpiReviewsSub">Retours vérifiés</div>
+        </div>
+      </div>
+
+      <div class="dash-grid">
+        <div class="editorial-card">
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="dashRecentTitle">Commandes récentes</h2>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('orders')" data-i18n="btnSeeAll">Tout voir</button>
+          </div>
+          <div id="dash-recent-orders"></div>
+        </div>
+        <div class="editorial-card">
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="dashNotifTitle">Actualités & Suivi</h2>
+          </div>
+          <div id="dash-notifications"></div>
+          <div style="margin-top:20px;padding-top:16px;border-top:1px solid rgba(245,240,232,.07);display:flex;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('profile')" data-i18n="btnEditProfile">Modifier mon profil</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('favorites')" data-i18n="btnOpenFavs">Voir mes favoris</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: ORDERS -->
+    <div class="tab-panel" id="panel-orders">
+      <div class="filter-row" id="order-filters">
+        <button type="button" class="filter-btn active" data-filter="all" onclick="setOrderFilter('all')" data-i18n="filterAll">Toutes</button>
+        <button type="button" class="filter-btn" data-filter="active" onclick="setOrderFilter('active')" data-i18n="filterActive">En cours</button>
+        <button type="button" class="filter-btn" data-filter="delivered" onclick="setOrderFilter('delivered')" data-i18n="filterDelivered">Livrées</button>
+        <button type="button" class="filter-btn" data-filter="cancelled" onclick="setOrderFilter('cancelled')" data-i18n="filterCancelled">Annulées</button>
+      </div>
+      <div id="orders-content"></div>
+    </div>
+
+    <!-- TAB: FAVORITES -->
+    <div class="tab-panel" id="panel-favorites">
+      <div id="fav-content"></div>
+    </div>
+
+    <!-- TAB: PROFILE -->
+    <div class="tab-panel" id="panel-profile">
+      <div class="editorial-card" style="max-width:740px">
+        <div class="card-head">
+          <h2 class="card-title" data-i18n="profileTitle">Informations Personnelles</h2>
+        </div>
+        <div id="profile-feedback" class="alert hidden"></div>
+        <form id="profile-form" onsubmit="event.preventDefault();saveProfile();">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="prof-name" data-i18n="labelName">Nom complet *</label>
+              <input class="form-input" id="prof-name" type="text" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prof-phone" data-i18n="labelPhoneProtected">Téléphone (Identifiant protégé)</label>
+              <input class="form-input" id="prof-phone" type="tel" readonly>
+              <div class="form-hint" data-i18n="phoneLockedHint">Numéro vérifié rattaché à votre historique.</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prof-email" data-i18n="labelEmail">Adresse e-mail</label>
+              <input class="form-input" id="prof-email" type="email" placeholder="vous@exemple.com">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prof-lang" data-i18n="labelLang">Langue préférée</label>
+              <select class="form-select" id="prof-lang">
+                <option value="fr">Français</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prof-city" data-i18n="labelCity">Ville</label>
+              <input class="form-input" id="prof-city" type="text" placeholder="Douala">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prof-quartier" data-i18n="labelQuartier">Quartier</label>
+              <input class="form-input" id="prof-quartier" type="text" placeholder="Bonapriso, Akwa...">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prof-address" data-i18n="labelAddress">Adresse complète de livraison</label>
+            <input class="form-input" id="prof-address" type="text" placeholder="Rue, repère de livraison">
+          </div>
+          <button type="submit" class="btn btn-primary" id="save-profile-btn" data-i18n="btnSaveProfile">Enregistrer les modifications</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- TAB: PARRAINAGE -->
+    <div class="tab-panel" id="panel-parrainage">
+      <div class="editorial-card ref-box">
+        <div class="card-head">
+          <h2 class="card-title" data-i18n="refTitle">Programme de Parrainage</h2>
+        </div>
+        <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="kpi-value tabular" id="ref-points-big">0</span>
+          <span style="font-size:12px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted)" data-i18n="refPointsLabel">Points disponibles</span>
+        </div>
+        <p style="font-size:13px;color:var(--muted)" id="ref-welcome-note"></p>
+        <div class="ref-link-row">
+          <input type="text" id="ref-link-input" readonly aria-label="Lien de parrainage">
+          <button type="button" class="btn btn-primary btn-sm" onclick="copyRefLink()" data-i18n="btnCopy">Copier</button>
+        </div>
+        <button type="button" class="btn btn-outline" onclick="shareRefLink()" data-i18n="btnShareWa">Partager par WhatsApp</button>
+        <div style="margin-top:24px;padding-top:18px;border-top:1px solid rgba(245,240,232,.07)">
+          <div class="form-label" style="margin-bottom:10px" data-i18n="refHistoryTitle">Historique des invitations</div>
+          <div id="ref-history"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: REVIEWS -->
+    <div class="tab-panel" id="panel-reviews">
+      <div id="reviews-content"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ORDER DETAIL MODAL -->
+<div id="order-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="order-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <div>
+        <div class="hero-eyebrow" style="margin-bottom:4px" data-i18n="modalOrderTag">Détail de commande</div>
+        <h2 class="card-title" id="order-modal-title">#—</h2>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="closeOrderModal()" data-i18n="btnClose">Fermer</button>
+    </div>
+    <div id="order-modal-body"></div>
+  </div>
 </div>
 
 <footer class="footer">
   <div class="container">
-    <div style="font-family:var(--font-display);font-size:clamp(16px, 4vw, 18px);color:var(--gold);margin-bottom:4px">L'EMPREINTE D'EMIL</div>
-    <div>© 2026 · Douala, Cameroun</div>
-    <div style="margin-top:10px;font-size:clamp(9px, 2vw, 10px)"><a href="index.html">Boutique</a> · <a href="concours.html">Concours</a></div>
+    <div class="footer-brand">L'EMPREINTE D'EMIL</div>
+    <div>Douala, Cameroun · Signez votre passage, imposez votre style</div>
+    <div class="footer-links">
+      <a href="index.html" data-i18n="navShop">Boutique</a>
+      <a href="concours.html" data-i18n="navConcours">Concours</a>
+      <a href="mon-compte.html" data-i18n="navAccount">Mon Compte</a>
+    </div>
   </div>
 </footer>
 
-<div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
@@ -249,21 +664,698 @@ function emilApiUrl(path) {
   const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
   return (EMIL_API_BASE || '') + p;
 }
-const RTDB_URL = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
-const FIREBASE_CONFIG = { apiKey: (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || '', authDomain: 'lempreinte-d-emil.firebaseapp.com', databaseURL: RTDB_URL, projectId: 'lempreinte-d-emil', storageBucket: 'lempreinte-d-emil.firebasestorage.app', messagingSenderId: '979069264735', appId: '1:979069264735:web:7a0dc52ffd296ac7a5ccea' };
-let db = null;
-function tryInitAccountFirebase() {
-  if (db) return db;
-  const key = (typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) || FIREBASE_CONFIG.apiKey;
-  if (!key || typeof firebase === 'undefined') return null;
-  FIREBASE_CONFIG.apiKey = key;
-  try {
-    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
-  } catch (e) { console.error(e); }
-  return db;
+
+const I18N = {
+  fr: {
+    navShop: 'Boutique', navConcours: 'Concours', navAccount: 'Mon Compte',
+    loginTitle: 'Accéder à votre espace',
+    loginSub: 'Identifiez-vous avec votre nom et votre numéro WhatsApp pour consulter vos commandes, modifier votre profil et gérer vos favoris.',
+    labelName: 'Nom complet *', labelPhone: 'Numéro de téléphone WhatsApp *',
+    btnSignIn: 'Accéder à mon espace',
+    loginHonestNote: 'L’accès client s’effectue par votre numéro WhatsApp associé à vos commandes. Votre numéro demeure protégé.',
+    memberBadge: 'Membre Privilège', btnExplore: 'Explorer la boutique', btnLogout: 'Déconnexion',
+    logoutConfirmTxt: 'Confirmer la déconnexion de votre session privée ?',
+    btnConfirmLogout: 'Confirmer', btnCancel: 'Annuler',
+    tabDashboard: 'Aperçu', tabOrders: 'Commandes', tabFavorites: 'Favoris',
+    tabProfile: 'Mon Profil', tabReferral: 'Parrainage', tabReviews: 'Mes Avis',
+    kpiOrders: 'Commandes', kpiFavs: 'Pièces Favorites', kpiFavsSub: 'Sélection personnelle',
+    kpiPoints: 'Points Fidélité', kpiReviews: 'Mes Avis', kpiReviewsSub: 'Retours vérifiés',
+    dashRecentTitle: 'Commandes récentes', dashNotifTitle: 'Actualités & Suivi',
+    btnSeeAll: 'Tout voir', btnEditProfile: 'Modifier mon profil', btnOpenFavs: 'Voir mes favoris',
+    filterAll: 'Toutes', filterActive: 'En cours', filterDelivered: 'Livrées', filterCancelled: 'Annulées',
+    profileTitle: 'Informations Personnelles',
+    labelPhoneProtected: 'Téléphone (Identifiant protégé)', phoneLockedHint: 'Identifiant rattaché à vos commandes.',
+    labelEmail: 'Adresse e-mail', labelLang: 'Langue préférée', labelCity: 'Ville', labelQuartier: 'Quartier',
+    labelAddress: 'Adresse complète de livraison', btnSaveProfile: 'Enregistrer les modifications',
+    refTitle: 'Programme de Parrainage', refPointsLabel: 'Points disponibles',
+    btnCopy: 'Copier', btnShareWa: 'Partager par WhatsApp', refHistoryTitle: 'Historique des invitations',
+    modalOrderTag: 'Détail de commande', btnClose: 'Fermer',
+    inStock: 'En stock', outOfStock: 'Rupture de stock', addToCart: 'Ajouter au panier', viewProduct: 'Voir la pièce',
+    noOrders: 'Aucune commande enregistrée pour ce filtre.', noOrdersSub: 'Découvrez nos collections pour passer votre première commande.',
+    noFavs: 'Votre liste de favoris est vide.', noFavsSub: 'Sélectionnez vos pièces favorites depuis la boutique.',
+    noReviews: 'Aucun avis publié pour le moment.', noNotifs: 'Aucune notification pour le moment.',
+    noRefs: 'Vous n’avez pas encore parrainé de membre.',
+    freeDelivery: 'Livraison offerte (0 FCFA)', detailsBtn: 'Voir les détails',
+    inProgressWord: 'en cours', deliveredWord: 'livrée(s)'
+  },
+  en: {
+    navShop: 'Boutique', navConcours: 'Contest', navAccount: 'My Account',
+    loginTitle: 'Access your private suite',
+    loginSub: 'Sign in with your full name and WhatsApp phone number to track orders, edit your profile, and curate your wishlist.',
+    labelName: 'Full name *', labelPhone: 'WhatsApp phone number *',
+    btnSignIn: 'Enter my account',
+    loginHonestNote: 'Client access uses the WhatsApp number tied to your orders. Your phone identifier stays protected.',
+    memberBadge: 'Private Member', btnExplore: 'Explore Boutique', btnLogout: 'Sign out',
+    logoutConfirmTxt: 'Confirm signing out of your private session?',
+    btnConfirmLogout: 'Confirm', btnCancel: 'Cancel',
+    tabDashboard: 'Overview', tabOrders: 'Orders', tabFavorites: 'Wishlist',
+    tabProfile: 'Profile', tabReferral: 'Referrals', tabReviews: 'My Reviews',
+    kpiOrders: 'Orders', kpiFavs: 'Wishlist Items', kpiFavsSub: 'Curated pieces',
+    kpiPoints: 'Loyalty Points', kpiReviews: 'Reviews', kpiReviewsSub: 'Verified feedback',
+    dashRecentTitle: 'Recent Orders', dashNotifTitle: 'Maison Updates',
+    btnSeeAll: 'View all', btnEditProfile: 'Edit profile', btnOpenFavs: 'Open wishlist',
+    filterAll: 'All', filterActive: 'In progress', filterDelivered: 'Delivered', filterCancelled: 'Cancelled',
+    profileTitle: 'Personal Information',
+    labelPhoneProtected: 'Phone (Protected identifier)', phoneLockedHint: 'Verified number linked to your orders.',
+    labelEmail: 'Email address', labelLang: 'Preferred language', labelCity: 'City', labelQuartier: 'District',
+    labelAddress: 'Full delivery address', btnSaveProfile: 'Save changes',
+    refTitle: 'Referral Program', refPointsLabel: 'Available points',
+    btnCopy: 'Copy link', btnShareWa: 'Share via WhatsApp', refHistoryTitle: 'Referral history',
+    modalOrderTag: 'Order Details', btnClose: 'Close',
+    inStock: 'In stock', outOfStock: 'Out of stock', addToCart: 'Add to bag', viewProduct: 'View piece',
+    noOrders: 'No orders match this filter.', noOrdersSub: 'Explore our collections to place your first order.',
+    noFavs: 'Your wishlist is currently empty.', noFavsSub: 'Save your favorite pieces from the boutique.',
+    noReviews: 'You have not shared any reviews yet.', noNotifs: 'No updates at the moment.',
+    noRefs: 'No referrals recorded yet.',
+    freeDelivery: 'Complimentary delivery (0 FCFA)', detailsBtn: 'View details',
+    inProgressWord: 'in progress', deliveredWord: 'delivered'
+  }
+};
+
+let lang = (typeof localStorage !== 'undefined' && localStorage.getItem('lemil_lang') === 'en') ? 'en' : 'fr';
+let customerToken = null; // Held strictly in memory + HttpOnly server cookie (never localStorage)
+let dashboardData = null;
+let publicConfig = null;
+let orderFilter = 'all';
+
+function t(key) {
+  return (I18N[lang] && I18N[lang][key]) || I18N.fr[key] || key;
 }
-tryInitAccountFirebase();
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function fmtFcfa(n) {
+  return `${Math.round(Number(n) || 0).toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR')} FCFA`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(lang === 'en' ? 'en-US' : 'fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window.__acctToastT);
+  window.__acctToastT = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = lang;
+  document.getElementById('lang-fr')?.classList.toggle('active', lang === 'fr');
+  document.getElementById('lang-en')?.classList.toggle('active', lang === 'en');
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    if (key) el.textContent = t(key);
+  });
+}
+
+function setLang(nextLang) {
+  lang = nextLang === 'en' ? 'en' : 'fr';
+  try { localStorage.setItem('lemil_lang', lang); } catch (_) {}
+  applyStaticI18n();
+  applyAccountConfig();
+  if (dashboardData) renderDashboard();
+}
+
+function apiHeaders(extra = {}) {
+  const h = { Accept: 'application/json', 'X-Requested-With': 'fetch', ...extra };
+  if (customerToken) h.Authorization = `Bearer ${customerToken}`;
+  return h;
+}
+
+function applyAccountConfig() {
+  const cfg = dashboardData?.config || publicConfig || {};
+  const eyebrowEl = document.getElementById('hero-eyebrow');
+  const titleEl = document.getElementById('hero-title');
+  const subEl = document.getElementById('hero-sub');
+  const imgEl = document.getElementById('hero-banner-img');
+  const noticeEl = document.getElementById('maison-notice-bar');
+
+  if (eyebrowEl) eyebrowEl.textContent = (lang === 'en' ? cfg.eyebrowEN : cfg.eyebrowFR) || (lang === 'en' ? 'Private Suite' : 'Espace Privé');
+  if (titleEl) {
+    const raw = (lang === 'en' ? cfg.bannerTitleEN : cfg.bannerTitleFR) || (lang === 'en' ? 'My Account' : 'Mon Compte');
+    const words = raw.split(/\s+/);
+    if (words.length > 1) {
+      const last = words.pop();
+      titleEl.innerHTML = `${esc(words.join(' '))} <em>${esc(last)}</em>`;
+    } else {
+      titleEl.textContent = raw;
+    }
+  }
+  if (subEl) subEl.textContent = (lang === 'en' ? cfg.bannerSubtitleEN : cfg.bannerSubtitleFR) || '';
+  if (imgEl && cfg.bannerImageUrl) {
+    imgEl.src = cfg.bannerImageUrl;
+    imgEl.classList.remove('hidden');
+    imgEl.onerror = () => imgEl.classList.add('hidden');
+  } else if (imgEl) {
+    imgEl.classList.add('hidden');
+  }
+
+  const noticeTxt = lang === 'en' ? cfg.noticeEN : cfg.noticeFR;
+  if (noticeEl && cfg.noticeActive && noticeTxt) {
+    noticeEl.textContent = noticeTxt;
+    noticeEl.classList.remove('hidden');
+  } else if (noticeEl) {
+    noticeEl.classList.add('hidden');
+  }
+
+  const tabVisibility = {
+    dashboard: cfg.showDashboard !== false,
+    orders: cfg.showOrders !== false,
+    favorites: cfg.showFavorites !== false,
+    profile: true,
+    parrainage: cfg.showReferrals !== false,
+    reviews: cfg.showReviews !== false
+  };
+  document.querySelectorAll('#tabs-nav .tab-btn').forEach(btn => {
+    const tab = btn.getAttribute('data-tab');
+    btn.classList.toggle('hidden', tabVisibility[tab] === false);
+  });
+}
+
+function getLocalCache(key, fallback) {
+  try {
+    const raw = localStorage.getItem('lemil_' + key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+async function fetchPublicAccountConfig() {
+  try {
+    const res = await fetch(emilApiUrl('/api/account/public-config'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok && data.config) {
+      publicConfig = data.config;
+      applyAccountConfig();
+    }
+  } catch (_) {}
+}
+
+async function tryResumeExistingSession() {
+  try {
+    const res = await fetch(emilApiUrl('/api/account/session'), {
+      method: 'GET',
+      credentials: 'include',
+      headers: apiHeaders(),
+      cache: 'no-store'
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data && data.ok && data.authenticated) {
+        dashboardData = data;
+        syncLocalUserDisplay(data.profile, data.favorites);
+        showAuthenticatedUI();
+        return true;
+      }
+    }
+  } catch (_) {}
+
+  // Compatibility bridge: if user identified previously on storefront (emil_user), establish verified session cleanly
+  try {
+    const legacy = JSON.parse(localStorage.getItem('emil_user') || 'null');
+    if (legacy && legacy.name && legacy.phone) {
+      const localFavs = getLocalCache('favorites', []);
+      const res = await fetch(emilApiUrl('/api/account/session'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ name: legacy.name, phone: legacy.phone, preferredLang: lang, favorites: localFavs })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) {
+        customerToken = data.token || null;
+        dashboardData = data;
+        syncLocalUserDisplay(data.profile, data.favorites);
+        showAuthenticatedUI();
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+function syncLocalUserDisplay(profile, favs) {
+  if (!profile) return;
+  try {
+    localStorage.setItem('emil_user', JSON.stringify({
+      id: profile.id,
+      name: profile.fullName,
+      phone: profile.phone
+    }));
+    if (Array.isArray(favs)) {
+      localStorage.setItem('lemil_favorites', JSON.stringify(favs));
+    }
+  } catch (_) {}
+}
+
+function showLoginError(msg) {
+  const el = document.getElementById('login-error');
+  if (!el) return;
+  if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+async function doLogin() {
+  showLoginError('');
+  const name = document.getElementById('login-name').value.trim();
+  const phone = document.getElementById('login-phone').value.trim();
+  if (!name || name.length < 2) {
+    return showLoginError(lang === 'en' ? 'Please enter your full name (min. 2 characters).' : 'Veuillez saisir votre nom complet (minimum 2 caractères).');
+  }
+  if (!phone || phone.replace(/\D/g, '').length < 8) {
+    return showLoginError(lang === 'en' ? 'Invalid phone number (min. 8 digits).' : 'Numéro de téléphone invalide (minimum 8 chiffres).');
+  }
+
+  const btn = document.getElementById('login-submit-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const localFavs = getLocalCache('favorites', []);
+    const res = await fetch(emilApiUrl('/api/account/session'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ name, phone, preferredLang: lang, favorites: localFavs })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || (lang === 'en' ? 'Unable to sign in.' : 'Identification impossible.'));
+    }
+    customerToken = data.token || null;
+    dashboardData = data;
+    syncLocalUserDisplay(data.profile, data.favorites);
+    showAuthenticatedUI();
+    showToast(lang === 'en' ? 'Welcome back' : 'Bienvenue dans votre espace privé');
+  } catch (err) {
+    showLoginError(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function promptLogout() {
+  document.getElementById('logout-confirm-bar')?.classList.remove('hidden');
+}
+function cancelLogout() {
+  document.getElementById('logout-confirm-bar')?.classList.add('hidden');
+}
+async function doLogout() {
+  try {
+    await fetch(emilApiUrl('/api/account/logout'), { method: 'POST', credentials: 'include', headers: apiHeaders() });
+  } catch (_) {}
+  customerToken = null;
+  dashboardData = null;
+  try { localStorage.removeItem('emil_user'); } catch (_) {}
+  cancelLogout();
+  document.getElementById('account-view').classList.add('hidden');
+  document.getElementById('login-view').classList.remove('hidden');
+  showToast(lang === 'en' ? 'Signed out cleanly' : 'Déconnexion effectuée');
+}
+
+function showAuthenticatedUI() {
+  document.getElementById('login-view').classList.add('hidden');
+  document.getElementById('account-view').classList.remove('hidden');
+  applyAccountConfig();
+  renderDashboard();
+}
+
+function renderDashboard() {
+  if (!dashboardData) return;
+  const { profile, stats, recentOrders, orders, favoriteItems, referrals, reviews, notifications, config } = dashboardData;
+
+  document.getElementById('acc-avatar').textContent = profile.initials || 'E';
+  document.getElementById('acc-name').textContent = profile.fullName || 'Client';
+  document.getElementById('acc-phone').textContent = `${profile.phone}${profile.city ? ' · ' + profile.city : ''}`;
+
+  document.getElementById('acc-orders').textContent = stats.totalOrders || 0;
+  document.getElementById('acc-orders-sub').textContent = `${stats.inProgressOrders || 0} ${t('inProgressWord')} · ${stats.completedOrders || 0} ${t('deliveredWord')}`;
+  document.getElementById('acc-favs').textContent = stats.favoritesCount || 0;
+  document.getElementById('acc-pts').textContent = stats.points || 0;
+  document.getElementById('acc-pts-val').textContent = fmtFcfa(stats.pointsValueFcfa || 0);
+  document.getElementById('acc-reviews').textContent = stats.reviewsCount || 0;
+
+  // Profile form values
+  document.getElementById('prof-name').value = profile.fullName || '';
+  document.getElementById('prof-phone').value = profile.phone || '';
+  document.getElementById('prof-email').value = profile.email || '';
+  document.getElementById('prof-lang').value = profile.preferredLang || 'fr';
+  document.getElementById('prof-city').value = profile.city || '';
+  document.getElementById('prof-quartier').value = profile.quartier || '';
+  document.getElementById('prof-address').value = profile.address || '';
+
+  // Recent orders in Dashboard
+  const dashOrdEl = document.getElementById('dash-recent-orders');
+  if (!recentOrders || !recentOrders.length) {
+    dashOrdEl.innerHTML = `<div style="color:var(--muted);font-size:13px">${esc(t('noOrdersSub'))}</div>`;
+  } else {
+    dashOrdEl.innerHTML = recentOrders.map(o => `
+      <div style="padding:12px 0;border-bottom:1px solid rgba(245,240,232,.07);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="font-family:var(--font-display);font-size:18px">#${esc(o.id)}</div>
+          <div style="font-size:12px;color:var(--muted)">${esc(fmtDate(o.date))} · ${o.items.length} article(s)</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="status-mark ${esc(o.statusTone)}">${esc(lang === 'en' ? o.statusLabelEN : o.statusLabelFR)}</span>
+          <span class="tabular" style="color:var(--gold);font-weight:500">${esc(fmtFcfa(o.total))}</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="openOrderModal('${esc(o.id)}')">${esc(t('detailsBtn'))}</button>
+        </div>
+      </div>`).join('');
+  }
+
+  // Notifications
+  const notifEl = document.getElementById('dash-notifications');
+  if (!notifications || !notifications.length) {
+    notifEl.innerHTML = `<div style="color:var(--muted);font-size:13px">${esc(t('noNotifs'))}</div>`;
+  } else {
+    notifEl.innerHTML = notifications.map(n => `
+      <div class="notif-item">
+        <div class="notif-title">${esc(lang === 'en' ? n.titleEN : n.titleFR)}</div>
+        <div class="notif-msg">${esc(lang === 'en' ? n.messageEN : n.messageFR)}</div>
+        <div class="notif-date">${esc(fmtDate(n.date))}</div>
+      </div>`).join('');
+  }
+
+  renderOrdersList(orders || []);
+  renderFavoritesList(favoriteItems || []);
+  renderReferrals(referrals, config);
+  renderReviewsList(reviews || []);
+}
+
+function setOrderFilter(f) {
+  orderFilter = f;
+  document.querySelectorAll('#order-filters .filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === f));
+  if (dashboardData) renderOrdersList(dashboardData.orders || []);
+}
+
+function renderOrdersList(orders) {
+  const container = document.getElementById('orders-content');
+  const filtered = orders.filter(o => {
+    if (orderFilter === 'active') return !['delivered', 'cancelled'].includes(o.statusKey);
+    if (orderFilter === 'delivered') return o.statusKey === 'delivered';
+    if (orderFilter === 'cancelled') return o.statusKey === 'cancelled';
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `
+      <div class="empty-box">
+        <div class="empty-title">${esc(t('noOrders'))}</div>
+        <div class="empty-sub">${esc(t('noOrdersSub'))}</div>
+        <a href="index.html" class="btn btn-primary btn-sm">${esc(t('btnExplore'))}</a>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="orders-stack">${filtered.map(o => {
+    const statusLabel = lang === 'en' ? o.statusLabelEN : o.statusLabelFR;
+    const delText = o.promoFreeDelivery ? t('freeDelivery') : fmtFcfa(o.deliveryFee);
+    return `
+      <article class="order-card">
+        <div class="order-top">
+          <div class="order-ref">
+            ${esc(lang === 'en' ? 'Order' : 'Commande')}
+            <strong>#${esc(o.id)}</strong>
+            <span style="text-transform:none;letter-spacing:normal;color:var(--muted)">${esc(fmtDate(o.date))} · ${esc(o.paymentMethod)}</span>
+          </div>
+          <div class="order-total-col">
+            <span class="status-mark ${esc(o.statusTone)}">${esc(statusLabel)}</span>
+            <div class="order-price tabular">${esc(fmtFcfa(o.total))}</div>
+          </div>
+        </div>
+        <div class="order-lines">
+          ${(o.items || []).slice(0, 4).map(it => `
+            <div class="order-line">
+              <span class="order-line-name">${esc(lang === 'en' ? it.nameEN : it.nameFR)}</span>
+              <span class="order-line-meta tabular">× ${Number(it.qty || 1)} · ${esc(fmtFcfa(it.lineTotal))}</span>
+            </div>`).join('')}
+        </div>
+        <div class="order-foot">
+          <span>${esc(o.city)}${o.quartier && !String(o.city || '').toLowerCase().includes(String(o.quartier).toLowerCase()) ? ' · ' + esc(o.quartier) : ''} · ${esc(delText)}</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="openOrderModal('${esc(o.id)}')">${esc(t('detailsBtn'))}</button>
+        </div>
+      </article>`;
+  }).join('')}</div>`;
+}
+
+function renderFavoritesList(items) {
+  const el = document.getElementById('fav-content');
+  if (!items.length) {
+    el.innerHTML = `
+      <div class="empty-box">
+        <div class="empty-title">${esc(t('noFavs'))}</div>
+        <div class="empty-sub">${esc(t('noFavsSub'))}</div>
+        <a href="index.html" class="btn btn-primary btn-sm">${esc(t('btnExplore'))}</a>
+      </div>`;
+    return;
+  }
+
+  el.innerHTML = `<div class="fav-grid">${items.map(p => {
+    const title = lang === 'en' ? p.nameEN : p.nameFR;
+    return `
+      <article class="fav-card">
+        <div class="fav-media">
+          ${p.img
+            ? `<img src="${esc(p.img)}" alt="${esc(title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+            : `<div class="fav-fallback">L'EMPREINTE</div>`}
+          <button type="button" class="fav-remove" title="Retirer" aria-label="Retirer des favoris" onclick="removeFavorite('${esc(p.id)}')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="fav-body">
+          <div class="fav-stock ${p.inStock ? 'in' : 'out'}">${esc(p.inStock ? t('inStock') : t('outOfStock'))}</div>
+          <h3 class="fav-name">${esc(title)}</h3>
+          <div class="fav-price tabular">${esc(fmtFcfa(p.price))}</div>
+          <div class="fav-actions">
+            <button type="button" class="btn btn-primary btn-sm" ${p.inStock ? '' : 'disabled'} onclick="addFavoriteToCart('${esc(p.id)}')">${esc(t('addToCart'))}</button>
+            <a class="btn btn-outline btn-sm" href="index.html?product=${encodeURIComponent(p.id)}">${esc(t('viewProduct'))}</a>
+          </div>
+        </div>
+      </article>`;
+  }).join('')}</div>`;
+}
+
+async function removeFavorite(id) {
+  if (!dashboardData) return;
+  const nextIds = (dashboardData.favorites || []).filter(f => String(f) !== String(id));
+  try {
+    const res = await fetch(emilApiUrl('/api/account/favorites'), {
+      method: 'PUT',
+      credentials: 'include',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ favorites: nextIds })
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok) {
+      dashboardData = data;
+      syncLocalUserDisplay(data.profile, data.favorites);
+      renderDashboard();
+      showToast(lang === 'en' ? 'Removed from wishlist' : 'Retiré des favoris');
+    }
+  } catch (_) {}
+}
+
+function addFavoriteToCart(id) {
+  const item = (dashboardData?.favoriteItems || []).find(p => String(p.id) === String(id));
+  if (!item || !item.inStock) return;
+  const cart = getLocalCache('cart', []);
+  const existing = cart.find(c => String(c.id) === String(id));
+  if (existing) existing.qty = Number(existing.qty || 1) + 1;
+  else cart.push({ id: item.id, qty: 1 });
+  try { localStorage.setItem('lemil_cart', JSON.stringify(cart)); } catch (_) {}
+  showToast(lang === 'en' ? 'Added to your bag' : 'Pièce ajoutée au panier');
+}
+
+async function saveProfile() {
+  const fbEl = document.getElementById('profile-feedback');
+  const setFb = (msg, isError) => {
+    fbEl.textContent = msg;
+    fbEl.className = `alert ${isError ? 'error' : 'success'}`;
+    fbEl.classList.remove('hidden');
+  };
+
+  const payload = {
+    fullName: document.getElementById('prof-name').value.trim(),
+    email: document.getElementById('prof-email').value.trim(),
+    preferredLang: document.getElementById('prof-lang').value,
+    city: document.getElementById('prof-city').value.trim(),
+    quartier: document.getElementById('prof-quartier').value.trim(),
+    address: document.getElementById('prof-address').value.trim()
+  };
+
+  const btn = document.getElementById('save-profile-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(emilApiUrl('/api/account/profile'), {
+      method: 'PUT',
+      credentials: 'include',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || (lang === 'en' ? 'Unable to update profile.' : 'Impossible de mettre à jour le profil.'));
+    }
+    dashboardData = data;
+    syncLocalUserDisplay(data.profile, data.favorites);
+    if (data.profile.preferredLang && data.profile.preferredLang !== lang) {
+      lang = data.profile.preferredLang;
+      try { localStorage.setItem('lemil_lang', lang); } catch (_) {}
+      applyStaticI18n();
+      applyAccountConfig();
+    }
+    renderDashboard();
+    setFb(lang === 'en' ? 'Your profile has been updated.' : 'Vos informations personnelles ont bien été mises à jour.', false);
+  } catch (err) {
+    setFb(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderReferrals(referrals, config) {
+  const r = referrals || { code: '', points: 0, config: {}, history: [] };
+  document.getElementById('ref-points-big').textContent = r.points || 0;
+  document.getElementById('ref-link-input').value = `${window.location.origin}/?ref=${r.code}`;
+  const noteEl = document.getElementById('ref-welcome-note');
+  if (noteEl) {
+    noteEl.textContent = (lang === 'en' ? config?.welcomeBonusInfoEN : config?.welcomeBonusInfoFR) || '';
+  }
+  const histEl = document.getElementById('ref-history');
+  if (!r.history || !r.history.length) {
+    histEl.innerHTML = `<div style="color:var(--muted);font-size:13px">${esc(t('noRefs'))}</div>`;
+    return;
+  }
+  histEl.innerHTML = r.history.map(h => `
+    <div class="ref-hist-row">
+      <div>
+        <div>${esc(h.filleulName || 'Membre')}</div>
+        <div style="font-size:11px;color:var(--muted)">${esc(fmtDate(h.date))}</div>
+      </div>
+      <div class="tabular" style="color:var(--gold)">+${Number(h.ptsParrain || 0)} pts</div>
+    </div>`).join('');
+}
+
+function renderReviewsList(reviews) {
+  const el = document.getElementById('reviews-content');
+  if (!reviews.length) {
+    el.innerHTML = `<div class="empty-box"><div class="empty-title">${esc(t('noReviews'))}</div><a href="index.html" class="btn btn-outline btn-sm">${esc(t('btnExplore'))}</a></div>`;
+    return;
+  }
+  el.innerHTML = reviews.map(r => `
+    <article class="review-item">
+      <div class="review-top">
+        <div class="review-stars">${Array(5).fill(0).map((_, i) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="${i < r.stars ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`).join('')}</div>
+        <span class="status-mark ${r.status === 'approved' ? 'success' : 'neutral'}">${esc(r.status === 'approved' ? (lang === 'en' ? 'Published' : 'Publié') : (lang === 'en' ? 'Pending review' : 'En modération'))}</span>
+      </div>
+      <div style="font-size:12px;color:var(--gold);margin-bottom:4px">${esc((lang === 'en' ? r.productNameEN : r.productNameFR) || 'Maison L’Empreinte D’Emil')}</div>
+      <p style="font-size:13px;color:var(--ivory)">“${esc(r.text)}”</p>
+    </article>`).join('');
+}
+
+async function openOrderModal(orderId) {
+  let order = (dashboardData?.orders || []).find(o => String(o.id) === String(orderId));
+  try {
+    const res = await fetch(emilApiUrl(`/api/account/orders/${encodeURIComponent(orderId)}`), {
+      credentials: 'include',
+      headers: apiHeaders()
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.order) order = data.order;
+  } catch (_) {}
+  if (!order) return;
+
+  document.getElementById('order-modal-title').textContent = `#${order.id}`;
+  const steps = [
+    { key: 'paid', fr: 'Paiement confirmé', en: 'Payment confirmed', minStep: 2 },
+    { key: 'processing', fr: 'En préparation', en: 'Preparing', minStep: 3 },
+    { key: 'shipped', fr: 'Expédiée', en: 'Shipped', minStep: 4 },
+    { key: 'delivered', fr: 'Livrée', en: 'Delivered', minStep: 5 }
+  ];
+  const curStep = Number(order.statusStep || 1);
+  const cancelledBanner = order.statusKey === 'cancelled'
+    ? `<div class="alert error">${esc(lang === 'en' ? 'This order has been cancelled.' : 'Cette commande a été annulée.')}</div>`
+    : `<div class="timeline-bar">${steps.map(s => {
+        const cls = curStep > s.minStep ? 'done' : (curStep === s.minStep ? 'active' : '');
+        return `<div class="tl-step ${cls}">${esc(lang === 'en' ? s.en : s.fr)}</div>`;
+      }).join('')}</div>`;
+
+  document.getElementById('order-modal-body').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <span style="font-size:12px;color:var(--muted)">${esc(fmtDate(order.date))} · ${esc(order.paymentMethod)} (${esc(order.paymentStatus)})</span>
+      <span class="status-mark ${esc(order.statusTone)}">${esc(lang === 'en' ? order.statusLabelEN : order.statusLabelFR)}</span>
+    </div>
+    ${cancelledBanner}
+    <div style="margin-bottom:16px">
+      ${(order.items || []).map(it => `
+        <div class="modal-item">
+          <div class="modal-thumb">${it.img ? `<img src="${esc(it.img)}" alt="${esc(it.nameFR)}" referrerpolicy="no-referrer" onerror="this.remove()">` : 'EMIL'}</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-family:var(--font-display);font-size:17px">${esc(lang === 'en' ? it.nameEN : it.nameFR)}</div>
+            <div style="font-size:12px;color:var(--muted)">${Number(it.qty || 1)} × ${esc(fmtFcfa(it.unitPrice))}</div>
+          </div>
+          <div class="tabular" style="color:var(--gold)">${esc(fmtFcfa(it.lineTotal))}</div>
+        </div>`).join('')}
+    </div>
+    <div class="summary-rows">
+      <div class="summary-row"><span>${esc(lang === 'en' ? 'Subtotal' : 'Sous-total')}</span><span class="tabular">${esc(fmtFcfa(order.subtotal))}</span></div>
+      <div class="summary-row"><span>${esc(lang === 'en' ? 'Delivery' : 'Livraison')}</span><span class="tabular">${order.promoFreeDelivery ? esc(t('freeDelivery')) : esc(fmtFcfa(order.deliveryFee))}</span></div>
+      ${order.giftFee > 0 ? `<div class="summary-row"><span>${esc(lang === 'en' ? 'Gift Wrapping' : 'Option Cadeau')}</span><span class="tabular">${esc(fmtFcfa(order.giftFee))}</span></div>` : ''}
+      ${order.promoDiscount > 0 ? `<div class="summary-row"><span>${esc(lang === 'en' ? 'Discount' : 'Remise')}</span><span class="tabular">-${esc(fmtFcfa(order.promoDiscount))}</span></div>` : ''}
+      <div class="summary-row total"><span>Total</span><span class="tabular">${esc(fmtFcfa(order.total))}</span></div>
+    </div>
+    <div style="margin-top:16px;font-size:12px;color:var(--muted)">
+      <strong style="color:var(--ivory)">${esc(lang === 'en' ? 'Delivery address' : 'Adresse de livraison')} :</strong>
+      ${esc(order.city)}${order.quartier && !String(order.city || '').toLowerCase().includes(String(order.quartier).toLowerCase()) ? ' · ' + esc(order.quartier) : ''}${order.address ? ' — ' + esc(order.address) : ''}
+    </div>
+  `;
+  document.getElementById('order-modal').classList.remove('hidden');
+}
+
+function closeOrderModal() {
+  document.getElementById('order-modal')?.classList.add('hidden');
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('#tabs-nav .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `panel-${tab}`));
+}
+
+async function copyRefLink() {
+  const input = document.getElementById('ref-link-input');
+  if (!input) return;
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch (_) {
+    input.select();
+    document.execCommand('copy');
+  }
+  showToast(lang === 'en' ? 'Referral link copied' : 'Lien de parrainage copié');
+}
+
+function shareRefLink() {
+  const link = document.getElementById('ref-link-input')?.value || window.location.origin;
+  const text = lang === 'en'
+    ? `Discover L'Empreinte D'Emil in Douala. Join via my invitation link: ${link}`
+    : `Découvrez L'Empreinte D'Emil à Douala. Rejoignez via mon lien d'invitation : ${link}`;
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener,noreferrer');
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeOrderModal();
+});
+document.getElementById('order-modal')?.addEventListener('click', e => {
+  if (e.target.id === 'order-modal') closeOrderModal();
+});
+
 (function loadAccountFirebaseConfig() {
   if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
   try {
@@ -271,194 +1363,14 @@ tryInitAccountFirebase();
     s.src = emilApiUrl('/api/firebase-config.js');
     s.async = true;
     s.crossOrigin = 'anonymous';
-    s.onload = () => { if (tryInitAccountFirebase() && currentUser) loadData(); };
-    s.onerror = () => {};
     document.head.appendChild(s);
   } catch (_) {}
 })();
 
-let currentUser = null, favorites = [], allProducts = [], userOrders = [], userReviews = [], userPoints = 0;
-
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function fmt(n){return (Number(n)||0).toLocaleString('fr-FR')+' FCFA';}
-function toast(msg,icon='✦'){const t=document.getElementById('toast');document.getElementById('toast-msg').textContent=msg;t.querySelector('.toast-icon').textContent=icon;t.classList.add('show');clearTimeout(window.__toastT);window.__toastT=setTimeout(()=>t.classList.remove('show'),3200);}
-function getCache(key,def){try{const v=localStorage.getItem('lemil_'+key);return v?JSON.parse(v):def;}catch(e){return def;}}
-
-const SVG_HEART = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
-const SVG_STAR = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>`;
-const SVG_PLACEHOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`;
-const SVG_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-const SVG_CART = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>`;
-const SVG_BOX = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>`;
-
-function doLogin() {
-  const name = document.getElementById('login-name').value.trim();
-  const phone = document.getElementById('login-phone').value.trim();
-  if (!name || name.length < 2) return toast('Entrez votre prénom', '⚠️');
-  if (!phone || phone.replace(/\D/g, '').length < 8) return toast('Numéro de téléphone invalide', '⚠️');
-  currentUser = { name, phone, id: phone.replace(/\D/g, '') };
-  localStorage.setItem('emil_user', JSON.stringify(currentUser));
-  showAccount();
-}
-function doLogout() {
-  if (!confirm('Se déconnecter ? Vos favoris restent sur cet appareil.')) return;
-  localStorage.removeItem('emil_user');
-  currentUser = null;
-  document.getElementById('login-view').classList.remove('hidden');
-  document.getElementById('account-view').classList.add('hidden');
-  toast('Déconnecté', '👋');
-}
-function showAccount() {
-  if (!currentUser) return;
-  document.getElementById('login-view').classList.add('hidden');
-  document.getElementById('account-view').classList.remove('hidden');
-  document.getElementById('acc-avatar').textContent = (currentUser.name[0] || 'M').toUpperCase();
-  document.getElementById('acc-name').textContent = currentUser.name;
-  document.getElementById('acc-phone').textContent = currentUser.phone;
-  loadData();
-}
-
-async function loadData() {
-  tryInitAccountFirebase();
-  try {
-    if (db) {
-      const snap = await db.ref('storedData/products').once('value');
-      const val = snap.val();
-      if (val) allProducts = Object.values(val).filter(p => p && p.id);
-    } else {
-      const res = await fetch(`${RTDB_URL}/storedData/products.json`, { headers: { Accept: 'application/json' } });
-      if (res.ok) {
-        const val = await res.json().catch(() => null);
-        if (val) allProducts = (Array.isArray(val) ? val : Object.values(val)).filter(p => p && p.id);
-      }
-    }
-  } catch (e) { console.warn('Load products:', e); }
-  if (!allProducts.length) allProducts = getCache('products', []);
-
-  favorites = getCache('favorites', []);
-  if (db && currentUser) {
-    try {
-      const snap = await db.ref('clients/' + currentUser.id + '/favorites').once('value');
-      const remote = snap.val() ? Object.values(snap.val()) : [];
-      favorites = [...new Set([...favorites, ...remote])];
-    } catch (e) {}
-  }
-
-  userOrders = getCache('orders', []).filter(o => {
-    if (!o.phone) return false;
-    const oPhone = o.phone.replace(/\D/g, ''); const uPhone = currentUser.phone.replace(/\D/g, '');
-    return oPhone.endsWith(uPhone.slice(-8)) || uPhone.endsWith(oPhone.slice(-8));
-  });
-
-  userReviews = [];
-  try {
-    let val = null;
-    if (db) {
-      const snap = await db.ref('storedData/reviews').once('value');
-      val = snap.val();
-    } else {
-      const res = await fetch(`${RTDB_URL}/storedData/reviews.json`, { headers: { Accept: 'application/json' } });
-      if (res.ok) val = await res.json().catch(() => null);
-    }
-    if (val) {
-      const allRev = Array.isArray(val) ? val : Object.values(val);
-      userReviews = allRev.filter(r => r && r.name && r.name.toLowerCase().includes(currentUser.name.toLowerCase()));
-    }
-  } catch (e) {}
-
-  if (currentUser) {
-    const code = 'EMIL-' + currentUser.id;
-    document.getElementById('ref-link-input').value = window.location.origin + '/?ref=' + code;
-  }
-
-  if (db && currentUser) {
-    const code = 'EMIL-' + currentUser.id;
-    document.getElementById('ref-link-input').value = window.location.origin + '/?ref=' + code;
-    
-    db.ref('referrals/' + currentUser.id + '/points').on('value', snap => {
-      userPoints = snap.val() || 0;
-      document.getElementById('acc-pts').textContent = userPoints;
-      document.getElementById('ref-points-big').textContent = userPoints;
-    });
-
-    db.ref('referrals_history/' + currentUser.id).on('value', snap => {
-      const hist = snap.val() ? Object.values(snap.val()) : [];
-      hist.sort((a, b) => new Date(b.date) - new Date(a.date));
-      document.getElementById('ref-history').innerHTML = hist.length ? hist.map(h => `
-        <div class="ref-hist-item">
-          <div><div class="ref-hist-name">${esc(h.filleulName)}</div><div class="ref-hist-date">${new Date(h.date).toLocaleDateString('fr-FR')}</div></div>
-          <div class="ref-hist-pts">+${h.ptsParrain} pts</div>
-        </div>`).join('') : '<div style="text-align:center;color:var(--muted);font-size:12px;padding:12px">Vous n\'avez pas encore invité d\'ami.</div>';
-    });
-  }
-
-  renderFavorites(); renderOrders(); renderReviews(); updateStats();
-}
-
-function updateStats() {
-  document.getElementById('acc-favs').textContent = favorites.length;
-  document.getElementById('acc-orders').textContent = userOrders.length;
-  document.getElementById('acc-reviews').textContent = userReviews.length;
-}
-
-function renderFavorites() {
-  const el = document.getElementById('fav-content');
-  if (!favorites.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon">${SVG_HEART}</div><div class="empty-title">Aucun favori pour l'instant</div><div class="empty-sub">Ajoutez des produits en favoris depuis la boutique.</div><a href="index.html" class="btn btn-primary">Explorer la boutique</a></div>`; return; }
-  const favProducts = favorites.map(id => allProducts.find(p => String(p.id) === String(id))).filter(Boolean);
-  if (!favProducts.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon">${SVG_HEART}</div><div class="empty-title">Vos favoris ne sont plus disponibles</div><a href="index.html" class="btn btn-primary">Voir la boutique</a></div>`; return; }
-  el.innerHTML = `<div class="fav-grid">${favProducts.map(p => renderFavCard(p)).join('')}</div>`;
-}
-
-function renderFavCard(p) {
-  const name = p.nameFR || p.name || p.title || 'Produit'; const price = p.price || 0;
-  let img = ''; if (Array.isArray(p.imgs) && p.imgs.length > 0) img = p.imgs[0]; else if (typeof p.imgs === 'string') img = p.imgs; else if (p.image) img = p.image;
-  const orderCount = userOrders.reduce((sum, o) => { const item = (o.items || []).find(i => String(i.id) === String(p.id)); return sum + (item ? (item.qty || 1) : 0); }, 0);
-  const prodReviews = userReviews.filter(r => String(r.productId) === String(p.id));
-  const avgStars = prodReviews.length ? (prodReviews.reduce((s, r) => s + (r.stars || 0), 0) / prodReviews.length).toFixed(1) : null;
-  const allOrders = getCache('orders', []); const totalOrders = allOrders.reduce((sum, o) => { const item = (o.items || []).find(i => String(i.id) === String(p.id)); return sum + (item ? (item.qty || 1) : 0); }, 0);
-  return `<div class="fav-card">
-    <div class="fav-img">${img ? `<img src="${esc(img)}" alt="${esc(name)}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">` : ''}<div class="fav-img-placeholder" style="${img ? 'display:none;' : ''}">${SVG_PLACEHOLDER}</div><div class="fav-heart" onclick="removeFav('${esc(p.id)}')">${SVG_HEART}</div></div>
-    <div class="fav-info"><div class="fav-name">${esc(name)}</div><div class="fav-stats">${avgStars ? `<span class="fav-stars">${SVG_STAR} ${avgStars}</span>` : ''}${totalOrders > 0 ? `<span class="fav-badge">${SVG_BOX} ${totalOrders} cmd</span>` : ''}${orderCount > 0 ? `<span class="fav-badge success">${SVG_CHECK} Commandé</span>` : ''}</div><div class="fav-price">${fmt(price)}</div><div class="fav-actions"><button class="fav-add" onclick="addToCart('${esc(p.id)}')">${SVG_CART} Panier</button><a class="fav-view" href="index.html?product=${esc(p.id)}">Voir</a></div></div>
-  </div>`;
-}
-
-function removeFav(id) { favorites = favorites.filter(f => String(f) !== String(id)); localStorage.setItem('lemil_favorites', JSON.stringify(favorites)); if (db && currentUser) db.ref('clients/' + currentUser.id + '/favorites').set(favorites).catch(() => {}); renderFavorites(); updateStats(); toast('Retiré des favoris', '💔'); }
-function addToCart(id) { const cart = getCache('cart', []); const existing = cart.find(i => String(i.id) === String(id)); if (existing) existing.qty = (existing.qty || 1) + 1; else cart.push({ id, qty: 1 }); localStorage.setItem('lemil_cart', JSON.stringify(cart)); toast('Ajouté au panier !', '🛍️'); }
-
-function renderOrders() {
-  const el = document.getElementById('orders-content');
-  if (!userOrders.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon">${SVG_BOX}</div><div class="empty-title">Aucune commande trouvée</div><a href="index.html" class="btn btn-primary">Commander maintenant</a></div>`; return; }
-  el.innerHTML = `<div class="orders-list">${userOrders.map(o => renderOrderCard(o)).join('')}</div>`;
-}
-function renderOrderCard(o) {
-  const items = o.items || []; const date = o.date ? new Date(o.date).toLocaleDateString('fr-FR', { day:'numeric', month:'long', year:'numeric' }) : '—';
-  const delFee = Number(o.deliveryFee ?? o.delivery ?? 0);
-  const delTxt = (o.promoFreeDelivery === true || (delFee === 0 && Number(o.normalDeliveryFee || 0) > 0)) ? 'Livraison offerte (0 FCFA)' : fmt(delFee);
-  return `<div class="order-card"><div class="order-head"><div><div class="order-id">Commande<strong>#${esc(o.id || '—')}</strong></div><div class="order-date">${date}</div></div><div style="text-align:right"><div class="order-status">${SVG_CHECK} ${esc(o.status || 'Reçue')}</div><div class="order-total">${fmt(o.total || 0)}</div></div></div><div class="order-items">${items.map(i => { const p = allProducts.find(pr => String(pr.id) === String(i.id)); const name = p ? (p.nameFR || p.name || 'Produit') : (i.name || 'Produit'); return `<div class="order-item"><span class="order-item-name">${esc(name)}</span><span class="order-item-qty">× ${i.qty || 1}</span><span class="order-item-price">${fmt((i.price || 0) * (i.qty || 1))}</span></div>`; }).join('') || '<div class="order-item"><span class="order-item-name" style="color:var(--muted)">Détails non disponibles</span></div>'}</div><div style="font-size:clamp(10px, 2.5vw, 11px);color:var(--muted)">Livraison : ${esc(o.city || '—')} · ${esc(o.address || '')} · ${esc(delTxt)}</div></div>`;
-}
-
-function renderReviews() {
-  const el = document.getElementById('reviews-content');
-  if (!userReviews.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon">${SVG_STAR}</div><div class="empty-title">Aucun avis pour l'instant</div><a href="index.html" class="btn btn-primary">Voir les produits</a></div>`; return; }
-  el.innerHTML = `<div class="reviews-list">${userReviews.map(r => { const p = r.productId ? allProducts.find(pr => String(pr.id) === String(r.productId)) : null; const stars = r.stars || r.rating || 0; const status = r.pending ? 'pending' : 'approved'; return `<div class="review-card"><div class="review-head"><div class="review-stars">${Array(5).fill(0).map((_, i) => `<svg viewBox="0 0 24 24" fill="${i < stars ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${i < stars ? 0 : 1}"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>`).join('')}</div><div class="review-status ${status}">${r.pending ? 'En attente' : 'Publié'}</div></div>${p ? `<div class="review-product">${SVG_BOX} ${esc(p.nameFR || p.name || '')}</div>` : '<div class="review-product">Boutique en général</div>'}<div class="review-text">"${esc(r.textFR || r.comment || r.text || '')}"</div>${r.imageUrl ? `<img class="review-img" src="${esc(r.imageUrl)}" alt="Photo avis" style="border-radius:6px;max-width:100%;margin-top:8px">` : ''}</div>`; }).join('')}</div>`;
-}
-
-function switchTab(tab) { document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab)); document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab)); }
-
-function copyRefLink() {
-  const input = document.getElementById('ref-link-input');
-  input.select(); document.execCommand('copy'); toast('Lien copié !', '📋');
-}
-function shareRefLink() {
-  const code = 'EMIL-' + currentUser.id;
-  const link = window.location.origin + '/?ref=' + code;
-  const msg = `Salut ! Rejoins L'Empreinte D'Emil, la boutique de luxe à Douala. Inscris-toi avec mon lien pour recevoir des points de réduction : ${link}`;
-  window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  const saved = localStorage.getItem('emil_user');
-  if (saved) { try { currentUser = JSON.parse(saved); showAccount(); } catch (e) { localStorage.removeItem('emil_user'); } }
+document.addEventListener('DOMContentLoaded', async () => {
+  applyStaticI18n();
+  await fetchPublicAccountConfig();
+  await tryResumeExistingSession();
 });
 </script>
 </body>
