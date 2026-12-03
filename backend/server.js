@@ -1,6 +1,8 @@
 import express from 'express';
 import admin from 'firebase-admin';
 import cryptoModule from 'node:crypto';
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
@@ -35,8 +37,92 @@ const PORT = Number(process.env.PORT || 3000);
 const DATABASE_URL =
   'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
 
-// In-memory fallback store used when Supabase service credentials are not configured.
-const memoryStore = new Map();
+const PROMO_BANNER_STORE_KEY = 'promoBanner';
+
+const DEFAULT_PROMO_BANNER = Object.freeze({
+  version: 1,
+  visible: true,
+  updatedAt: null,
+  updatedBy: 'system',
+  fr: Object.freeze({
+    kicker: 'OFFRE SPÉCIALE',
+    title: 'LIVRAISON GRATUITE',
+    deadline: "Jusqu'au 2 janvier 2027",
+    note: 'Réservée aux 10 premières commandes confirmées.',
+    counterLabel: 'PLACES RESTANTES',
+    endedTitle: 'OFFRE TERMINÉE',
+    expiredDeadline: 'Offre clôturée le 2 janvier 2027',
+    disabledDeadline: 'Offre temporairement suspendue',
+    endedNote: 'Les tarifs de livraison standards sont en vigueur.',
+    soldOutNote: 'Les 10 premières commandes confirmées ont été attribuées.',
+    ariaLabel: 'Offre spéciale livraison gratuite'
+  }),
+  en: Object.freeze({
+    kicker: 'SPECIAL OFFER',
+    title: 'FREE DELIVERY',
+    deadline: 'Until January 2, 2027',
+    note: 'Reserved for the first 10 confirmed orders.',
+    counterLabel: 'SLOTS LEFT',
+    endedTitle: 'OFFER ENDED',
+    expiredDeadline: 'Offer closed on January 2, 2027',
+    disabledDeadline: 'Offer temporarily suspended',
+    endedNote: 'Standard delivery rates are in effect.',
+    soldOutNote: 'All 10 confirmed order slots have been claimed.',
+    ariaLabel: 'Free delivery special offer'
+  })
+});
+
+function sanitizeBannerText(value, maxLength, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const cleaned = String(value)
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, maxLength);
+}
+
+function normalizeBannerLocale(rawLocale, defaultLocale, prevLocale = {}) {
+  const src = rawLocale && typeof rawLocale === 'object' ? rawLocale : {};
+  const base = { ...defaultLocale, ...(prevLocale && typeof prevLocale === 'object' ? prevLocale : {}) };
+  return {
+    kicker: src.kicker !== undefined ? sanitizeBannerText(src.kicker, 80, '') : base.kicker,
+    title: src.title !== undefined ? sanitizeBannerText(src.title, 120, '') : base.title,
+    deadline: src.deadline !== undefined ? sanitizeBannerText(src.deadline, 120, '') : base.deadline,
+    note: src.note !== undefined ? sanitizeBannerText(src.note, 240, '') : base.note,
+    counterLabel: src.counterLabel !== undefined ? sanitizeBannerText(src.counterLabel, 60, '') : base.counterLabel,
+    endedTitle: src.endedTitle !== undefined ? sanitizeBannerText(src.endedTitle, 120, '') : base.endedTitle,
+    expiredDeadline: src.expiredDeadline !== undefined ? sanitizeBannerText(src.expiredDeadline, 120, '') : base.expiredDeadline,
+    disabledDeadline: src.disabledDeadline !== undefined ? sanitizeBannerText(src.disabledDeadline, 120, '') : base.disabledDeadline,
+    endedNote: src.endedNote !== undefined ? sanitizeBannerText(src.endedNote, 240, '') : base.endedNote,
+    soldOutNote: src.soldOutNote !== undefined ? sanitizeBannerText(src.soldOutNote, 240, '') : base.soldOutNote,
+    ariaLabel: src.ariaLabel !== undefined ? sanitizeBannerText(src.ariaLabel, 140, '') : base.ariaLabel
+  };
+}
+
+function normalizePromoBannerConfig(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    version: 1,
+    visible: src.visible !== false,
+    updatedAt: typeof src.updatedAt === 'string' && src.updatedAt.trim() ? src.updatedAt.trim() : null,
+    updatedBy: typeof src.updatedBy === 'string' && src.updatedBy.trim() ? src.updatedBy.trim() : 'system',
+    fr: normalizeBannerLocale(src.fr, DEFAULT_PROMO_BANNER.fr),
+    en: normalizeBannerLocale(src.en, DEFAULT_PROMO_BANNER.en)
+  };
+}
+
+function validatePromoBannerLocale(localeObj, langLabel) {
+  if (!localeObj.title) {
+    return `Le titre principal (${langLabel}) est obligatoire.`;
+  }
+  if (!localeObj.counterLabel) {
+    return `Le libellé du compteur (${langLabel}) est obligatoire.`;
+  }
+  if (!localeObj.endedTitle) {
+    return `Le titre de fin d'offre (${langLabel}) est obligatoire.`;
+  }
+  return null;
+}
 
 /*
 |--------------------------------------------------------------------------
@@ -514,176 +600,204 @@ function neutralizeStoreValue(
 
 /*
 |--------------------------------------------------------------------------
-| SUPABASE READ
+| STORE FACTORIES (Per-server instance: Supabase -> Firebase mirror -> Disk)
 |--------------------------------------------------------------------------
 */
 
-async function readStoreValue(
-  pathValue
-) {
-  const {
-    key,
-    parts
-  } =
-    storeKeyFromPath(
-      pathValue
-    );
+function createInstanceStoreHelpers(options = {}) {
+  const memoryStore = new Map();
+  const storeFallbackFile = options.storeFallbackFile === false
+    ? null
+    : (options.storeFallbackFile || (options.promoStateFile
+        ? path.join(path.dirname(options.promoStateFile), 'store-fallback.json')
+        : path.resolve(process.cwd(), 'backend', 'data', 'store-fallback.json')));
 
-  if (!key) {
-    return {};
-  }
-
-  const client =
-    getSupabaseClient();
-
-  if (!client) {
-    const entry = memoryStore.get(key);
-    const storedValue = entry ? entry.value : null;
-    return neutralizeStoreValue(
-      pathValue,
-      getNestedValue(storedValue, parts)
-    );
-  }
-
-  const {
-    data,
-    error
-  } =
-    await client
-      .from(
-        SUPABASE_TABLE
-      )
-      .select('value')
-      .eq(
-        'key',
-        key
-      )
-      .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  const storedValue =
-    data?.value ?? null;
-
-  return neutralizeStoreValue(
-    pathValue,
-    getNestedValue(
-      storedValue,
-      parts
-    )
-  );
-}
-
-/*
-|--------------------------------------------------------------------------
-| SUPABASE WRITE
-|--------------------------------------------------------------------------
-*/
-
-async function writeStoreValue(
-  pathValue,
-  value,
-  mode = 'set'
-) {
-  const {
-    key,
-    parts
-  } =
-    storeKeyFromPath(
-      pathValue
-    );
-
-  if (!key) {
-    throw new Error(
-      'Clé de stockage obligatoire.'
-    );
-  }
-
-  let nextValue =
-    value;
-
-  if (
-    parts.length ||
-    mode === 'update'
-  ) {
-    const current =
-      await readStoreValue(
-        key
-      );
-
-    if (parts.length) {
-      nextValue =
-        setNestedValue(
-          current,
-          parts,
-          value
-        );
-    } else {
-      nextValue = {
-        ...(current &&
-        typeof current ===
-          'object'
-          ? current
-          : {}),
-
-        ...(value &&
-        typeof value ===
-          'object'
-          ? value
-          : {})
-      };
+  if (storeFallbackFile) {
+    try {
+      const raw = fsSync.readFileSync(storeFallbackFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, row] of Object.entries(parsed)) {
+          if (k && row && typeof row === 'object') {
+            memoryStore.set(k, row);
+          }
+        }
+      }
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        console.warn('[Store] Lecture du cache disque local ignorée:', err.message);
+      }
     }
   }
 
-  const client =
-    getSupabaseClient();
-
-  if (!client) {
-    const record = {
-      key,
-      value: nextValue,
-      updated_at: new Date().toISOString()
-    };
-    memoryStore.set(key, record);
-    return record;
+  let writeMutex = Promise.resolve();
+  function withStoreWriteLock(fn) {
+    const run = writeMutex.then(() => fn());
+    writeMutex = run.catch(() => {});
+    return run;
   }
 
-  const {
-    data,
-    error
-  } =
-    await client
-      .from(
-        SUPABASE_TABLE
-      )
+  async function persistMemoryStoreToDisk() {
+    if (!storeFallbackFile) return;
+    const obj = Object.fromEntries(memoryStore.entries());
+    const dir = path.dirname(storeFallbackFile);
+    await fs.mkdir(dir, { recursive: true });
+    const tmpFile = `${storeFallbackFile}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmpFile, JSON.stringify(obj, null, 2), 'utf8');
+    await fs.rename(tmpFile, storeFallbackFile);
+  }
+
+  const getSupa = () => options.supabaseClient || getSupabaseClient();
+  const getFbDb = () => options.firebaseAdminDb || getFirebaseAdminDbSafe();
+
+  async function readStoreValue(pathValue) {
+    const { key, parts } = storeKeyFromPath(pathValue);
+    if (!key) return {};
+
+    const client = getSupa();
+    const fbAdminDb = getFbDb();
+
+    if (!client) {
+      let entry = memoryStore.get(key);
+      let storedValue = entry ? entry.value : null;
+      if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
+        try {
+          const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+          const fbVal = snap.val();
+          if (fbVal !== null && fbVal !== undefined) {
+            storedValue = fbVal;
+            memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+          }
+        } catch (err) {
+          console.warn(`[Store] Lecture Firebase fallback ignorée pour ${key}:`, err?.message || err);
+        }
+      }
+      return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
+    }
+
+    const { data, error } = await client
+      .from(SUPABASE_TABLE)
+      .select('value')
+      .eq('key', key)
+      .maybeSingle();
+
+    if (error) {
+      throw error;
+    }
+
+    let storedValue = data?.value ?? null;
+    if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
+      try {
+        const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+        const fbVal = snap.val();
+        if (fbVal !== null && fbVal !== undefined) {
+          storedValue = fbVal;
+        }
+      } catch (err) {
+        console.warn(`[Store] Lecture miroir Firebase ignorée pour ${key}:`, err?.message || err);
+      }
+    }
+
+    return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
+  }
+
+  async function writeStoreValue(pathValue, value, mode = 'set') {
+    const { key, parts } = storeKeyFromPath(pathValue);
+    if (!key) {
+      throw new Error('Clé de stockage obligatoire.');
+    }
+
+    let nextValue = value;
+    if (parts.length || mode === 'update') {
+      const current = await readStoreValue(key);
+      if (parts.length) {
+        nextValue = setNestedValue(current, parts, value);
+      } else {
+        nextValue = {
+          ...(current && typeof current === 'object' ? current : {}),
+          ...(value && typeof value === 'object' ? value : {})
+        };
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const client = getSupa();
+    const fbAdminDb = getFbDb();
+    let savedToSupabase = false;
+    let savedToFirebase = false;
+
+    if (!client) {
+      const record = {
+        key,
+        value: nextValue,
+        updated_at: nowIso
+      };
+      await withStoreWriteLock(async () => {
+        memoryStore.set(key, record);
+        await persistMemoryStoreToDisk();
+      });
+      if (fbAdminDb && (key === PROMO_BANNER_STORE_KEY || key === 'settings')) {
+        try {
+          await fbAdminDb.ref(`storedData/${key}`).set(nextValue);
+          savedToFirebase = true;
+        } catch (err) {
+          console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
+        }
+      }
+      return { ...record, savedToSupabase, savedToFirebase, savedToLocalStore: true };
+    }
+
+    const { data, error } = await client
+      .from(SUPABASE_TABLE)
       .upsert(
         {
           key,
-
-          value:
-            nextValue,
-
-          updated_at:
-            new Date()
-              .toISOString()
+          value: nextValue,
+          updated_at: nowIso
         },
-        {
-          onConflict:
-            'key'
-        }
+        { onConflict: 'key' }
       )
-      .select(
-        'key,value,updated_at'
-      )
+      .select('key,value,updated_at')
       .single();
 
-  if (error) {
-    throw error;
+    if (error) {
+      throw error;
+    }
+    savedToSupabase = true;
+
+    if (fbAdminDb && (key === PROMO_BANNER_STORE_KEY || key === 'settings')) {
+      try {
+        await fbAdminDb.ref(`storedData/${key}`).set(nextValue);
+        savedToFirebase = true;
+      } catch (err) {
+        console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
+      }
+    }
+
+    return { ...data, savedToSupabase, savedToFirebase, savedToLocalStore: false };
   }
 
-  return data;
+  async function deleteStoreValue(key) {
+    if (!key) throw new Error('Clé de stockage manquante.');
+    const client = getSupa();
+    if (!client) {
+      await withStoreWriteLock(async () => {
+        memoryStore.delete(key);
+        await persistMemoryStoreToDisk();
+      });
+      return;
+    }
+    const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
+    if (error) throw error;
+  }
+
+  return {
+    memoryStore,
+    readStoreValue,
+    writeStoreValue,
+    deleteStoreValue,
+    getSupa
+  };
 }
 
 /*
@@ -2199,6 +2313,13 @@ function allowedOrigin(
 function createServer(options = {}) {
   const app = express();
   const httpFetch = options.notchPayFetch || fetch;
+  const {
+    memoryStore,
+    readStoreValue,
+    writeStoreValue,
+    deleteStoreValue,
+    getSupa
+  } = createInstanceStoreHelpers(options);
 
   async function resolvePricingConfig() {
     let customQuartiers = null;
@@ -2219,9 +2340,24 @@ function createServer(options = {}) {
     };
   }
 
+  async function getPromoBannerConfig() {
+    try {
+      const raw = await readStoreValue(PROMO_BANNER_STORE_KEY);
+      return normalizePromoBannerConfig(raw);
+    } catch {
+      return normalizePromoBannerConfig(null);
+    }
+  }
+
+  async function attachBannerToCampaign(campaign) {
+    if (!campaign || typeof campaign !== 'object') return campaign;
+    const banner = await getPromoBannerConfig();
+    return { ...campaign, banner };
+  }
+
   const promoEngine = options.promoEngine || createPromoEngine({
     stateFile: options.promoStateFile,
-    getSupabaseClient,
+    getSupabaseClient: getSupa,
     getPricingOverrides: resolvePricingConfig,
     getNow: options.getNow,
     reservationTtlMs: options.reservationTtlMs,
@@ -2665,12 +2801,29 @@ function createServer(options = {}) {
 
   app.get('/api/promo/free-delivery/status', async (_request, response) => {
     try {
-      const status = await promoEngine.getStatus();
-      return response.json({ ok: true, ...status });
+      response.setHeader('Cache-Control', 'no-store');
+      const [status, banner] = await Promise.all([
+        promoEngine.getStatus(),
+        getPromoBannerConfig()
+      ]);
+      return response.json({ ok: true, ...status, banner });
     } catch (error) {
       return response.status(500).json({
         ok: false,
         error: error?.message || 'Lecture du statut promotionnel impossible.'
+      });
+    }
+  });
+
+  app.get('/api/promo/free-delivery/banner', async (_request, response) => {
+    try {
+      response.setHeader('Cache-Control', 'no-store');
+      const banner = await getPromoBannerConfig();
+      return response.json({ ok: true, banner });
+    } catch (error) {
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Lecture de la bannière promotionnelle impossible.'
       });
     }
   });
@@ -2694,6 +2847,9 @@ function createServer(options = {}) {
         deliveryFee: body.deliveryFee,
         paymentProvider: cleanText(body.paymentProvider || body.method, '')
       });
+      if (result.campaign) {
+        result.campaign = await attachBannerToCampaign(result.campaign);
+      }
       return response.json({ ok: true, ...result });
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -2716,6 +2872,9 @@ function createServer(options = {}) {
         status: cleanText(body.status, 'released'),
         actor: 'checkout-client'
       });
+      if (result.campaign) {
+        result.campaign = await attachBannerToCampaign(result.campaign);
+      }
       return response.json({ ok: true, ...result });
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -2753,6 +2912,9 @@ function createServer(options = {}) {
         trustedVerification: false,
         actor: body.channel === 'whatsapp' ? 'whatsapp-checkout' : 'checkout-order-create'
       });
+      if (result.campaign) {
+        result.campaign = await attachBannerToCampaign(result.campaign);
+      }
       return response.status(result.idempotent ? 200 : 201).json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -2932,6 +3094,9 @@ function createServer(options = {}) {
           trustedVerification: true,
           actor: 'notchpay-verify'
         });
+        if (result.campaign) {
+          result.campaign = await attachBannerToCampaign(result.campaign);
+        }
         return response.json({ ok: true, verified: true, action: 'confirmed', ...result });
       }
       if (check.failed) {
@@ -2941,6 +3106,9 @@ function createServer(options = {}) {
           status: check.status?.includes('fail') || check.status?.includes('reject') ? 'failed' : 'cancelled',
           actor: 'notchpay-verify'
         });
+        if (result.campaign) {
+          result.campaign = await attachBannerToCampaign(result.campaign);
+        }
         return response.json({ ok: true, verified: false, action: 'released', ...result });
       }
       return response.json({ ok: true, verified: false, action: 'pending', status: check.status || 'pending' });
@@ -3038,6 +3206,9 @@ function createServer(options = {}) {
           trustedVerification: true,
           actor: verifiedByApi ? 'payment-webhook-api-verified' : 'payment-webhook'
         });
+        if (result.campaign) {
+          result.campaign = await attachBannerToCampaign(result.campaign);
+        }
         return response.json({ ok: true, action: 'confirmed', ...result });
       }
 
@@ -3048,6 +3219,9 @@ function createServer(options = {}) {
           status: rawStatus.includes('fail') || rawStatus.includes('reject') ? 'failed' : 'cancelled',
           actor: 'payment-webhook'
         });
+        if (result.campaign) {
+          result.campaign = await attachBannerToCampaign(result.campaign);
+        }
         return response.json({ ok: true, action: 'released', ...result });
       }
 
@@ -3060,10 +3234,79 @@ function createServer(options = {}) {
   app.get('/api/admin/promo/free-delivery', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
-      const overview = await promoEngine.getAdminOverview();
-      return response.json({ ok: true, ...overview });
+      response.setHeader('Cache-Control', 'no-store');
+      const [overview, banner] = await Promise.all([
+        promoEngine.getAdminOverview(),
+        getPromoBannerConfig()
+      ]);
+      const campaign = { ...(overview.campaign || {}), banner };
+      return response.json({ ok: true, ...overview, campaign, banner });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Erreur promo admin.' });
+    }
+  });
+
+  app.put('/api/admin/promo/free-delivery/banner', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const body = request.body || {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return response.status(400).json({ ok: false, error: 'Objet de configuration de bannière attendu.' });
+      }
+      const existing = await getPromoBannerConfig();
+      const nowIso = new Date(typeof options.getNow === 'function' ? options.getNow() : Date.now()).toISOString();
+      const actor = cleanText(claims.sub, 'admin');
+
+      const nextFr = normalizeBannerLocale(body.fr, DEFAULT_PROMO_BANNER.fr, existing.fr);
+      const nextEn = normalizeBannerLocale(body.en, DEFAULT_PROMO_BANNER.en, existing.en);
+      const frErr = validatePromoBannerLocale(nextFr, 'FR');
+      if (frErr) return response.status(400).json({ ok: false, error: frErr });
+      const enErr = validatePromoBannerLocale(nextEn, 'EN');
+      if (enErr) return response.status(400).json({ ok: false, error: enErr });
+
+      const nextBanner = {
+        version: 1,
+        visible: body.visible !== undefined ? Boolean(body.visible) : existing.visible,
+        updatedAt: nowIso,
+        updatedBy: actor,
+        fr: nextFr,
+        en: nextEn
+      };
+
+      const savedRecord = await writeStoreValue(PROMO_BANNER_STORE_KEY, nextBanner, 'set');
+      let campaign = await promoEngine.getStatus();
+      if (typeof body.enabled === 'boolean' && body.enabled !== Boolean(campaign.enabled)) {
+        campaign = await promoEngine.setCampaignEnabled({
+          enabled: body.enabled,
+          actor,
+          reason: cleanText(body.reason, 'banner_admin_update')
+        });
+      }
+
+      await promoEngine.recordAudit('promo_banner_updated', actor, {
+        visible: nextBanner.visible,
+        enabled: Boolean(campaign.enabled)
+      }).catch(() => {});
+
+      const campaignWithBanner = { ...campaign, banner: nextBanner };
+      return response.json({
+        ok: true,
+        banner: nextBanner,
+        campaign: campaignWithBanner,
+        persistence: {
+          supabase: Boolean(savedRecord?.savedToSupabase),
+          firebase: Boolean(savedRecord?.savedToFirebase),
+          localStore: Boolean(savedRecord?.savedToLocalStore),
+          updatedAt: nextBanner.updatedAt
+        }
+      });
+    } catch (error) {
+      console.error('[PromoBanner] Échec sauvegarde bannière:', error);
+      return response.status(error?.status || 500).json({
+        ok: false,
+        error: error?.message || "Impossible d'enregistrer la bannière promotionnelle."
+      });
     }
   });
 
@@ -3073,7 +3316,8 @@ function createServer(options = {}) {
       const enabled = Boolean(request.body?.enabled);
       const reason = cleanText(request.body?.reason, '');
       const status = await promoEngine.setCampaignEnabled({ enabled, actor: 'admin', reason });
-      return response.json({ ok: true, campaign: status });
+      const campaign = await attachBannerToCampaign(status);
+      return response.json({ ok: true, campaign });
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Modification impossible.' });
     }
@@ -3095,6 +3339,9 @@ function createServer(options = {}) {
         trustedVerification: true,
         actor: 'admin-confirm'
       });
+      if (result.campaign) {
+        result.campaign = await attachBannerToCampaign(result.campaign);
+      }
       return response.json(result);
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Confirmation impossible.' });
@@ -3112,6 +3359,9 @@ function createServer(options = {}) {
         status: 'cancelled',
         actor: 'admin-release'
       });
+      if (result.campaign) {
+        result.campaign = await attachBannerToCampaign(result.campaign);
+      }
       return response.json({ ok: true, ...result });
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Libération impossible.' });
@@ -3602,7 +3852,7 @@ function createServer(options = {}) {
   app.get('/api/store', async (request, response) => {
     try {
       const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
-      const client = getSupabaseClient();
+      const client = getSupa();
 
       if (!client) {
         const normalized = Object.fromEntries(
@@ -3612,7 +3862,7 @@ function createServer(options = {}) {
         );
         return response.json({
           ok: true,
-          mode: 'in-memory',
+          mode: 'local-persisted',
           data: normalized
         });
       }
@@ -3720,13 +3970,7 @@ function createServer(options = {}) {
     try {
       const { key } = storeKeyFromPath(request.query.path || '');
       if (!key) return response.status(400).json({ error: 'Clé de stockage manquante.' });
-      const client = getSupabaseClient();
-      if (!client) {
-        memoryStore.delete(key);
-        return response.json({ ok: true });
-      }
-      const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
-      if (error) throw error;
+      await deleteStoreValue(key);
       return response.json({ ok: true });
     } catch (error) {
       console.error('[Supabase] Suppression impossible:', error);
@@ -3776,13 +4020,7 @@ function createServer(options = {}) {
     if (!(await requireAdmin(request, response))) return;
     try {
       const { key } = storeKeyFromPath(request.params.key);
-      const client = getSupabaseClient();
-      if (!client) {
-        memoryStore.delete(key);
-        return response.json({ ok: true });
-      }
-      const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
-      if (error) throw error;
+      await deleteStoreValue(key);
       return response.json({ ok: true });
     } catch (error) {
       console.error('[Supabase] Suppression impossible:', error);
@@ -4300,6 +4538,8 @@ export {
   resolveNormalDeliveryFee,
   DEFAULT_DELIVERY_FEES,
   DEFAULT_QUARTIERS,
+  DEFAULT_PROMO_BANNER,
+  normalizePromoBannerConfig,
   notificationPayload,
   processPushEvent,
   sendOneSignalNotification,

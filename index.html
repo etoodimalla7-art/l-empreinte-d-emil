@@ -307,6 +307,7 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 .hero-promo-card:hover{border-color:rgba(201,168,76,.58);box-shadow:0 20px 48px rgba(0,0,0,.62),0 0 28px rgba(201,168,76,.12),inset 0 1px 0 rgba(232,201,122,.24)}
 .hero-promo-card.is-ended{border-color:rgba(201,168,76,.18);background:linear-gradient(135deg,rgba(14,13,12,.94) 0%,rgba(20,18,16,.92) 100%);box-shadow:0 14px 32px rgba(0,0,0,.45)}
 .hero-promo-card.is-ended::before{opacity:.35}
+.hero-promo-card.is-hidden,[hidden].hero-promo-card{display:none!important}
 .hero-promo-main{position:relative;z-index:1;min-width:0}
 .hero-promo-kicker{display:flex;align-items:center;gap:10px;font-family:var(--font-body);font-size:10px;font-weight:600;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
 .hero-promo-kicker::before{content:'';width:22px;height:1px;background:linear-gradient(90deg,var(--gold),rgba(201,168,76,.2));flex-shrink:0}
@@ -836,6 +837,36 @@ body.promo-active #hero{margin-top:144px}
 .promo-status-tag.reserved{background:rgba(201,168,76,.15);color:var(--gold);border:1px solid rgba(201,168,76,.35)}
 .promo-status-tag.released,.promo-status-tag.disabled,.promo-status-tag.expired{background:rgba(229,115,115,.15);color:#E57373;border:1px solid rgba(229,115,115,.35)}
 .promo-status-tag.sold_out{background:rgba(243,156,18,.15);color:#F39C12;border:1px solid rgba(243,156,18,.35)}
+/* ── ADMIN PROMO BANNER EDITOR ─────────────────────────────── */
+.pb-admin-shell{max-width:1040px;display:flex;flex-direction:column;gap:20px}
+.pb-admin-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.18);border-radius:8px;padding:20px}
+.pb-controls-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px}
+.pb-switches-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:18px}
+.pb-switch-item{display:flex;align-items:center;gap:10px;background:rgba(10,10,10,.45);border:1px solid rgba(201,168,76,.14);border-radius:6px;padding:10px 14px}
+.pb-switch-title{font-size:12px;font-weight:600;color:var(--light)}
+.pb-switch-sub{font-size:10px;color:var(--muted);margin-top:2px}
+.pb-sync-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:11px;color:var(--muted)}
+.pb-counter-readonly-note{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:14px;padding:10px 14px;border-radius:6px;background:rgba(201,168,76,.07);border:1px solid rgba(201,168,76,.22);font-size:12px;color:var(--light)}
+.pb-preview-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.pb-preview-stage{background:radial-gradient(circle at 20% 20%,rgba(201,168,76,.06),transparent 60%),#090909;border:1px dashed rgba(201,168,76,.24);border-radius:8px;padding:20px}
+.pb-preview-stage .hero-promo-card{margin-bottom:0}
+.pb-preview-hidden-banner{margin-top:12px;padding:10px 14px;border-radius:6px;background:rgba(229,115,115,.12);border:1px solid rgba(229,115,115,.3);color:#F5B7B1;font-size:12px}
+.pb-locales-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.pb-locale-col{background:var(--dark-2);border:1px solid rgba(201,168,76,.18);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.pb-locale-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;border-bottom:1px solid rgba(201,168,76,.14)}
+.pb-locale-title{font-family:var(--font-display);font-size:19px;color:var(--gold-light)}
+.pb-locale-badge{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:3px 8px;border-radius:3px;background:rgba(201,168,76,.14);color:var(--gold);border:1px solid rgba(201,168,76,.3)}
+.pb-field-group{display:flex;flex-direction:column;gap:5px}
+.pb-field-divider{font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-top:6px;padding-top:10px;border-top:1px solid rgba(255,255,255,.06)}
+.pb-actions-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;background:var(--dark-2);border:1px solid rgba(201,168,76,.22);border-radius:8px;padding:16px 20px}
+.pb-actions-btns{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.pb-feedback{padding:12px 16px;border-radius:6px;font-size:12px;line-height:1.45;display:none}
+.pb-feedback.show{display:block}
+.pb-feedback.success{background:rgba(46,204,113,.14);border:1px solid rgba(74,222,128,.35);color:#A9DFBF}
+.pb-feedback.error{background:rgba(231,76,60,.16);border:1px solid rgba(231,76,60,.45);color:#F5B7B1}
+.pb-feedback.info{background:rgba(201,168,76,.12);border:1px solid rgba(201,168,76,.3);color:var(--gold-light)}
+@media(max-width:960px){.pb-locales-grid{grid-template-columns:1fr}.pb-sync-meta{align-items:flex-start}}
+@media(max-width:600px){.pb-admin-card,.pb-locale-col,.pb-actions-bar{padding:14px}.pb-preview-stage{padding:12px}}
 
 /* ── COUNTDOWN TIMER ─────────────────────────────────────────── */
 .product-countdown{background:rgba(10,10,10,.9);border:1px solid rgba(201,168,76,.3);border-radius:6px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -2944,6 +2975,7 @@ img,svg,video,iframe{max-width:100%}
       <div class="admin-nav-item" data-section="orders" onclick="adminNav(this)"><span class="icon">📋</span> Commandes</div>
       <div class="admin-nav-item" data-section="delivery-admin" onclick="adminNav(this)"><span class="icon">🚚</span> Livraison</div>
       <div class="admin-nav-item" data-section="promo-delivery" onclick="adminNav(this)"><span class="icon">🏷️</span> Offre Livraison</div>
+      <div class="admin-nav-item" data-section="promo-banner" onclick="adminNav(this)"><span class="icon">✨</span> Bannière Promo FR/EN</div>
       <div class="admin-nav-item" data-section="design" onclick="adminNav(this)"><span class="icon">🎨</span> Design</div>
       <div class="admin-nav-item" data-section="about-content" onclick="adminNav(this)"><span class="icon">📝</span> Page À Propos</div>
       <div class="admin-nav-item" data-section="reviews-admin" onclick="adminNav(this)"><span class="icon">⭐</span> Avis Clients</div>
@@ -3213,6 +3245,7 @@ img,svg,video,iframe{max-width:100%}
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <input class="admin-input" id="promo-toggle-reason" placeholder="Motif (optionnel)" style="width:190px">
               <button class="admin-btn" id="promo-toggle-btn" onclick="toggleFreeDeliveryCampaign()">Désactiver l'offre</button>
+              <button class="admin-btn admin-btn-ghost" onclick="openPromoBannerSectionFromDelivery()">✨ Textes bannière FR/EN</button>
               <button class="admin-btn admin-btn-ghost" onclick="loadAdminPromoDelivery()">↻ Actualiser</button>
             </div>
           </div>
@@ -3236,6 +3269,205 @@ img,svg,video,iframe{max-width:100%}
                 <thead><tr><th>Date</th><th>Événement</th><th>Commande</th><th>Détails</th></tr></thead>
                 <tbody id="promo-audit-tbody"><tr><td colspan="4" style="text-align:center;color:var(--muted);padding:18px">Chargement...</td></tr></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PROMOTIONAL BANNER ADMIN (FR / EN) -->
+      <div class="admin-section" id="admin-promo-banner">
+        <div class="admin-section-title">Bannière promotionnelle / Promotional Banner</div>
+        <div class="pb-admin-shell">
+          <div class="pb-admin-card">
+            <div class="pb-controls-row">
+              <div class="pb-switches-wrap">
+                <div class="pb-switch-item">
+                  <label class="toggle-switch"><input type="checkbox" id="pb-visible" checked><span class="toggle-slider"></span></label>
+                  <div>
+                    <div class="pb-switch-title">Afficher la bannière</div>
+                    <div class="pb-switch-sub">Visibilité sur la section Hero publique</div>
+                  </div>
+                </div>
+                <div class="pb-switch-item">
+                  <label class="toggle-switch"><input type="checkbox" id="pb-enabled" checked><span class="toggle-slider"></span></label>
+                  <div>
+                    <div class="pb-switch-title">Carte promotionnelle active</div>
+                    <div class="pb-switch-sub">Active / suspendue (règles réelles serveur)</div>
+                  </div>
+                </div>
+              </div>
+              <div class="pb-sync-meta">
+                <div id="pb-sync-badge"><span class="promo-status-tag">Chargement...</span></div>
+                <div id="pb-last-saved">Dernier enregistrement : —</div>
+              </div>
+            </div>
+            <div class="pb-counter-readonly-note">
+              <span id="pb-live-counter-info">⏳ Compteur circulaire connecté au serveur en temps réel : — / 10 places restantes</span>
+              <span style="font-size:11px;color:var(--muted)">Le chiffre est calculé automatiquement selon les commandes confirmées.</span>
+            </div>
+          </div>
+
+          <div class="pb-admin-card">
+            <div class="pb-preview-toolbar">
+              <div>
+                <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light)">Aperçu en direct de la bannière Hero</div>
+                <div style="font-size:11px;color:var(--muted)">Vérifiez séparément les rendus FR et EN avant d'enregistrer</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <button type="button" class="admin-btn admin-btn-sm" id="pb-preview-lang-fr" onclick="setPromoBannerPreviewLang('fr')">🇫🇷 Français</button>
+                <button type="button" class="admin-btn admin-btn-sm admin-btn-ghost" id="pb-preview-lang-en" onclick="setPromoBannerPreviewLang('en')">🇬🇧 English</button>
+                <select class="admin-select" id="pb-preview-state" style="width:auto;padding:6px 10px;font-size:11px" onchange="renderAdminPromoBannerPreview()">
+                  <option value="auto">État réel serveur</option>
+                  <option value="active">Simuler : Offre active</option>
+                  <option value="sold_out">Simuler : Places épuisées (0)</option>
+                  <option value="expired">Simuler : Période expirée (0)</option>
+                  <option value="disabled">Simuler : Offre suspendue (0)</option>
+                </select>
+              </div>
+            </div>
+            <div class="pb-preview-stage">
+              <div id="pb-preview-card" class="hero-promo-card is-active" role="region" aria-label="Aperçu bannière promotionnelle">
+                <div class="hero-promo-main">
+                  <div class="hero-promo-kicker" id="pb-preview-kicker">OFFRE SPÉCIALE</div>
+                  <div class="hero-promo-title" id="pb-preview-headline">LIVRAISON GRATUITE</div>
+                  <div class="hero-promo-divider" aria-hidden="true">
+                    <span class="hero-promo-divider-line"></span>
+                    <span class="hero-promo-diamond">✦</span>
+                  </div>
+                  <div class="hero-promo-deadline" id="pb-preview-deadline">Jusqu'au 2 janvier 2027</div>
+                  <div class="hero-promo-note" id="pb-preview-note">Réservée aux 10 premières commandes confirmées.</div>
+                </div>
+                <div class="hero-promo-counter-wrap">
+                  <div class="hero-promo-counter" id="pb-preview-counter">
+                    <svg class="hero-promo-ring" viewBox="0 0 88 88" aria-hidden="true">
+                      <circle class="hero-promo-ring-track" cx="44" cy="44" r="41"></circle>
+                      <circle class="hero-promo-ring-progress" id="pb-preview-ring-progress" cx="44" cy="44" r="41" stroke-dasharray="257.61" stroke-dashoffset="0"></circle>
+                    </svg>
+                    <span class="hero-promo-count" id="pb-preview-count">10</span>
+                  </div>
+                  <div class="hero-promo-counter-label" id="pb-preview-counter-label">PLACES RESTANTES</div>
+                </div>
+              </div>
+              <div class="pb-preview-hidden-banner" id="pb-preview-hidden-note" style="display:none">
+                🙈 La bannière est actuellement <strong>masquée</strong> sur la page d'accueil publique (l'aperçu ci-dessus reste affiché pour édition).
+              </div>
+            </div>
+          </div>
+
+          <div class="pb-locales-grid">
+            <div class="pb-locale-col" id="pb-locale-fr">
+              <div class="pb-locale-head">
+                <div class="pb-locale-title">Version française</div>
+                <span class="pb-locale-badge">FR</span>
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-kicker">Petit titre (kicker)</label>
+                <input class="admin-input" id="pb-fr-kicker" maxlength="80" placeholder="OFFRE SPÉCIALE">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-title">Titre principal (offre active) *</label>
+                <input class="admin-input" id="pb-fr-title" maxlength="120" placeholder="LIVRAISON GRATUITE">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-deadline">Date ou période de l'offre</label>
+                <input class="admin-input" id="pb-fr-deadline" maxlength="120" placeholder="Jusqu'au 2 janvier 2027">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-note">Message descriptif</label>
+                <textarea class="admin-textarea" id="pb-fr-note" maxlength="240" style="min-height:66px" placeholder="Réservée aux 10 premières commandes confirmées."></textarea>
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-counter-label">Libellé sous le compteur *</label>
+                <input class="admin-input" id="pb-fr-counter-label" maxlength="60" placeholder="PLACES RESTANTES">
+              </div>
+              <div class="pb-field-divider">Textes quand l'offre est terminée / suspendue</div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-ended-title">Titre offre terminée *</label>
+                <input class="admin-input" id="pb-fr-ended-title" maxlength="120" placeholder="OFFRE TERMINÉE">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-expired-deadline">Message période expirée</label>
+                <input class="admin-input" id="pb-fr-expired-deadline" maxlength="120" placeholder="Offre clôturée le 2 janvier 2027">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-disabled-deadline">Message offre suspendue</label>
+                <input class="admin-input" id="pb-fr-disabled-deadline" maxlength="120" placeholder="Offre temporairement suspendue">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-sold-out-note">Message places épuisées</label>
+                <input class="admin-input" id="pb-fr-sold-out-note" maxlength="240" placeholder="Les 10 premières commandes confirmées ont été attribuées.">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-ended-note">Note tarifs standards (offre close/suspendue)</label>
+                <input class="admin-input" id="pb-fr-ended-note" maxlength="240" placeholder="Les tarifs de livraison standards sont en vigueur.">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-fr-aria-label">Libellé accessibilité (lecteur d'écran)</label>
+                <input class="admin-input" id="pb-fr-aria-label" maxlength="140" placeholder="Offre spéciale livraison gratuite">
+              </div>
+            </div>
+
+            <div class="pb-locale-col" id="pb-locale-en">
+              <div class="pb-locale-head">
+                <div class="pb-locale-title">English version</div>
+                <span class="pb-locale-badge">EN</span>
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-kicker">Small title (kicker)</label>
+                <input class="admin-input" id="pb-en-kicker" maxlength="80" placeholder="SPECIAL OFFER">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-title">Main headline (active offer) *</label>
+                <input class="admin-input" id="pb-en-title" maxlength="120" placeholder="FREE DELIVERY">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-deadline">Offer date or period</label>
+                <input class="admin-input" id="pb-en-deadline" maxlength="120" placeholder="Until January 2, 2027">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-note">Descriptive message</label>
+                <textarea class="admin-textarea" id="pb-en-note" maxlength="240" style="min-height:66px" placeholder="Reserved for the first 10 confirmed orders."></textarea>
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-counter-label">Counter label *</label>
+                <input class="admin-input" id="pb-en-counter-label" maxlength="60" placeholder="SLOTS LEFT">
+              </div>
+              <div class="pb-field-divider">Ended / suspended card messages</div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-ended-title">Ended offer headline *</label>
+                <input class="admin-input" id="pb-en-ended-title" maxlength="120" placeholder="OFFER ENDED">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-expired-deadline">Expired period message</label>
+                <input class="admin-input" id="pb-en-expired-deadline" maxlength="120" placeholder="Offer closed on January 2, 2027">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-disabled-deadline">Suspended offer message</label>
+                <input class="admin-input" id="pb-en-disabled-deadline" maxlength="120" placeholder="Offer temporarily suspended">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-sold-out-note">Sold-out message</label>
+                <input class="admin-input" id="pb-en-sold-out-note" maxlength="240" placeholder="All 10 confirmed order slots have been claimed.">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-ended-note">Standard delivery note (ended/suspended)</label>
+                <input class="admin-input" id="pb-en-ended-note" maxlength="240" placeholder="Standard delivery rates are in effect.">
+              </div>
+              <div class="pb-field-group">
+                <label class="admin-label" for="pb-en-aria-label">Accessibility label (screen readers)</label>
+                <input class="admin-input" id="pb-en-aria-label" maxlength="140" placeholder="Free delivery special offer">
+              </div>
+            </div>
+          </div>
+
+          <div class="pb-feedback" id="pb-save-feedback" role="status" aria-live="polite"></div>
+
+          <div class="pb-actions-bar">
+            <div style="font-size:11px;color:var(--muted)" id="pb-dirty-indicator">Synchronisé avec la base de données</div>
+            <div class="pb-actions-btns">
+              <button type="button" class="admin-btn admin-btn-ghost" id="pb-reload-btn" onclick="loadAdminPromoBanner(true)">↻ Recharger</button>
+              <button type="button" class="admin-btn admin-btn-ghost" id="pb-reset-btn" onclick="resetAdminPromoBannerDefaults()">↩ Valeurs par défaut</button>
+              <button type="button" class="admin-btn" id="pb-save-btn" onclick="saveAdminPromoBanner()">💾 Enregistrer les modifications</button>
             </div>
           </div>
         </div>
@@ -4272,6 +4504,35 @@ Action: Immediate restocking required.</textarea></div>
             var CACHE_KEY = 'lemil_free_delivery_promo_cache';
             var DEFAULT_DEADLINE = '2027-01-02T23:59:59+01:00';
             var RING_CIRCUMFERENCE = 257.61;
+            var DEFAULT_BANNER = {
+              visible: true,
+              fr: {
+                kicker: 'OFFRE SPÉCIALE',
+                title: 'LIVRAISON GRATUITE',
+                deadline: "Jusqu'au 2 janvier 2027",
+                note: 'Réservée aux 10 premières commandes confirmées.',
+                counterLabel: 'PLACES RESTANTES',
+                endedTitle: 'OFFRE TERMINÉE',
+                expiredDeadline: 'Offre clôturée le 2 janvier 2027',
+                disabledDeadline: 'Offre temporairement suspendue',
+                endedNote: 'Les tarifs de livraison standards sont en vigueur.',
+                soldOutNote: 'Les 10 premières commandes confirmées ont été attribuées.',
+                ariaLabel: 'Offre spéciale livraison gratuite'
+              },
+              en: {
+                kicker: 'SPECIAL OFFER',
+                title: 'FREE DELIVERY',
+                deadline: 'Until January 2, 2027',
+                note: 'Reserved for the first 10 confirmed orders.',
+                counterLabel: 'SLOTS LEFT',
+                endedTitle: 'OFFER ENDED',
+                expiredDeadline: 'Offer closed on January 2, 2027',
+                disabledDeadline: 'Offer temporarily suspended',
+                endedNote: 'Standard delivery rates are in effect.',
+                soldOutNote: 'All 10 confirmed order slots have been claimed.',
+                ariaLabel: 'Free delivery special offer'
+              }
+            };
 
             function readLang() {
               try {
@@ -4281,6 +4542,47 @@ Action: Immediate restocking required.</textarea></div>
               } catch (_) {
                 return 'fr';
               }
+            }
+
+            function resolveBannerLocaleConfig(s, currentLang) {
+              var fallback = currentLang === 'en' ? DEFAULT_BANNER.en : DEFAULT_BANNER.fr;
+              var rawBanner = s && s.banner && typeof s.banner === 'object' ? s.banner : null;
+              var rawLocale = rawBanner && rawBanner[currentLang] && typeof rawBanner[currentLang] === 'object'
+                ? rawBanner[currentLang]
+                : {};
+              var pick = function (field) {
+                if (Object.prototype.hasOwnProperty.call(rawLocale, field) && rawLocale[field] !== undefined && rawLocale[field] !== null) {
+                  return String(rawLocale[field]);
+                }
+                return fallback[field];
+              };
+              return {
+                visible: rawBanner ? rawBanner.visible !== false : true,
+                kicker: pick('kicker'),
+                title: pick('title') || fallback.title,
+                deadline: pick('deadline'),
+                note: pick('note'),
+                counterLabel: pick('counterLabel') || fallback.counterLabel,
+                endedTitle: pick('endedTitle') || fallback.endedTitle,
+                expiredDeadline: pick('expiredDeadline'),
+                disabledDeadline: pick('disabledDeadline'),
+                endedNote: pick('endedNote'),
+                soldOutNote: pick('soldOutNote'),
+                ariaLabel: pick('ariaLabel') || fallback.ariaLabel
+              };
+            }
+
+            function interpolateBannerText(text, maxSlots) {
+              return String(text || '').replace(/\{maxSlots\}/g, String(maxSlots));
+            }
+
+            function mergePromoStatePreservingBanner(nextState) {
+              var prev = window.__emilFreeDeliveryPromo;
+              if (!nextState || typeof nextState !== 'object') return nextState;
+              if (!nextState.banner && prev && prev.banner) {
+                return Object.assign({}, nextState, { banner: prev.banner });
+              }
+              return nextState;
             }
 
             function applyHeroPromoPresentation(s) {
@@ -4296,6 +4598,8 @@ Action: Immediate restocking required.</textarea></div>
               if (!card || !titleEl || !countEl) return;
 
               var currentLang = readLang();
+              var cfg = resolveBannerLocaleConfig(s, currentLang);
+              var isHidden = cfg.visible === false;
               var maxSlots = Math.max(1, Number((s && s.maxSlots) || 10));
               var deadlineMs = Date.parse((s && s.deadlineAt) || DEFAULT_DEADLINE);
               var isPastDeadline = Number.isFinite(deadlineMs) && Date.now() > deadlineMs;
@@ -4317,51 +4621,57 @@ Action: Immediate restocking required.</textarea></div>
               );
               var isEnded = isDisabled || isExpired || isSoldOut;
 
-              var nextKicker = currentLang === 'en' ? 'SPECIAL OFFER' : 'OFFRE SPÉCIALE';
-              var nextTitle = isEnded
-                ? (currentLang === 'en' ? 'OFFER ENDED' : 'OFFRE TERMINÉE')
-                : (currentLang === 'en' ? 'FREE DELIVERY' : 'LIVRAISON GRATUITE');
-
-              var nextDeadline = currentLang === 'en' ? 'Until January 2, 2027' : 'Jusqu\'au 2 janvier 2027';
-              var nextNote = currentLang === 'en'
-                ? ('Reserved for the first ' + maxSlots + ' confirmed orders.')
-                : ('Réservée aux ' + maxSlots + ' premières commandes confirmées.');
+              var nextKicker = interpolateBannerText(cfg.kicker, maxSlots);
+              var nextTitle = interpolateBannerText(isEnded ? cfg.endedTitle : cfg.title, maxSlots);
+              var nextDeadline = interpolateBannerText(cfg.deadline, maxSlots);
+              var nextNote = interpolateBannerText(cfg.note, maxSlots);
 
               if (isExpired) {
-                nextDeadline = currentLang === 'en' ? 'Offer closed on January 2, 2027' : 'Offre clôturée le 2 janvier 2027';
-                nextNote = currentLang === 'en' ? 'Standard delivery rates are in effect.' : 'Les tarifs de livraison standards sont en vigueur.';
+                nextDeadline = interpolateBannerText(cfg.expiredDeadline, maxSlots);
+                nextNote = interpolateBannerText(cfg.endedNote, maxSlots);
               } else if (isDisabled) {
-                nextDeadline = currentLang === 'en' ? 'Offer temporarily suspended' : 'Offre temporairement suspendue';
-                nextNote = currentLang === 'en' ? 'Standard delivery rates are in effect.' : 'Les tarifs de livraison standards sont en vigueur.';
+                nextDeadline = interpolateBannerText(cfg.disabledDeadline, maxSlots);
+                nextNote = interpolateBannerText(cfg.endedNote, maxSlots);
               } else if (isSoldOut) {
-                nextNote = currentLang === 'en'
-                  ? ('All ' + maxSlots + ' confirmed order slots have been claimed.')
-                  : ('Les ' + maxSlots + ' premières commandes confirmées ont été attribuées.');
+                nextNote = interpolateBannerText(cfg.soldOutNote, maxSlots);
               }
 
               var nextCountText = isEnded
                 ? '0'
                 : (confirmedRemaining !== null ? String(confirmedRemaining) : '—');
-              var nextCounterLabel = currentLang === 'en' ? 'SLOTS LEFT' : 'PLACES RESTANTES';
+              var nextCounterLabel = interpolateBannerText(cfg.counterLabel, maxSlots);
               var ratio = isEnded
                 ? 0
                 : (confirmedRemaining !== null ? Math.max(0, Math.min(1, confirmedRemaining / maxSlots)) : 0);
               var dashOffset = (RING_CIRCUMFERENCE * (1 - ratio)).toFixed(2);
               var renderKey = [
                 currentLang,
+                isHidden ? 'hidden' : 'visible',
                 isEnded ? 'ended' : 'active',
+                nextKicker,
                 nextTitle,
                 nextDeadline,
                 nextNote,
+                nextCounterLabel,
+                cfg.ariaLabel,
                 nextCountText,
                 dashOffset
               ].join('|');
 
               if (window.__emilLastHeroPromoRenderKey !== renderKey) {
-                if (kickerEl && kickerEl.textContent !== nextKicker) kickerEl.textContent = nextKicker;
+                if (kickerEl) {
+                  if (kickerEl.textContent !== nextKicker) kickerEl.textContent = nextKicker;
+                  if (kickerEl.style) kickerEl.style.display = nextKicker ? '' : 'none';
+                }
                 if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
-                if (deadlineEl && deadlineEl.textContent !== nextDeadline) deadlineEl.textContent = nextDeadline;
-                if (noteEl && noteEl.textContent !== nextNote) noteEl.textContent = nextNote;
+                if (deadlineEl) {
+                  if (deadlineEl.textContent !== nextDeadline) deadlineEl.textContent = nextDeadline;
+                  if (deadlineEl.style) deadlineEl.style.display = nextDeadline ? '' : 'none';
+                }
+                if (noteEl) {
+                  if (noteEl.textContent !== nextNote) noteEl.textContent = nextNote;
+                  if (noteEl.style) noteEl.style.display = nextNote ? '' : 'none';
+                }
                 if (countEl.textContent !== nextCountText) countEl.textContent = nextCountText;
                 if (labelEl && labelEl.textContent !== nextCounterLabel) labelEl.textContent = nextCounterLabel;
                 if (ringEl) ringEl.setAttribute('stroke-dashoffset', dashOffset);
@@ -4369,13 +4679,21 @@ Action: Immediate restocking required.</textarea></div>
                   counterEl.setAttribute('aria-busy', (!isEnded && confirmedRemaining === null) ? 'true' : 'false');
                   counterEl.setAttribute('aria-label', nextCountText + ' ' + nextCounterLabel);
                 }
+                card.setAttribute('aria-label', cfg.ariaLabel);
                 window.__emilLastHeroPromoRenderKey = renderKey;
               }
 
+              card.hidden = isHidden;
+              if (card.style) card.style.display = isHidden ? 'none' : '';
+              card.setAttribute('aria-hidden', isHidden ? 'true' : 'false');
+              card.classList.toggle('is-hidden', isHidden);
               card.classList.toggle('is-ended', isEnded);
               card.classList.toggle('is-active', !isEnded);
             }
 
+            window.__emilDefaultPromoBanner = DEFAULT_BANNER;
+            window.__emilResolvePromoBannerLocale = resolveBannerLocaleConfig;
+            window.__emilMergePromoStateWithBanner = mergePromoStatePreservingBanner;
             window.__emilApplyPromoPresentation = applyHeroPromoPresentation;
 
             try {
@@ -4409,12 +4727,12 @@ Action: Immediate restocking required.</textarea></div>
                 return res.ok ? res.json() : null;
               }).then(function (data) {
                 if (data && data.ok) {
-                  window.__emilFreeDeliveryPromo = data;
-                  try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+                  window.__emilFreeDeliveryPromo = mergePromoStatePreservingBanner(data);
+                  try { localStorage.setItem(CACHE_KEY, JSON.stringify(window.__emilFreeDeliveryPromo)); } catch (_) {}
                   if (typeof window.updateFreeDeliveryBanner === 'function') {
                     window.updateFreeDeliveryBanner();
                   } else {
-                    applyHeroPromoPresentation(data);
+                    applyHeroPromoPresentation(window.__emilFreeDeliveryPromo);
                   }
                 }
                 return data;
@@ -5462,6 +5780,7 @@ function clearNonEssentialCache() {
     const keysToKeep = [
       // Données partagées essentielles
       PREFIX + 'products', PREFIX + 'categories', PREFIX + 'settings', PREFIX + 'lang',
+      PREFIX + 'free_delivery_promo_cache',
       // Données locales à préserver impérativement
       PREFIX + 'cart', PREFIX + 'adminSession', PREFIX + 'admin_pwd',
       PREFIX + 'loyalty_phone', PREFIX + 'stockAlertCooldowns'
@@ -5616,6 +5935,12 @@ function initFirebase() {
       });
     });
 
+    // Synchronisation temps réel dédiée à la bannière promotionnelle bilingue.
+    firebaseDb.ref('storedData/promoBanner').on('value', (snapshot) => {
+      const val = snapshot.val();
+      if (val !== null) handleKeyUpdate('promoBanner', val);
+    });
+
     // Les avis sont lus exclusivement sous storedData/reviews.
     if (!firebaseDb.__emilRootReviewsListener) {
       firebaseDb.__emilRootReviewsListener = true;
@@ -5647,8 +5972,42 @@ function initFirebase() {
   }
 }
 
+function shouldApplyTimestampedUpdate(currentVal, incomingVal) {
+  if (!incomingVal || typeof incomingVal !== 'object') return true;
+  const parseTs = (obj) => {
+    if (!obj || typeof obj !== 'object' || !obj.updatedAt) return NaN;
+    if (typeof obj.updatedAt === 'number') return obj.updatedAt;
+    const ms = Date.parse(String(obj.updatedAt));
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+  const currentTs = parseTs(currentVal);
+  const incomingTs = parseTs(incomingVal);
+  if (Number.isFinite(currentTs) && !Number.isFinite(incomingTs)) return false;
+  if (Number.isFinite(currentTs) && Number.isFinite(incomingTs) && incomingTs < currentTs) return false;
+  return true;
+}
+
 // Global update handler for split streams
 function handleKeyUpdate(key, value) {
+  if (key === 'promoBanner') {
+    if (!value || typeof value !== 'object' || (!value.fr && !value.en)) return;
+    const currentBanner = window.__emilFreeDeliveryPromo?.banner;
+    if (!shouldApplyTimestampedUpdate(currentBanner, value)) return;
+    window.__emilFreeDeliveryPromo = {
+      ...(window.__emilFreeDeliveryPromo || { ok: true }),
+      banner: value
+    };
+    try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(window.__emilFreeDeliveryPromo)); } catch (_) {}
+    if (typeof updateFreeDeliveryBanner === 'function') updateFreeDeliveryBanner();
+    setSyncStatus('ok');
+    return;
+  }
+  if (key === 'settings' && (!value || typeof value !== 'object' || !Object.keys(value).length || !shouldApplyTimestampedUpdate(settings, value))) {
+    return;
+  }
+  if (key === 'colors' && (!value || typeof value !== 'object' || !Object.keys(value).length)) {
+    return;
+  }
   if (key === 'ft_' && typeof value === 'object') {
     Object.entries(value).forEach(([ftKey, ftVal]) => cacheSet(ftKey, ftVal));
   } else if (key !== 'reviews') {
@@ -6921,6 +7280,7 @@ window.updateHeroPromoCard = updateFreeDeliveryBanner;
 
 async function refreshFreeDeliveryPromo(force = false) {
   try {
+    if (window.__emilPromoBannerSaving) return window.__emilFreeDeliveryPromo;
     if (!force && window.__emilEarlyPromoFetch && (Date.now() - Number(window.__emilPromoFetchStartedAt || 0)) < 2000) {
       const earlyData = await window.__emilEarlyPromoFetch;
       if (earlyData && earlyData.ok) {
@@ -6936,8 +7296,11 @@ async function refreshFreeDeliveryPromo(force = false) {
     if (!res.ok) return window.__emilFreeDeliveryPromo;
     const data = await res.json();
     if (data && data.ok) {
-      window.__emilFreeDeliveryPromo = data;
-      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data)); } catch (_) {}
+      const merged = typeof window.__emilMergePromoStateWithBanner === 'function'
+        ? window.__emilMergePromoStateWithBanner(data)
+        : data;
+      window.__emilFreeDeliveryPromo = merged;
+      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(merged)); } catch (_) {}
       updateFreeDeliveryBanner();
       if (document.getElementById('cart-drawer')?.classList.contains('open')) renderCart();
       if (document.getElementById('checkout-modal')?.classList.contains('open')) {
@@ -7349,8 +7712,11 @@ async function reserveCheckoutPromoSlot(extra = {}) {
       const data = await res.json().catch(() => null);
       if (data && data.ok && reqSeq === window.__emilReservationSeq) {
         if (data.campaign) {
-          window.__emilFreeDeliveryPromo = data.campaign;
-          try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data.campaign)); } catch (_) {}
+          const mergedCamp = typeof window.__emilMergePromoStateWithBanner === 'function'
+            ? window.__emilMergePromoStateWithBanner(data.campaign)
+            : data.campaign;
+          window.__emilFreeDeliveryPromo = mergedCamp;
+          try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(mergedCamp)); } catch (_) {}
         }
         const isFree = Boolean(data.eligible ?? data.freeDelivery);
         const normFee = Number(data.normalDeliveryFee ?? 0);
@@ -7394,8 +7760,11 @@ async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
     });
     const data = await res.json().catch(() => null);
     if (data && data.campaign) {
-      window.__emilFreeDeliveryPromo = data.campaign;
-      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(data.campaign)); } catch (_) {}
+      const mergedCamp = typeof window.__emilMergePromoStateWithBanner === 'function'
+        ? window.__emilMergePromoStateWithBanner(data.campaign)
+        : data.campaign;
+      window.__emilFreeDeliveryPromo = mergedCamp;
+      try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(mergedCamp)); } catch (_) {}
       updateFreeDeliveryBanner();
     } else {
       refreshFreeDeliveryPromo(true);
@@ -7861,6 +8230,7 @@ function showAdminPanel() {
   populateProdCatSelect();
   if (typeof syncAdminOrdersFromServer === 'function') syncAdminOrdersFromServer();
   if (typeof loadAdminPromoDelivery === 'function') loadAdminPromoDelivery();
+  if (typeof loadAdminPromoBanner === 'function') loadAdminPromoBanner(true);
 }
 
 function closeAdmin() {
@@ -7883,6 +8253,7 @@ function adminNav(el) {
   document.getElementById('admin-'+section).classList.add('active');
   if (section === 'push-notif-admin') setTimeout(loadPushNotificationMessages, 0);
   if (section === 'promo-delivery' && typeof loadAdminPromoDelivery === 'function') setTimeout(loadAdminPromoDelivery, 0);
+  if (section === 'promo-banner' && typeof loadAdminPromoBanner === 'function') setTimeout(() => loadAdminPromoBanner(!window.__emilPromoBannerDirty), 0);
   if (section === 'account-admin' && typeof loadAdminAccountSection === 'function') setTimeout(loadAdminAccountSection, 0);
   if (section === 'concours-admin' && typeof loadAdminConcoursSection === 'function') setTimeout(loadAdminConcoursSection, 0);
   // Close sidebar on mobile after nav
@@ -8567,8 +8938,13 @@ async function loadAdminPromoDelivery() {
     if (!res.ok || !data.ok) throw new Error(data.error || 'Chargement promo impossible');
     window.__emilAdminPromoOverview = data;
     const c = data.campaign || {};
-    window.__emilFreeDeliveryPromo = c;
+    const mergedCamp = typeof window.__emilMergePromoStateWithBanner === 'function'
+      ? window.__emilMergePromoStateWithBanner(c)
+      : c;
+    window.__emilFreeDeliveryPromo = mergedCamp;
+    try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(mergedCamp)); } catch (_) {}
     updateFreeDeliveryBanner();
+    if (typeof syncAdminPromoBannerFromCampaign === 'function') syncAdminPromoBannerFromCampaign(mergedCamp);
 
     if (badgeEl) {
       badgeEl.innerHTML = `<span class="promo-status-tag ${promoStatusTagClass(c.status)}">${esc(promoStatusLabel(c.status))}</span>`;
@@ -8657,6 +9033,379 @@ async function toggleFreeDeliveryCampaign() {
   }
 }
 window.toggleFreeDeliveryCampaign = toggleFreeDeliveryCampaign;
+
+// ADMIN PROMO BANNER CONTROLLER (FR / EN)
+window.__emilPromoBannerPreviewLang = 'fr';
+window.__emilPromoBannerDirty = false;
+window.__emilPromoBannerSaving = false;
+
+const PROMO_BANNER_FIELD_MAP = [
+  ['kicker', 'kicker'],
+  ['title', 'title'],
+  ['deadline', 'deadline'],
+  ['note', 'note'],
+  ['counterLabel', 'counter-label'],
+  ['endedTitle', 'ended-title'],
+  ['expiredDeadline', 'expired-deadline'],
+  ['disabledDeadline', 'disabled-deadline'],
+  ['soldOutNote', 'sold-out-note'],
+  ['endedNote', 'ended-note'],
+  ['ariaLabel', 'aria-label']
+];
+
+function openPromoBannerSectionFromDelivery() {
+  const navEl = document.querySelector('.admin-nav-item[data-section="promo-banner"]');
+  if (navEl && typeof adminNav === 'function') adminNav(navEl);
+}
+window.openPromoBannerSectionFromDelivery = openPromoBannerSectionFromDelivery;
+
+function setPromoBannerFeedback(type, message) {
+  const box = document.getElementById('pb-save-feedback');
+  if (!box) return;
+  if (!message) {
+    box.className = 'pb-feedback';
+    box.textContent = '';
+    return;
+  }
+  box.className = 'pb-feedback show ' + (type || 'info');
+  box.textContent = message;
+}
+
+function setPromoBannerDirty(dirty) {
+  window.__emilPromoBannerDirty = Boolean(dirty);
+  const el = document.getElementById('pb-dirty-indicator');
+  if (!el) return;
+  el.textContent = dirty
+    ? '● Modifications non enregistrées — cliquez sur « Enregistrer les modifications »'
+    : 'Synchronisé avec la base de données';
+  el.style.color = dirty ? 'var(--gold)' : 'var(--muted)';
+}
+
+function setPromoBannerPreviewLang(nextLang) {
+  window.__emilPromoBannerPreviewLang = nextLang === 'en' ? 'en' : 'fr';
+  const btnFr = document.getElementById('pb-preview-lang-fr');
+  const btnEn = document.getElementById('pb-preview-lang-en');
+  if (btnFr) btnFr.classList.toggle('admin-btn-ghost', window.__emilPromoBannerPreviewLang !== 'fr');
+  if (btnEn) btnEn.classList.toggle('admin-btn-ghost', window.__emilPromoBannerPreviewLang !== 'en');
+  renderAdminPromoBannerPreview();
+}
+window.setPromoBannerPreviewLang = setPromoBannerPreviewLang;
+
+function readAdminPromoBannerDraftFromInputs() {
+  const readLocale = (loc) => {
+    const out = {};
+    PROMO_BANNER_FIELD_MAP.forEach(([prop, suffix]) => {
+      const input = document.getElementById(`pb-${loc}-${suffix}`);
+      out[prop] = input ? String(input.value || '').trim() : '';
+    });
+    return out;
+  };
+  return {
+    visible: document.getElementById('pb-visible')?.checked !== false,
+    enabled: document.getElementById('pb-enabled')?.checked !== false,
+    fr: readLocale('fr'),
+    en: readLocale('en')
+  };
+}
+
+function populateAdminPromoBannerInputs(campaign) {
+  const defaults = window.__emilDefaultPromoBanner || { fr: {}, en: {}, visible: true };
+  const banner = campaign?.banner && typeof campaign.banner === 'object' ? campaign.banner : {};
+  const visEl = document.getElementById('pb-visible');
+  const enEl = document.getElementById('pb-enabled');
+  if (visEl) visEl.checked = banner.visible !== false;
+  if (enEl) enEl.checked = campaign?.enabled !== false;
+
+  ['fr', 'en'].forEach(loc => {
+    const src = banner[loc] && typeof banner[loc] === 'object' ? banner[loc] : {};
+    const fb = defaults[loc] || {};
+    PROMO_BANNER_FIELD_MAP.forEach(([prop, suffix]) => {
+      const input = document.getElementById(`pb-${loc}-${suffix}`);
+      if (!input) return;
+      input.value = Object.prototype.hasOwnProperty.call(src, prop) && src[prop] !== undefined && src[prop] !== null
+        ? String(src[prop])
+        : String(fb[prop] || '');
+    });
+  });
+
+  const badgeEl = document.getElementById('pb-sync-badge');
+  const lastSavedEl = document.getElementById('pb-last-saved');
+  const statusTag = campaign?.enabled === false ? 'disabled' : (campaign?.status || 'active');
+  if (badgeEl) {
+    badgeEl.innerHTML = `<span class="promo-status-tag ${promoStatusTagClass(statusTag)}">${esc(promoStatusLabel(statusTag))}</span>`;
+  }
+  if (lastSavedEl) {
+    if (banner.updatedAt) {
+      const d = new Date(banner.updatedAt);
+      const formatted = Number.isNaN(d.getTime()) ? String(banner.updatedAt) : d.toLocaleString('fr-FR');
+      lastSavedEl.textContent = `Dernier enregistrement : ${formatted}`;
+    } else {
+      lastSavedEl.textContent = 'Configuration initiale par défaut';
+    }
+  }
+  setPromoBannerDirty(false);
+  renderAdminPromoBannerPreview();
+}
+
+function syncAdminPromoBannerFromCampaign(campaign) {
+  if (!campaign) return;
+  if (!window.__emilPromoBannerDirty) {
+    populateAdminPromoBannerInputs(campaign);
+  } else {
+    renderAdminPromoBannerPreview();
+  }
+}
+
+function renderAdminPromoBannerPreview() {
+  const draft = readAdminPromoBannerDraftFromInputs();
+  const base = window.__emilAdminPromoOverview?.campaign || window.__emilFreeDeliveryPromo || {
+    ok: true,
+    enabled: draft.enabled,
+    status: draft.enabled ? 'active' : 'disabled',
+    maxSlots: 10,
+    confirmedCount: 0,
+    confirmedRemaining: 10,
+    deadlineAt: '2027-01-02T23:59:59+01:00'
+  };
+  const maxSlots = Math.max(1, Number(base.maxSlots || 10));
+  const realConfirmedRem = typeof base.confirmedRemaining === 'number' && Number.isFinite(base.confirmedRemaining)
+    ? Math.max(0, Math.min(maxSlots, Math.trunc(base.confirmedRemaining)))
+    : Math.max(0, maxSlots - Number(base.confirmedCount || 0));
+
+  const infoEl = document.getElementById('pb-live-counter-info');
+  if (infoEl) {
+    infoEl.textContent = `📊 Compteur réel serveur : ${realConfirmedRem} / ${maxSlots} places restantes (${Number(base.confirmedCount || 0)} confirmée${Number(base.confirmedCount || 0) > 1 ? 's' : ''}, ${Number(base.reservedCount || 0)} en attente)`;
+  }
+
+  const mode = document.getElementById('pb-preview-state')?.value || 'auto';
+  const pLang = window.__emilPromoBannerPreviewLang === 'en' ? 'en' : 'fr';
+  const loc = draft[pLang] || {};
+  const defaults = (window.__emilDefaultPromoBanner && window.__emilDefaultPromoBanner[pLang]) || {};
+
+  let simStatus = base.status || 'active';
+  let simEnabled = draft.enabled;
+  let simRem = realConfirmedRem;
+  if (mode === 'active') {
+    simStatus = 'active';
+    simEnabled = true;
+    simRem = realConfirmedRem > 0 ? realConfirmedRem : maxSlots;
+  } else if (mode === 'sold_out') {
+    simStatus = 'sold_out';
+    simEnabled = true;
+    simRem = 0;
+  } else if (mode === 'expired') {
+    simStatus = 'expired';
+    simEnabled = true;
+    simRem = 0;
+  } else if (mode === 'disabled') {
+    simStatus = 'disabled';
+    simEnabled = false;
+  }
+
+  const deadlineMs = Date.parse(base.deadlineAt || '2027-01-02T23:59:59+01:00');
+  const isExpired = simStatus === 'expired' || (mode === 'auto' && Number.isFinite(deadlineMs) && Date.now() > deadlineMs);
+  const isDisabled = !simEnabled || simStatus === 'disabled';
+  const isSoldOut = simStatus === 'sold_out' || simRem <= 0;
+  const isEnded = isExpired || isDisabled || isSoldOut;
+
+  const interp = (txt) => String(txt || '').replace(/\{maxSlots\}/g, String(maxSlots));
+  const kickerText = interp(loc.kicker);
+  const titleText = interp(isEnded ? (loc.endedTitle || defaults.endedTitle || '') : (loc.title || defaults.title || ''));
+  let deadlineText = interp(loc.deadline);
+  let noteText = interp(loc.note);
+  if (isExpired) {
+    deadlineText = interp(loc.expiredDeadline);
+    noteText = interp(loc.endedNote);
+  } else if (isDisabled) {
+    deadlineText = interp(loc.disabledDeadline);
+    noteText = interp(loc.endedNote);
+  } else if (isSoldOut) {
+    noteText = interp(loc.soldOutNote);
+  }
+  const counterLabelText = interp(loc.counterLabel || defaults.counterLabel || '');
+  const countText = isEnded ? '0' : String(simRem);
+  const ratio = isEnded ? 0 : Math.max(0, Math.min(1, simRem / maxSlots));
+  const dashOffset = (257.61 * (1 - ratio)).toFixed(2);
+
+  const cardEl = document.getElementById('pb-preview-card');
+  const kickerEl = document.getElementById('pb-preview-kicker');
+  const headlineEl = document.getElementById('pb-preview-headline');
+  const deadlineEl = document.getElementById('pb-preview-deadline');
+  const noteEl = document.getElementById('pb-preview-note');
+  const countEl = document.getElementById('pb-preview-count');
+  const labelEl = document.getElementById('pb-preview-counter-label');
+  const ringEl = document.getElementById('pb-preview-ring-progress');
+  const hiddenNote = document.getElementById('pb-preview-hidden-note');
+
+  if (kickerEl) { kickerEl.textContent = kickerText; kickerEl.style.display = kickerText ? '' : 'none'; }
+  if (headlineEl) headlineEl.textContent = titleText;
+  if (deadlineEl) { deadlineEl.textContent = deadlineText; deadlineEl.style.display = deadlineText ? '' : 'none'; }
+  if (noteEl) { noteEl.textContent = noteText; noteEl.style.display = noteText ? '' : 'none'; }
+  if (countEl) countEl.textContent = countText;
+  if (labelEl) labelEl.textContent = counterLabelText;
+  if (ringEl) ringEl.setAttribute('stroke-dashoffset', dashOffset);
+  if (cardEl) {
+    cardEl.classList.toggle('is-ended', isEnded);
+    cardEl.classList.toggle('is-active', !isEnded);
+    cardEl.style.opacity = draft.visible ? '1' : '0.48';
+  }
+  if (hiddenNote) hiddenNote.style.display = draft.visible ? 'none' : 'block';
+}
+window.renderAdminPromoBannerPreview = renderAdminPromoBannerPreview;
+
+function installPromoBannerInputListeners() {
+  const section = document.getElementById('admin-promo-banner');
+  if (!section || section.dataset.pbListenersInstalled === '1') return;
+  section.dataset.pbListenersInstalled = '1';
+  const ids = ['pb-visible', 'pb-enabled'];
+  ['fr', 'en'].forEach(loc => {
+    PROMO_BANNER_FIELD_MAP.forEach(([, suffix]) => ids.push(`pb-${loc}-${suffix}`));
+  });
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const evt = el.type === 'checkbox' ? 'change' : 'input';
+    el.addEventListener(evt, () => {
+      setPromoBannerDirty(true);
+      setPromoBannerFeedback('', '');
+      renderAdminPromoBannerPreview();
+    });
+  });
+}
+
+async function loadAdminPromoBanner(forceRefresh = true) {
+  installPromoBannerInputListeners();
+  if (!window.__emilAdminToken) {
+    setPromoBannerFeedback('error', 'Session administrateur requise pour modifier la bannière.');
+    return null;
+  }
+  if (forceRefresh || !window.__emilAdminPromoOverview?.campaign) {
+    const overview = await loadAdminPromoDelivery();
+    if (!overview || !overview.ok) {
+      setPromoBannerFeedback('error', 'Impossible de charger la configuration actuelle depuis le serveur.');
+      return null;
+    }
+  }
+  const campaign = window.__emilAdminPromoOverview?.campaign || window.__emilFreeDeliveryPromo;
+  if (campaign) {
+    populateAdminPromoBannerInputs(campaign);
+    setPromoBannerFeedback('', '');
+  }
+  return campaign;
+}
+window.loadAdminPromoBanner = loadAdminPromoBanner;
+
+function resetAdminPromoBannerDefaults() {
+  installPromoBannerInputListeners();
+  const defaults = window.__emilDefaultPromoBanner;
+  if (!defaults) return;
+  const visEl = document.getElementById('pb-visible');
+  if (visEl) visEl.checked = defaults.visible !== false;
+  ['fr', 'en'].forEach(loc => {
+    const src = defaults[loc] || {};
+    PROMO_BANNER_FIELD_MAP.forEach(([prop, suffix]) => {
+      const input = document.getElementById(`pb-${loc}-${suffix}`);
+      if (input) input.value = String(src[prop] || '');
+    });
+  });
+  setPromoBannerDirty(true);
+  renderAdminPromoBannerPreview();
+  setPromoBannerFeedback('info', 'Valeurs par défaut chargées dans l\'éditeur. Cliquez sur « Enregistrer les modifications » pour appliquer.');
+}
+window.resetAdminPromoBannerDefaults = resetAdminPromoBannerDefaults;
+
+async function saveAdminPromoBanner() {
+  if (!window.__emilAdminToken) {
+    setPromoBannerFeedback('error', 'Session administrateur expirée. Veuillez vous reconnecter.');
+    showToast('Session administrateur requise', '⚠️');
+    return false;
+  }
+  if (window.__emilPromoBannerSaving) return false;
+  const draft = readAdminPromoBannerDraftFromInputs();
+
+  const requiredChecks = [
+    ['fr', 'title', 'pb-fr-title', 'Le titre principal (Version française) est obligatoire.'],
+    ['fr', 'counterLabel', 'pb-fr-counter-label', 'Le libellé du compteur (Version française) est obligatoire.'],
+    ['fr', 'endedTitle', 'pb-fr-ended-title', 'Le titre offre terminée (Version française) est obligatoire.'],
+    ['en', 'title', 'pb-en-title', 'Main headline (English version) is required.'],
+    ['en', 'counterLabel', 'pb-en-counter-label', 'Counter label (English version) is required.'],
+    ['en', 'endedTitle', 'pb-en-ended-title', 'Ended headline (English version) is required.']
+  ];
+  for (const [loc, prop, elId, msg] of requiredChecks) {
+    if (!draft[loc][prop]) {
+      setPromoBannerFeedback('error', msg);
+      showToast(msg, '⚠️');
+      const target = document.getElementById(elId);
+      if (target && typeof target.focus === 'function') target.focus();
+      return false;
+    }
+  }
+
+  const saveBtn = document.getElementById('pb-save-btn');
+  const prevBtnText = saveBtn ? saveBtn.textContent : '';
+  window.__emilPromoBannerSaving = true;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = '⏳ Enregistrement...';
+  }
+  setPromoBannerFeedback('info', 'Enregistrement et synchronisation en cours...');
+
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/banner'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify(draft)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      throw new Error('Session administrateur expirée. Reconnectez-vous pour enregistrer.');
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Erreur serveur HTTP ${res.status} lors de l'enregistrement.`);
+    }
+
+    const updatedCampaign = {
+      ...(data.campaign || window.__emilFreeDeliveryPromo || {}),
+      banner: data.banner
+    };
+    window.__emilFreeDeliveryPromo = updatedCampaign;
+    if (window.__emilAdminPromoOverview) {
+      window.__emilAdminPromoOverview.campaign = updatedCampaign;
+    }
+    try { localStorage.setItem('lemil_free_delivery_promo_cache', JSON.stringify(updatedCampaign)); } catch (_) {}
+    updateFreeDeliveryBanner();
+    populateAdminPromoBannerInputs(updatedCampaign);
+    if (typeof loadAdminPromoDelivery === 'function') {
+      loadAdminPromoDelivery().catch(() => {});
+    }
+
+    const stores = [];
+    if (data.persistence?.supabase) stores.push('Supabase');
+    if (data.persistence?.firebase) stores.push('Firebase');
+    if (data.persistence?.localStore) stores.push('Base serveur');
+    const storeSuffix = stores.length ? ` (${stores.join(' + ')})` : '';
+    setPromoBannerFeedback('success', `✅ Modifications enregistrées et synchronisées sur le site public${storeSuffix}.`);
+    showToast('Bannière promotionnelle enregistrée !', '✅');
+    return true;
+  } catch (err) {
+    console.error('[PromoBannerAdmin] Save failed:', err);
+    const errMsg = err?.message || "Échec de l'enregistrement sur le serveur.";
+    setPromoBannerFeedback('error', `❌ Échec de sauvegarde : ${errMsg}`);
+    showToast(errMsg, '❌');
+    return false;
+  } finally {
+    window.__emilPromoBannerSaving = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = prevBtnText || '💾 Enregistrer les modifications';
+    }
+  }
+}
+window.saveAdminPromoBanner = saveAdminPromoBanner;
 
 async function adminConfirmPromoOrder(orderId) {
   if (!window.__emilAdminToken || !orderId) return;
@@ -8839,30 +9588,75 @@ function loadAdminColors() {
   document.getElementById('banner-title-en').value = settings.bannerTitleEN||'';
 }
 
-function applyColors() {
+async function persistAdminStoreKey(key, value) {
+  DB.set(key, value);
+  let serverOk = false;
+  if (window.__emilAdminToken) {
+    const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ value })
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
+    }
+    serverOk = true;
+  }
+  await syncPush();
+  return serverOk;
+}
+
+async function applyColors() {
   const nc={};
   COLOR_VARS.forEach(cv=>{
     const val=document.getElementById('clr-'+cv.var.replace('--','')).value;
     nc[cv.var]=val; document.documentElement.style.setProperty(cv.var,val);
   });
-  DB.set('colors',nc); showToast('Couleurs appliquées !','🎨');
+  try {
+    await persistAdminStoreKey('colors', nc);
+    showToast('Couleurs appliquées et enregistrées !','🎨');
+  } catch (err) {
+    showToast(err?.message || 'Erreur sauvegarde couleurs', '❌');
+  }
 }
 
-function resetColors() {
-  DB.set('colors',DEFAULT_COLORS);
+async function resetColors() {
   Object.entries(DEFAULT_COLORS).forEach(([k,v])=>document.documentElement.style.setProperty(k,v));
-  loadAdminColors(); showToast('Réinitialisé','↩');
+  loadAdminColors();
+  try {
+    await persistAdminStoreKey('colors', DEFAULT_COLORS);
+    showToast('Réinitialisé','↩');
+  } catch (err) {
+    showToast(err?.message || 'Erreur réinitialisation couleurs', '❌');
+  }
 }
 
-function saveWANumber() {
+async function saveWANumber() {
   settings.waNumber=document.getElementById('wa-number').value.trim();
-  DB.set('settings',settings); showToast('Numéro enregistré !');
+  settings.updatedAt = new Date().toISOString();
+  try {
+    await persistAdminStoreKey('settings', settings);
+    showToast('Numéro enregistré et synchronisé !', '✅');
+  } catch (err) {
+    showToast(err?.message || 'Erreur sauvegarde numéro', '❌');
+  }
 }
 
-function saveBannerSettings() {
+async function saveBannerSettings() {
   settings.bannerTitleFR=document.getElementById('banner-title-fr').value;
   settings.bannerTitleEN=document.getElementById('banner-title-en').value;
-  DB.set('settings',settings); showToast('Bannière mise à jour !');
+  settings.updatedAt = new Date().toISOString();
+  try {
+    await persistAdminStoreKey('settings', settings);
+    showToast('Bannière mise à jour et synchronisée !', '✅');
+  } catch (err) {
+    showToast(err?.message || 'Erreur sauvegarde bannière', '❌');
+  }
 }
 
 // SETTINGS
@@ -8875,15 +9669,21 @@ function loadAdminSettings() {
   document.getElementById('store-email').value = settings.email||'';
 }
 
-function saveSettings() {
+async function saveSettings() {
   settings.storeFR = document.getElementById('store-name-fr').value;
   settings.storeEN = document.getElementById('store-name-en').value;
   settings.sloganFR = document.getElementById('slogan-fr').value;
   settings.sloganEN = document.getElementById('slogan-en').value;
   settings.address = document.getElementById('store-address').value;
   settings.email = document.getElementById('store-email').value;
-  DB.set('settings',settings); showToast('Paramètres enregistrés !');
+  settings.updatedAt = new Date().toISOString();
   renderAll();
+  try {
+    await persistAdminStoreKey('settings', settings);
+    showToast('Paramètres enregistrés et synchronisés !', '✅');
+  } catch (err) {
+    showToast(err?.message || 'Erreur enregistrement paramètres', '❌');
+  }
 }
 
 async function changePwd() {
@@ -14123,11 +14923,11 @@ function logoutAdmin() {
   const panel = document.getElementById('admin-panel');
   if (panel) panel.classList.remove('open');
   document.body.style.overflow = '';
-  // Reset login form
+  // Reset and hide login form
   const loginEl = document.getElementById('admin-login');
   const pwdEl   = document.getElementById('admin-pwd');
   const confirmEl = document.getElementById('admin-pwd-setup-confirm');
-  if (loginEl) loginEl.style.display = '';
+  if (loginEl) loginEl.style.display = 'none';
   if (pwdEl)   pwdEl.value = '';
   if (confirmEl) confirmEl.value = '';
   // Go straight to home page
@@ -14710,6 +15510,21 @@ function init() {
 
 
   
+  async function syncPublicNodesFromBackendStore() {
+    try {
+      const res = await fetch(emilApiUrl('/api/store'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!res.ok) return;
+      const payload = await res.json().catch(() => null);
+      const storeData = payload?.data && typeof payload.data === 'object' ? payload.data : null;
+      if (!storeData) return;
+      ['settings', 'colors', 'promoBanner'].forEach(key => {
+        if (storeData[key] !== undefined && storeData[key] !== null) {
+          handleKeyUpdate(key, storeData[key]);
+        }
+      });
+    } catch (_) {}
+  }
+
   async function syncPublicNodesFromFirebaseRest() {
     const dbBase = String(SYNC_CONFIG.databaseURL || '').replace(/\/+$/, '');
     if (!dbBase) return;
@@ -14718,7 +15533,7 @@ function init() {
       'lookProducts','bundleRelations','deliveryRules','pillars',
       'whyItems','aboutTagline','promos','quizQuestions',
       'showcasePhotos','countdowns','giftSettings','orderStatuses',
-      'statusLabels','colors'
+      'statusLabels','colors','promoBanner'
     ];
     await Promise.allSettled(publicKeys.map(async (key) => {
       try {
@@ -14733,8 +15548,9 @@ function init() {
     }));
   }
 
-  // 3. FIREBASE EN ARRIÈRE-PLAN TOTAL
+  // 3. FIREBASE & BACKEND STORE EN ARRIÈRE-PLAN TOTAL
   const backgroundSync = () => {
+    syncPublicNodesFromBackendStore().catch(() => {});
     if (!SYNC_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
       SYNC_CONFIG.apiKey = window.__EMIL_FIREBASE_API_KEY__;
     }
