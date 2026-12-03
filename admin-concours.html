@@ -93,21 +93,45 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
         <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px">
           <label><input type="checkbox" id="c-published"> Publié publiquement</label>
           <label><input type="checkbox" id="c-active"> Inscriptions ouvertes</label>
+          <label><input type="checkbox" id="c-results-published"> Résultats publiés</label>
           <label><input type="checkbox" id="c-require-quiz"> Quiz requis</label>
           <label><input type="checkbox" id="c-require-share"> Partage WhatsApp requis</label>
           <label><input type="checkbox" id="c-allow-dup"> Multi-participations</label>
         </div>
         <div class="grid-2">
-          <div class="input-group"><label>Image Hero (URL HTTPS)</label><input id="c-hero-url" placeholder="https://..."></div>
-          <div class="input-group"><label>Score min Quiz</label><input id="c-pass-score" type="number" min="0"></div>
+          <div class="input-group">
+            <label>Image Hero (URL HTTPS)</label>
+            <div style="display:flex;gap:6px">
+              <input id="c-hero-url" placeholder="https://...">
+              <label class="btn btn-ghost btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAsset(this,'c-hero-url','concours-hero')"></label>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="input-group"><label>Max par personne</label><input id="c-max-entries" type="number" min="1" value="1"></div>
+            <div class="input-group"><label>Score min Quiz</label><input id="c-pass-score" type="number" min="0"></div>
+          </div>
           <div class="input-group"><label>Date d'ouverture</label><input id="c-start" type="datetime-local"></div>
           <div class="input-group"><label>Date de clôture</label><input id="c-end" type="datetime-local"></div>
+          <div class="input-group"><label>Date annonce résultats</label><input id="c-results-date" type="datetime-local"></div>
+          <div></div>
+          <div class="input-group"><label>Sur-titre (FR)</label><input id="c-eyebrow-fr"></div>
+          <div class="input-group"><label>Sur-titre (EN)</label><input id="c-eyebrow-en"></div>
           <div class="input-group"><label>Titre (FR)</label><input id="c-title-fr"></div>
           <div class="input-group"><label>Titre (EN)</label><input id="c-title-en"></div>
           <div class="input-group"><label>Description (FR)</label><textarea id="c-desc-fr" rows="2"></textarea></div>
           <div class="input-group"><label>Description (EN)</label><textarea id="c-desc-en" rows="2"></textarea></div>
+          <div class="input-group"><label>Éligibilité (FR)</label><input id="c-elig-fr"></div>
+          <div class="input-group"><label>Éligibilité (EN)</label><input id="c-elig-en"></div>
+          <div class="input-group"><label>Méthode de désignation (FR)</label><input id="c-selection-fr"></div>
+          <div class="input-group"><label>Méthode de désignation (EN)</label><input id="c-selection-en"></div>
+          <div class="input-group"><label>Annonce résultats (FR)</label><input id="c-results-ann-fr"></div>
+          <div class="input-group"><label>Annonce résultats (EN)</label><input id="c-results-ann-en"></div>
           <div class="input-group"><label>Règlement résumé (FR)</label><textarea id="c-rules-fr" rows="2"></textarea></div>
           <div class="input-group"><label>Règlement résumé (EN)</label><textarea id="c-rules-en" rows="2"></textarea></div>
+          <div class="input-group"><label>Message confirmation (FR)</label><input id="c-success-fr"></div>
+          <div class="input-group"><label>Message confirmation (EN)</label><input id="c-success-en"></div>
+          <div class="input-group"><label>Message clôture (FR)</label><input id="c-closed-fr"></div>
+          <div class="input-group"><label>Message clôture (EN)</label><input id="c-closed-en"></div>
         </div>
         <button class="btn btn-primary" onclick="saveCampaign()">Enregistrer la campagne</button>
       </div>
@@ -119,8 +143,17 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
           <div class="input-group"><label>Nom du lot (FR) *</label><input id="lot-name" placeholder="Ex: Coffret Oud"></div>
           <div class="input-group"><label>Nom du lot (EN)</label><input id="lot-name-en" placeholder="Ex: Oud Coffret"></div>
           <div class="input-group"><label>Description (FR)</label><input id="lot-desc"></div>
+          <div class="input-group"><label>Description (EN)</label><input id="lot-desc-en"></div>
+          <div class="input-group"><label>Condition remise (FR)</label><input id="lot-cond-fr"></div>
+          <div class="input-group"><label>Condition remise (EN)</label><input id="lot-cond-en"></div>
           <div class="input-group"><label>Valeur indicative</label><input id="lot-value" placeholder="85 000 FCFA"></div>
-          <div class="input-group"><label>Image (URL HTTPS)</label><input id="lot-img" placeholder="https://..."></div>
+          <div class="input-group">
+            <label>Image (URL HTTPS)</label>
+            <div style="display:flex;gap:6px">
+              <input id="lot-img" placeholder="https://...">
+              <label class="btn btn-ghost btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAsset(this,'lot-img','concours-lots')"></label>
+            </div>
+          </div>
           <div class="input-group"><label>Rang</label><select id="lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Prix Spécial</option></select></div>
         </div>
         <button class="btn btn-primary" onclick="addLot()">Ajouter le lot</button>
@@ -130,10 +163,13 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 
     <div id="panel-quiz" class="panel">
       <div class="box">
-        <div class="input-group"><label>Question (FR)</label><input id="q-text" placeholder="Ex: Quelle est la ville de la boutique ?"></div>
+        <div class="grid-2">
+          <div class="input-group"><label>Question (FR)</label><input id="q-text" placeholder="Ex: Quelle est la ville de la boutique ?"></div>
+          <div class="input-group"><label>Question (EN)</label><input id="q-text-en" placeholder="Ex: What city is the boutique in?"></div>
+        </div>
         <div id="q-answers">
-          <div class="input-group"><label>Réponse 1</label><input placeholder="Réponse 1"></div>
-          <div class="input-group"><label>Réponse 2</label><input placeholder="Réponse 2"></div>
+          <div class="grid-2 q-answer-row"><div class="input-group"><label>Réponse 1 (FR)</label><input data-lang="fr" placeholder="Réponse 1 (FR)"></div><div class="input-group"><label>Réponse 1 (EN)</label><input data-lang="en" placeholder="Answer 1 (EN)"></div></div>
+          <div class="grid-2 q-answer-row"><div class="input-group"><label>Réponse 2 (FR)</label><input data-lang="fr" placeholder="Réponse 2 (FR)"></div><div class="input-group"><label>Réponse 2 (EN)</label><input data-lang="en" placeholder="Answer 2 (EN)"></div></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
           <button class="btn btn-ghost" onclick="addAnswer()">+ Ajouter une réponse</button>
@@ -290,6 +326,31 @@ function switchTab(tab, el) {
   document.getElementById('panel-' + tab).classList.add('active');
 }
 
+async function uploadAsset(fileInput, targetInputId, folder) {
+  const file = fileInput?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const data = await apiJson('/api/upload', 'POST', {
+        dataUrl: String(reader.result || ''),
+        folder: folder || 'editorial',
+        name: `${folder || 'asset'}-${Date.now()}`
+      });
+      const finalUrl = data.imageUrl || data.url || data.dataUrl;
+      if (!finalUrl) throw new Error('URL image manquante.');
+      const el = document.getElementById(targetInputId);
+      if (el) el.value = finalUrl;
+      toast('Image téléversée');
+    } catch (err) {
+      toast(err.message || 'Téléversement impossible');
+    } finally {
+      fileInput.value = '';
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
 async function loadAll() {
   try {
     const [concData, acctData] = await Promise.all([
@@ -309,19 +370,34 @@ async function loadAll() {
 
     document.getElementById('c-published').checked = Boolean(c.published);
     document.getElementById('c-active').checked = Boolean(c.active);
+    document.getElementById('c-results-published').checked = Boolean(c.resultsPublished);
     document.getElementById('c-require-quiz').checked = Boolean(c.requireQuiz);
     document.getElementById('c-require-share').checked = Boolean(c.requireShare);
     document.getElementById('c-allow-dup').checked = Boolean(c.allowDuplicateEntries);
     document.getElementById('c-hero-url').value = c.heroImageUrl || '';
+    document.getElementById('c-max-entries').value = c.maxEntriesPerPerson ?? 1;
     document.getElementById('c-pass-score').value = c.passScore ?? 1;
     document.getElementById('c-start').value = (c.startDate || '').slice(0, 16);
     document.getElementById('c-end').value = (c.endDate || '').slice(0, 16);
+    document.getElementById('c-results-date').value = (c.resultsDate || '').slice(0, 16);
+    document.getElementById('c-eyebrow-fr').value = c.eyebrowFR || '';
+    document.getElementById('c-eyebrow-en').value = c.eyebrowEN || '';
     document.getElementById('c-title-fr').value = c.titleFR || '';
     document.getElementById('c-title-en').value = c.titleEN || '';
     document.getElementById('c-desc-fr').value = c.descriptionFR || '';
     document.getElementById('c-desc-en').value = c.descriptionEN || '';
+    document.getElementById('c-elig-fr').value = c.eligibilityFR || '';
+    document.getElementById('c-elig-en').value = c.eligibilityEN || '';
+    document.getElementById('c-selection-fr').value = c.selectionMethodFR || '';
+    document.getElementById('c-selection-en').value = c.selectionMethodEN || '';
+    document.getElementById('c-results-ann-fr').value = c.resultsAnnouncementFR || '';
+    document.getElementById('c-results-ann-en').value = c.resultsAnnouncementEN || '';
     document.getElementById('c-rules-fr').value = c.rulesSummaryFR || '';
     document.getElementById('c-rules-en').value = c.rulesSummaryEN || '';
+    document.getElementById('c-success-fr').value = c.successMsgFR || '';
+    document.getElementById('c-success-en').value = c.successMsgEN || '';
+    document.getElementById('c-closed-fr').value = c.closedMsgFR || '';
+    document.getElementById('c-closed-en').value = c.closedMsgEN || '';
 
     const refCfg = acctData.referrals?.config || {};
     document.getElementById('ref-pts-parrain').value = refCfg.ptsParrain ?? 500;
@@ -347,19 +423,34 @@ async function saveCampaign() {
     await apiJson('/api/admin/concours/config', 'PUT', {
       published: document.getElementById('c-published').checked,
       active: document.getElementById('c-active').checked,
+      resultsPublished: document.getElementById('c-results-published').checked,
       requireQuiz: document.getElementById('c-require-quiz').checked,
       requireShare: document.getElementById('c-require-share').checked,
       allowDuplicateEntries: document.getElementById('c-allow-dup').checked,
       heroImageUrl: document.getElementById('c-hero-url').value.trim(),
+      maxEntriesPerPerson: Number(document.getElementById('c-max-entries').value || 1),
       passScore: Number(document.getElementById('c-pass-score').value || 0),
       startDate: document.getElementById('c-start').value,
       endDate: document.getElementById('c-end').value,
+      resultsDate: document.getElementById('c-results-date').value,
+      eyebrowFR: document.getElementById('c-eyebrow-fr').value.trim(),
+      eyebrowEN: document.getElementById('c-eyebrow-en').value.trim(),
       titleFR: document.getElementById('c-title-fr').value.trim(),
       titleEN: document.getElementById('c-title-en').value.trim(),
       descriptionFR: document.getElementById('c-desc-fr').value.trim(),
       descriptionEN: document.getElementById('c-desc-en').value.trim(),
+      eligibilityFR: document.getElementById('c-elig-fr').value.trim(),
+      eligibilityEN: document.getElementById('c-elig-en').value.trim(),
+      selectionMethodFR: document.getElementById('c-selection-fr').value.trim(),
+      selectionMethodEN: document.getElementById('c-selection-en').value.trim(),
+      resultsAnnouncementFR: document.getElementById('c-results-ann-fr').value.trim(),
+      resultsAnnouncementEN: document.getElementById('c-results-ann-en').value.trim(),
       rulesSummaryFR: document.getElementById('c-rules-fr').value.trim(),
-      rulesSummaryEN: document.getElementById('c-rules-en').value.trim()
+      rulesSummaryEN: document.getElementById('c-rules-en').value.trim(),
+      successMsgFR: document.getElementById('c-success-fr').value.trim(),
+      successMsgEN: document.getElementById('c-success-en').value.trim(),
+      closedMsgFR: document.getElementById('c-closed-fr').value.trim(),
+      closedMsgEN: document.getElementById('c-closed-en').value.trim()
     });
     toast('Campagne enregistrée');
     await loadAll();
@@ -388,19 +479,26 @@ function renderLots() {
 async function addLot() {
   const nameFR = document.getElementById('lot-name').value.trim();
   if (!nameFR) return toast('Nom requis');
+  const descFR = document.getElementById('lot-desc').value.trim();
+  const condFR = document.getElementById('lot-cond-fr').value.trim();
   const lots = [...(state.lots || []), {
     nameFR,
     nameEN: document.getElementById('lot-name-en').value.trim() || nameFR,
-    descFR: document.getElementById('lot-desc').value.trim(),
+    descFR,
+    descEN: document.getElementById('lot-desc-en').value.trim() || descFR,
+    conditionFR: condFR,
+    conditionEN: document.getElementById('lot-cond-en').value.trim() || condFR,
     valueText: document.getElementById('lot-value').value.trim(),
     img: document.getElementById('lot-img').value.trim(),
     rank: document.getElementById('lot-rank').value,
     visible: true
   }];
-  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
-  ['lot-name','lot-name-en','lot-desc','lot-value','lot-img'].forEach(id => { document.getElementById(id).value = ''; });
-  toast('Lot ajouté');
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+    ['lot-name','lot-name-en','lot-desc','lot-desc-en','lot-cond-fr','lot-cond-en','lot-value','lot-img'].forEach(id => { document.getElementById(id).value = ''; });
+    toast('Lot ajouté');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function moveLot(i, dir) {
@@ -408,27 +506,35 @@ async function moveLot(i, dir) {
   const j = i + dir;
   if (j < 0 || j >= lots.length) return;
   [lots[i], lots[j]] = [lots[j], lots[i]];
-  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function toggleLot(i) {
   const lots = [...(state.lots || [])];
+  if (!lots[i]) return;
   lots[i] = { ...lots[i], visible: lots[i].visible === false };
-  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function delLot(i) {
   const lots = (state.lots || []).filter((_, idx) => idx !== i);
-  await apiJson('/api/admin/concours/lots', 'PUT', { lots });
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/lots', 'PUT', { lots });
+    toast('Lot supprimé');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 function addAnswer() {
   const wrap = document.getElementById('q-answers');
   const idx = wrap.children.length + 1;
-  wrap.insertAdjacentHTML('beforeend', `<div class="input-group"><label>Réponse ${idx}</label><input placeholder="Réponse ${idx}"></div>`);
+  wrap.insertAdjacentHTML('beforeend', `<div class="grid-2 q-answer-row"><div class="input-group"><label>Réponse ${idx} (FR)</label><input data-lang="fr" placeholder="Réponse ${idx} (FR)"></div><div class="input-group"><label>Réponse ${idx} (EN)</label><input data-lang="en" placeholder="Answer ${idx} (EN)"></div></div>`);
 }
 
 function renderQuiz() {
@@ -443,20 +549,35 @@ function renderQuiz() {
 
 async function addQuiz() {
   const questionFR = document.getElementById('q-text').value.trim();
-  const answersFR = Array.from(document.querySelectorAll('#q-answers input')).map(i => i.value.trim()).filter(Boolean);
+  const questionEN = document.getElementById('q-text-en').value.trim() || questionFR;
+  const rows = Array.from(document.querySelectorAll('#q-answers .q-answer-row'));
+  const pairs = rows.map(r => {
+    const fr = r.querySelector('input[data-lang="fr"]')?.value?.trim() || '';
+    const en = r.querySelector('input[data-lang="en"]')?.value?.trim() || fr;
+    return { fr, en };
+  }).filter(p => p.fr);
+  const answersFR = pairs.map(p => p.fr);
+  const answersEN = pairs.map(p => p.en);
   const correct = Number(document.getElementById('q-correct').value || 1) - 1;
   if (!questionFR || answersFR.length < 2 || correct < 0 || correct >= answersFR.length) return toast('Vérifiez la question et les réponses');
-  const quiz = [...(state.quiz || []), { questionFR, questionEN: questionFR, answersFR, answersEN: answersFR, correct }];
-  await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
-  document.getElementById('q-text').value = '';
-  toast('Question ajoutée');
-  await loadAll();
+  const quiz = [...(state.quiz || []), { questionFR, questionEN, answersFR, answersEN, correct }];
+  try {
+    await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
+    document.getElementById('q-text').value = '';
+    document.getElementById('q-text-en').value = '';
+    document.querySelectorAll('#q-answers input').forEach(inp => { inp.value = ''; });
+    toast('Question ajoutée');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function delQuiz(i) {
   const quiz = (state.quiz || []).filter((_, idx) => idx !== i);
-  await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/quiz', 'PUT', { quiz });
+    toast('Question supprimée');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 function renderParticipants() {
@@ -476,25 +597,29 @@ function renderParticipants() {
 }
 
 async function delPart(id) {
-  await apiJson('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
-  toast('Participant retiré');
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
+    toast('Participant retiré');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function exportCsv() {
-  const res = await fetch(emilApiUrl('/api/admin/concours/participants/export'), {
-    headers: { Authorization: 'Bearer ' + (window.__emilAdminToken || '') }
-  });
-  if (!res.ok) return toast('Export impossible');
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'concours-participants-lempreinte-demil.csv';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/concours/participants/export'), {
+      headers: { Authorization: 'Bearer ' + (window.__emilAdminToken || '') }
+    });
+    if (!res.ok) return toast('Export impossible');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'concours-participants-lempreinte-demil.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) { toast(err.message || 'Export impossible'); }
 }
 
 function renderWinners() {
@@ -517,17 +642,23 @@ async function drawWinners(publishResults) {
 }
 
 async function togglePublishWinners(publish) {
-  await apiJson('/api/admin/concours/winners', 'PUT', { resultsPublished: Boolean(publish) });
-  await loadAll();
+  try {
+    await apiJson('/api/admin/concours/winners', 'PUT', { resultsPublished: Boolean(publish) });
+    toast(publish ? 'Résultats publiés' : 'Résultats masqués');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 async function saveRefConfig() {
-  await apiJson('/api/admin/referrals/config', 'PUT', {
-    ptsParrain: Number(document.getElementById('ref-pts-parrain').value || 500),
-    ptsFilleul: Number(document.getElementById('ref-pts-filleul').value || 200),
-    valPts: Number(document.getElementById('ref-val-pts').value || 2000)
-  });
-  toast('Règles de parrainage enregistrées');
+  try {
+    await apiJson('/api/admin/referrals/config', 'PUT', {
+      ptsParrain: Number(document.getElementById('ref-pts-parrain').value || 500),
+      ptsFilleul: Number(document.getElementById('ref-pts-filleul').value || 200),
+      valPts: Number(document.getElementById('ref-val-pts').value || 2000)
+    });
+    toast('Règles de parrainage enregistrées');
+    await loadAll();
+  } catch (err) { toast(err.message); }
 }
 
 (function loadAdminConcoursFirebaseConfig() {

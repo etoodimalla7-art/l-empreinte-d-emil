@@ -13,6 +13,14 @@
   const SVG_USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>`;
   const SVG_TROPHY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>`;
 
+  const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
+    ? ''
+    : 'https://l-empreinte-d-emil-1.onrender.com';
+  function emilApiUrl(path) {
+    const p = String(path || '').startsWith('/') ? path : '/' + String(path || '');
+    return (EMIL_API_BASE || '') + p;
+  }
+
   function initFB() {
     try {
       if (!FIREBASE_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {
@@ -28,14 +36,76 @@
   function saveLocal() { try { localStorage.setItem('lemil_favorites', JSON.stringify(favorites)); } catch (e) {} }
   function toast(msg, icon = '✦') { if (typeof window.showToast === 'function') window.showToast(msg, icon); }
 
+  async function ensureCustomerSession(extraFavs) {
+    try {
+      const checkRes = await fetch(emilApiUrl('/api/account/session'), {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        cache: 'no-store'
+      });
+      if (checkRes.ok) {
+        const checkData = await checkRes.json().catch(() => null);
+        if (checkData && checkData.ok && checkData.authenticated) return checkData;
+      }
+    } catch (_) {}
+
+    const user = getUser();
+    if (!user || !user.name || !user.phone) return null;
+    try {
+      const lang = (localStorage.getItem('lemil_lang') === 'en') ? 'en' : 'fr';
+      const res = await fetch(emilApiUrl('/api/account/session'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({
+          name: user.name,
+          phone: user.phone,
+          preferredLang: lang,
+          favorites: Array.isArray(extraFavs) ? extraFavs : favorites
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) return data;
+    } catch (_) {}
+    return null;
+  }
+
   async function loadFavorites() {
     try { const v = localStorage.getItem('lemil_favorites'); favorites = v ? JSON.parse(v) : []; if (!Array.isArray(favorites)) favorites = []; } catch (e) { favorites = []; }
+    try {
+      const sessionData = await ensureCustomerSession(favorites);
+      if (sessionData && Array.isArray(sessionData.favorites)) {
+        favorites = [...new Set([...favorites.map(String), ...sessionData.favorites.map(String)])];
+        saveLocal();
+      }
+    } catch (_) {}
     const user = getUser(); if (!user || !user.id || !db) return;
     try { const snap = await db.ref('clients/' + user.id + '/favorites').once('value'); const val = snap.val(); const remote = Array.isArray(val) ? val.map(String) : (val ? Object.values(val).map(String) : []); if (remote.length) { favorites = [...new Set([...favorites, ...remote])]; saveLocal(); } } catch (e) {}
   }
 
   async function saveFavorites() {
-    saveLocal(); const user = getUser(); if (!user || !user.id || !db) return;
+    saveLocal();
+    try {
+      let res = await fetch(emilApiUrl('/api/account/favorites'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ favorites })
+      });
+      if (res.status === 401) {
+        const sessionData = await ensureCustomerSession(favorites);
+        if (sessionData) {
+          res = await fetch(emilApiUrl('/api/account/favorites'), {
+            method: 'PUT',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+            body: JSON.stringify({ favorites })
+          });
+        }
+      }
+    } catch (_) {}
+    const user = getUser(); if (!user || !user.id || !db) return;
     try { await db.ref('clients/' + user.id + '/favorites').set(favorites); } catch (e) {}
   }
 
@@ -51,44 +121,69 @@
   async function checkReferral() {
     const urlParams = new URLSearchParams(window.location.search);
     const refCode = urlParams.get('ref');
-    if (!refCode || !db) return;
+    if (!refCode) return;
 
     // Si on a déjà traité ce parrainage sur cet appareil, on ne fait rien
     if (localStorage.getItem('emil_ref_processed_' + refCode)) return;
 
     const user = getUser();
     // L'utilisateur doit être connecté sur le site pour valider le parrainage
-    if (!user || !user.id) return;
-    if (refCode === 'EMIL-' + user.id) return; // On ne peut pas se parrainer soi-même
+    if (!user || (!user.id && !user.phone)) return;
+    if (user.id && refCode === 'EMIL-' + user.id) return; // On ne peut pas se parrainer soi-même
 
     try {
-      // 1. Récupérer les règles de points depuis Firebase
+      let res = await fetch(emilApiUrl('/api/account/referral-claim'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ refCode })
+      });
+      if (res.status === 401) {
+        const sessionData = await ensureCustomerSession(favorites);
+        if (sessionData) {
+          res = await fetch(emilApiUrl('/api/account/referral-claim'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
+            body: JSON.stringify({ refCode })
+          });
+        }
+      }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) {
+        localStorage.setItem('emil_ref_processed_' + refCode, '1');
+        if (data.claimed && typeof window.showToast === 'function') {
+          window.showToast(`Bienvenue ! Vous avez reçu ${Number(data.pointsAwarded || 200)} points de bienvenue.`, '🎁');
+        }
+        return;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        // Rejet métier explicite (code invalide ou auto-parrainage)
+        return;
+      }
+    } catch (e) {
+      console.warn('[Referral] Backend sync fallback:', e);
+    }
+
+    if (!db || !user.id) return;
+    try {
       const cfgSnap = await db.ref('referralsConfig').once('value');
       const cfg = cfgSnap.val() || { ptsParrain: 500, ptsFilleul: 200 };
-      
       const parrainId = refCode.replace('EMIL-', '');
-
-      // 2. Vérifier si ce filleul a déjà été parrainé
       const existing = await db.ref('referrals_history/' + parrainId).orderByChild('filleulId').equalTo(user.id).once('value');
       if (existing.val()) {
         localStorage.setItem('emil_ref_processed_' + refCode, '1');
-        return; // Déjà parrainé
+        return;
       }
-
-      // 3. Attribuer les points au Parrain
       const pSnap = await db.ref('referrals/' + parrainId + '/points').once('value');
       const currentPtsParrain = pSnap.val() || 0;
       await db.ref('referrals/' + parrainId + '/points').set(currentPtsParrain + cfg.ptsParrain);
-
-      // 4. Attribuer les points au Filleul
       const fSnap = await db.ref('referrals/' + user.id + '/points').once('value');
       const currentPtsFilleul = fSnap.val() || 0;
       await db.ref('referrals/' + user.id + '/points').set(currentPtsFilleul + cfg.ptsFilleul);
-
-      // 5. Enregistrer l'historique (pour l'admin et le compte)
       const historyEntry = {
-        parrainId: parrainId,
-        parrainName: 'Utilisateur ' + parrainId.slice(-4), // Nom simplifié
+        parrainId,
+        parrainName: 'Utilisateur ' + parrainId.slice(-4),
         filleulId: user.id,
         filleulName: user.name,
         ptsParrain: cfg.ptsParrain,
@@ -96,11 +191,8 @@
         date: new Date().toISOString()
       };
       await db.ref('referrals_history/' + parrainId).push(historyEntry);
-      await db.ref('referrals_history/' + user.id).push(historyEntry); // Pour que le filleul voit qu'il a été parrainé
-
-      // 6. Marquer comme traité en local
+      await db.ref('referrals_history/' + user.id).push(historyEntry);
       localStorage.setItem('emil_ref_processed_' + refCode, '1');
-      
       if (typeof window.showToast === 'function') {
         window.showToast(`Bienvenue ! Vous avez reçu ${cfg.ptsFilleul} points de bienvenue.`, '🎁');
       }

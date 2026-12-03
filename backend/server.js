@@ -416,10 +416,23 @@ function initFirebaseAdmin() {
 |--------------------------------------------------------------------------
 */
 
+let __supaInvalidUrlWarned = false;
 function getSupabaseClient() {
   const url = String(process.env.SUPABASE_URL || '').trim();
   const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Protocole URL invalide');
+    }
+  } catch (err) {
+    if (!__supaInvalidUrlWarned) {
+      __supaInvalidUrlWarned = true;
+      console.warn('[Supabase] SUPABASE_URL invalide, client désactivé:', err?.message || url);
+    }
     return null;
   }
 
@@ -604,6 +617,31 @@ function neutralizeStoreValue(
 |--------------------------------------------------------------------------
 */
 
+function isSupabaseFallbackableError(error) {
+  if (!error) return false;
+  if (error instanceof TypeError) return true;
+  const code = String(error.code || error?.cause?.code || '').trim().toUpperCase();
+  if (
+    [
+      'PGRST205',
+      '42P01',
+      'ECONNREFUSED',
+      'ENOTFOUND',
+      'ETIMEDOUT',
+      'ECONNRESET',
+      'EAI_AGAIN',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_SOCKET'
+    ].includes(code)
+  ) {
+    return true;
+  }
+  const msg = String(error.message || error.details || error || '');
+  return /fetch failed|network|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up|CERT_|SSL|TLS|Could not find the table|relation .* does not exist|schema cache/i.test(
+    msg
+  );
+}
+
 function createInstanceStoreHelpers(options = {}) {
   const memoryStore = new Map();
   const storeFallbackFile = options.storeFallbackFile === false
@@ -638,17 +676,36 @@ function createInstanceStoreHelpers(options = {}) {
   }
 
   async function persistMemoryStoreToDisk() {
-    if (!storeFallbackFile) return;
+    if (!storeFallbackFile) return false;
     const obj = Object.fromEntries(memoryStore.entries());
     const dir = path.dirname(storeFallbackFile);
     await fs.mkdir(dir, { recursive: true });
     const tmpFile = `${storeFallbackFile}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmpFile, JSON.stringify(obj, null, 2), 'utf8');
     await fs.rename(tmpFile, storeFallbackFile);
+    return true;
   }
 
   const getSupa = () => options.supabaseClient || getSupabaseClient();
   const getFbDb = () => options.firebaseAdminDb || getFirebaseAdminDbSafe();
+
+  async function readFallbackStoreValue(key, fbAdminDb) {
+    const entry = memoryStore.get(key);
+    let storedValue = entry ? entry.value : null;
+    if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
+      try {
+        const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+        const fbVal = snap.val();
+        if (fbVal !== null && fbVal !== undefined) {
+          storedValue = fbVal;
+          memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+        }
+      } catch (err) {
+        console.warn(`[Store] Lecture Firebase fallback ignorée pour ${key}:`, err?.message || err);
+      }
+    }
+    return storedValue;
+  }
 
   async function readStoreValue(pathValue) {
     const { key, parts } = storeKeyFromPath(pathValue);
@@ -658,47 +715,38 @@ function createInstanceStoreHelpers(options = {}) {
     const fbAdminDb = getFbDb();
 
     if (!client) {
-      let entry = memoryStore.get(key);
-      let storedValue = entry ? entry.value : null;
-      if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
-        try {
-          const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
-          const fbVal = snap.val();
-          if (fbVal !== null && fbVal !== undefined) {
-            storedValue = fbVal;
-            memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
-          }
-        } catch (err) {
-          console.warn(`[Store] Lecture Firebase fallback ignorée pour ${key}:`, err?.message || err);
-        }
-      }
+      const storedValue = await readFallbackStoreValue(key, fbAdminDb);
       return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
     }
 
-    const { data, error } = await client
-      .from(SUPABASE_TABLE)
-      .select('value')
-      .eq('key', key)
-      .maybeSingle();
+    try {
+      const { data, error } = await client
+        .from(SUPABASE_TABLE)
+        .select('value')
+        .eq('key', key)
+        .maybeSingle();
 
-    if (error) {
-      throw error;
-    }
-
-    let storedValue = data?.value ?? null;
-    if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
-      try {
-        const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
-        const fbVal = snap.val();
-        if (fbVal !== null && fbVal !== undefined) {
-          storedValue = fbVal;
-        }
-      } catch (err) {
-        console.warn(`[Store] Lecture miroir Firebase ignorée pour ${key}:`, err?.message || err);
+      if (error) {
+        throw error;
       }
-    }
 
-    return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
+      let storedValue = data?.value ?? null;
+      if (storedValue === null || storedValue === undefined) {
+        storedValue = await readFallbackStoreValue(key, fbAdminDb);
+      }
+
+      return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
+    } catch (error) {
+      if (Boolean(options.supabaseClient) && !isSupabaseFallbackableError(error)) {
+        throw error;
+      }
+      if (!isSupabaseFallbackableError(error)) {
+        throw error;
+      }
+      console.warn(`[Store] Lecture Supabase dégradée (${key}) -> fallback Firebase/local:`, error?.message || error);
+      const storedValue = await readFallbackStoreValue(key, fbAdminDb);
+      return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
+    }
   }
 
   async function writeStoreValue(pathValue, value, mode = 'set') {
@@ -723,20 +771,24 @@ function createInstanceStoreHelpers(options = {}) {
     const nowIso = new Date().toISOString();
     const client = getSupa();
     const fbAdminDb = getFbDb();
-    let savedToSupabase = false;
-    let savedToFirebase = false;
+    const record = {
+      key,
+      value: nextValue,
+      updated_at: nowIso
+    };
 
-    if (!client) {
-      const record = {
-        key,
-        value: nextValue,
-        updated_at: nowIso
-      };
-      await withStoreWriteLock(async () => {
+    const writeLocalAndFirebaseFallback = async () => {
+      let savedToLocalStore = false;
+      let savedToFirebase = false;
+      if (storeFallbackFile) {
+        await withStoreWriteLock(async () => {
+          memoryStore.set(key, record);
+          savedToLocalStore = await persistMemoryStoreToDisk();
+        });
+      } else {
         memoryStore.set(key, record);
-        await persistMemoryStoreToDisk();
-      });
-      if (fbAdminDb && (key === PROMO_BANNER_STORE_KEY || key === 'settings')) {
+      }
+      if (fbAdminDb && key !== 'products') {
         try {
           await fbAdminDb.ref(`storedData/${key}`).set(nextValue);
           savedToFirebase = true;
@@ -744,51 +796,82 @@ function createInstanceStoreHelpers(options = {}) {
           console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
         }
       }
-      return { ...record, savedToSupabase, savedToFirebase, savedToLocalStore: true };
+      return { savedToLocalStore, savedToFirebase };
+    };
+
+    if (!client) {
+      const { savedToLocalStore, savedToFirebase } = await writeLocalAndFirebaseFallback();
+      return { ...record, savedToSupabase: false, savedToFirebase, savedToLocalStore };
     }
 
-    const { data, error } = await client
-      .from(SUPABASE_TABLE)
-      .upsert(
-        {
-          key,
-          value: nextValue,
-          updated_at: nowIso
-        },
-        { onConflict: 'key' }
-      )
-      .select('key,value,updated_at')
-      .single();
+    try {
+      const { data, error } = await client
+        .from(SUPABASE_TABLE)
+        .upsert(record, { onConflict: 'key' })
+        .select('key,value,updated_at')
+        .single();
 
-    if (error) {
-      throw error;
-    }
-    savedToSupabase = true;
-
-    if (fbAdminDb && (key === PROMO_BANNER_STORE_KEY || key === 'settings')) {
-      try {
-        await fbAdminDb.ref(`storedData/${key}`).set(nextValue);
-        savedToFirebase = true;
-      } catch (err) {
-        console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
+      if (error) {
+        throw error;
       }
-    }
 
-    return { ...data, savedToSupabase, savedToFirebase, savedToLocalStore: false };
+      memoryStore.set(key, record);
+      let savedToFirebase = false;
+      if (fbAdminDb && key !== 'products') {
+        try {
+          await fbAdminDb.ref(`storedData/${key}`).set(nextValue);
+          savedToFirebase = true;
+        } catch (err) {
+          console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
+        }
+      }
+
+      return { ...data, savedToSupabase: true, savedToFirebase, savedToLocalStore: false };
+    } catch (error) {
+      if (!isSupabaseFallbackableError(error)) {
+        throw error;
+      }
+      console.warn(`[Store] Écriture Supabase dégradée (${key}) -> fallback Firebase/local:`, error?.message || error);
+      const { savedToLocalStore, savedToFirebase } = await writeLocalAndFirebaseFallback();
+      if (!savedToFirebase && !savedToLocalStore) {
+        throw error;
+      }
+      return {
+        ...record,
+        savedToSupabase: false,
+        savedToFirebase,
+        savedToLocalStore,
+        fallbackReason: error?.message || String(error)
+      };
+    }
   }
 
   async function deleteStoreValue(key) {
     if (!key) throw new Error('Clé de stockage manquante.');
     const client = getSupa();
-    if (!client) {
+    const fbAdminDb = getFbDb();
+    let deletedLocal = false;
+    if (storeFallbackFile) {
       await withStoreWriteLock(async () => {
         memoryStore.delete(key);
-        await persistMemoryStoreToDisk();
+        deletedLocal = await persistMemoryStoreToDisk();
       });
-      return;
+    } else {
+      memoryStore.delete(key);
     }
-    const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
-    if (error) throw error;
+    if (fbAdminDb && key !== 'products') {
+      await fbAdminDb.ref(`storedData/${key}`).remove().catch(() => {});
+    }
+    if (!client) return;
+    try {
+      const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
+      if (error) throw error;
+    } catch (error) {
+      if (!isSupabaseFallbackableError(error) || !deletedLocal) {
+        throw error;
+      }
+      console.warn(`[Store] Suppression Supabase dégradée (${key}):`, error?.message || error);
+    }
   }
 
   return {
@@ -796,7 +879,8 @@ function createInstanceStoreHelpers(options = {}) {
     readStoreValue,
     writeStoreValue,
     deleteStoreValue,
-    getSupa
+    getSupa,
+    getFbDb
   };
 }
 
@@ -2318,7 +2402,8 @@ function createServer(options = {}) {
     readStoreValue,
     writeStoreValue,
     deleteStoreValue,
-    getSupa
+    getSupa,
+    getFbDb
   } = createInstanceStoreHelpers(options);
 
   async function resolvePricingConfig() {
@@ -3702,6 +3787,7 @@ function createServer(options = {}) {
 
       let savedToSupabase = false;
       let savedToFirebase = false;
+      let productFallbackReason = null;
       const preferFirebaseOnly = normalizedProduct.source === 'firebase' && fbAdminDb;
 
       if (fbAdminDb && (preferFirebaseOnly || !supaAdmin)) {
@@ -3713,16 +3799,30 @@ function createServer(options = {}) {
       if (supaAdmin) {
         let shouldUpsertSupabase = !preferFirebaseOnly;
         if (preferFirebaseOnly) {
-          const existingSb = await supaAdmin.from('products').select('id').eq('id', id).maybeSingle();
-          if (existingSb?.data?.id) shouldUpsertSupabase = true;
+          try {
+            const existingSb = await supaAdmin.from('products').select('id').eq('id', id).maybeSingle();
+            if (existingSb?.data?.id) shouldUpsertSupabase = true;
+          } catch (_) {}
         }
         if (shouldUpsertSupabase) {
-          const row = buildSupabaseProductRow(normalizedProduct);
-          const { error } = await supaAdmin.from('products').upsert(row, { onConflict: 'id' });
-          if (error) {
-            throw new Error(error.message || 'Écriture Supabase products refusée.');
+          try {
+            const row = buildSupabaseProductRow(normalizedProduct);
+            const { error } = await supaAdmin.from('products').upsert(row, { onConflict: 'id' });
+            if (error) throw error;
+            savedToSupabase = true;
+          } catch (supaErr) {
+            if (isSupabaseFallbackableError(supaErr) && fbAdminDb) {
+              productFallbackReason = supaErr?.message || String(supaErr);
+              console.warn('[Products] Écriture Supabase dégradée -> fallback Firebase:', productFallbackReason);
+              if (!savedToFirebase) {
+                const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
+                await fbAdminDb.ref(`storedData/products/${key}`).set(normalizedProduct);
+                savedToFirebase = true;
+              }
+            } else {
+              throw new Error(supaErr?.message || 'Écriture Supabase products refusée.');
+            }
           }
-          savedToSupabase = true;
         }
       }
 
@@ -3764,7 +3864,8 @@ function createServer(options = {}) {
         ok: true,
         product: normalizedProduct,
         savedToSupabase,
-        savedToFirebase
+        savedToFirebase,
+        ...(productFallbackReason ? { fallbackReason: productFallbackReason } : {})
       });
     } catch (error) {
       return response.status(502).json({
@@ -3788,9 +3889,16 @@ function createServer(options = {}) {
 
       let deletedAny = false;
       if (supaAdmin) {
-        const { error } = await supaAdmin.from('products').delete().eq('id', id);
-        if (error) throw new Error(error.message || 'Suppression Supabase impossible.');
-        deletedAny = true;
+        try {
+          const { error } = await supaAdmin.from('products').delete().eq('id', id);
+          if (error) throw error;
+          deletedAny = true;
+        } catch (supaErr) {
+          if (!isSupabaseFallbackableError(supaErr) || !fbAdminDb) {
+            throw new Error(supaErr?.message || 'Suppression Supabase impossible.');
+          }
+          console.warn('[Products] Suppression Supabase dégradée -> fallback Firebase:', supaErr?.message || supaErr);
+        }
       }
       if (fbAdminDb) {
         const snap = await fbAdminDb.ref('storedData/products').once('value');
@@ -3825,8 +3933,15 @@ function createServer(options = {}) {
       const nextStock = Math.round(stock);
 
       if (supaAdmin) {
-        const { error } = await supaAdmin.from('products').update({ stock: nextStock }).eq('id', id);
-        if (error) throw new Error(error.message || 'Mise à jour stock Supabase impossible.');
+        try {
+          const { error } = await supaAdmin.from('products').update({ stock: nextStock }).eq('id', id);
+          if (error) throw error;
+        } catch (supaErr) {
+          if (!isSupabaseFallbackableError(supaErr) || !fbAdminDb) {
+            throw new Error(supaErr?.message || 'Mise à jour stock Supabase impossible.');
+          }
+          console.warn('[Products] Stock Supabase dégradé -> fallback Firebase:', supaErr?.message || supaErr);
+        }
       }
       if (fbAdminDb) {
         const snap = await fbAdminDb.ref('storedData/products').once('value');
@@ -3853,38 +3968,79 @@ function createServer(options = {}) {
     try {
       const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
       const client = getSupa();
+      const fbAdminDb = getFbDb();
+
+      const buildFallbackStoreMap = async () => {
+        const out = {};
+        if (fbAdminDb) {
+          try {
+            const snap = await fbAdminDb.ref('storedData').once('value');
+            const fbAll = snap.val();
+            if (fbAll && typeof fbAll === 'object' && !Array.isArray(fbAll)) {
+              for (const [k, val] of Object.entries(fbAll)) {
+                if (!k || k === 'products') continue;
+                if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
+                  out[k] = val ?? emptyStoreValue(k);
+                }
+              }
+            }
+          } catch (fbErr) {
+            console.warn('[Store] Lecture globale Firebase fallback ignorée:', fbErr?.message || fbErr);
+          }
+        }
+        for (const [k, row] of memoryStore.entries()) {
+          if (!k) continue;
+          if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
+            out[k] = row?.value ?? emptyStoreValue(k);
+          }
+        }
+        return out;
+      };
 
       if (!client) {
-        const normalized = Object.fromEntries(
-          Array.from(memoryStore.entries())
-            .filter(([k]) => isAdmin || !SENSITIVE_STORE_KEYS.has(k))
-            .map(([k, row]) => [k, row?.value ?? emptyStoreValue(k)])
-        );
+        const normalized = await buildFallbackStoreMap();
         return response.json({
           ok: true,
-          mode: 'local-persisted',
+          mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
           data: normalized
         });
       }
 
-      const { data, error } = await client.from(SUPABASE_TABLE).select('key,value,updated_at');
+      try {
+        const { data, error } = await client.from(SUPABASE_TABLE).select('key,value,updated_at');
 
-      if (error) {
-        throw error;
+        if (error) {
+          throw error;
+        }
+
+        const rows = Array.isArray(data) ? data : [];
+        const fallbackMap = await buildFallbackStoreMap();
+        const supabaseMap = Object.fromEntries(
+          rows
+            .filter(row => row && row.key && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
+            .map(row => [row.key, row.value ?? emptyStoreValue(row.key)])
+        );
+
+        return response.json({
+          ok: true,
+          data: { ...fallbackMap, ...supabaseMap }
+        });
+      } catch (supaError) {
+        if (Boolean(options.supabaseClient) && !isSupabaseFallbackableError(supaError)) {
+          throw supaError;
+        }
+        if (!isSupabaseFallbackableError(supaError)) {
+          throw supaError;
+        }
+        console.warn('[Supabase] Lecture globale dégradée -> fallback Firebase/local:', supaError?.message || supaError);
+        const normalized = await buildFallbackStoreMap();
+        return response.json({
+          ok: true,
+          mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
+          warning: supaError?.message || 'Supabase indisponible',
+          data: normalized
+        });
       }
-
-      const rows = Array.isArray(data) ? data : [];
-
-      const normalized = Object.fromEntries(
-        rows
-          .filter(row => row && row.key && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
-          .map(row => [row.key, row.value ?? emptyStoreValue(row.key)])
-      );
-
-      return response.json({
-        ok: true,
-        data: normalized
-      });
     } catch (error) {
       console.error('[Supabase] Lecture globale impossible:', error);
 
@@ -4094,20 +4250,31 @@ function createServer(options = {}) {
   |--------------------------------------------------------------------------
   */
 
+  const ADMIN_UPLOAD_FOLDERS = new Set([
+    'products',
+    'categories',
+    'account-banner',
+    'concours-hero',
+    'concours-lots',
+    'editorial',
+    'showcase'
+  ]);
+
   app.post('/api/upload', rateLimit('upload', { windowMs: 60_000, max: 30 }), async (request, response) => {
     try {
       const { dataUrl, folder, productId, name } = request.body || {};
-      if (folder !== 'products' && folder !== 'reviews') {
+      const safeFolder = String(folder || '').trim();
+      if (safeFolder !== 'reviews' && !ADMIN_UPLOAD_FOLDERS.has(safeFolder)) {
         return response.status(400).json({ ok: false, error: 'Dossier invalide.' });
       }
 
       const expectedToken = String(process.env.UPLOAD_TOKEN || '').trim();
       const uploadHeader = request.get('X-Upload-Token');
       const hasUploadToken = Boolean(expectedToken && uploadHeader && uploadHeader === expectedToken);
-      if (!hasUploadToken && folder === 'products') {
+      if (!hasUploadToken && ADMIN_UPLOAD_FOLDERS.has(safeFolder)) {
         const claims = await promoEngine.verifyAdminRequest(request);
         if (!claims) {
-          return response.status(401).json({ ok: false, error: 'Upload produit non autorisé.' });
+          return response.status(401).json({ ok: false, error: 'Upload admin non autorisé.' });
         }
       }
 
@@ -4122,11 +4289,13 @@ function createServer(options = {}) {
 
       let storageErrorMessage = '';
       if (supaAdmin) {
-        const bucket = folder === 'reviews' ? 'review-images' : 'product-media';
+        const bucket = safeFolder === 'reviews' ? 'review-images' : 'product-media';
         const safeSubfolder = sanitizeStorageSegment(productId || name, 'general');
         const safeName = sanitizeStorageSegment(name, 'media');
         const digest16 = cryptoModule.createHash('sha256').update(parsedImage.buffer).digest('hex').slice(0, 16);
-        const objectPath = `${safeSubfolder}/${digest16}-${safeName}.${parsedImage.ext}`;
+        const objectPath = (safeFolder === 'products' || safeFolder === 'reviews')
+          ? `${safeSubfolder}/${digest16}-${safeName}.${parsedImage.ext}`
+          : `${safeFolder}/${safeSubfolder}/${digest16}-${safeName}.${parsedImage.ext}`;
 
         try {
           const { error: uploadError } = await supaAdmin.storage
@@ -4218,6 +4387,223 @@ function createServer(options = {}) {
     } catch (error) {
       console.error('[Upload] Échec validation Base64:', error);
       return response.status(400).json({ ok: false, error: error?.message || 'Upload impossible.' });
+    }
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | REVIEWS & ONE-TIME PROMO CODES (Persistent store + Supabase table bridge)
+  |--------------------------------------------------------------------------
+  */
+
+  function normalizeServerReviewRecord(raw, idx = 0) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const statusVal = cleanText(r.status, '').toLowerCase();
+    const isPend = r.approved === false || r.pending === true || ['pending', 'waiting', 'en attente', 'en_attente', 'rejected', 'draft'].includes(statusVal);
+    const stars = Math.max(1, Math.min(5, Math.round(Number(r.stars ?? r.rating ?? 5) || 5)));
+    const comment = cleanText(r.comment || r.textFR || r.review || r.text || '', '');
+    const textFR = cleanText(r.textFR || r.comment || r.review || r.text || '', '');
+    const textEN = cleanText(r.textEN || '', '');
+    const name = cleanText(r.name || r.authorName || r.author_name || 'Client', 'Client');
+    const rawImg = String(r.imageUrl || r.image_url || r.photoUrl || r.photo_url || '').trim();
+    const safeImg = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/|data:image\/)/i.test(rawImg) ? rawImg : '';
+    const date = cleanText(r.created_at || r.createdAt || r.date || new Date().toISOString(), new Date().toISOString());
+    return {
+      ...r,
+      id: cleanText(r.id, `rv_${Date.now()}_${idx}`),
+      name,
+      authorName: name,
+      productId: cleanText(r.productId || r.product_id || 'general', 'general'),
+      stars,
+      rating: stars,
+      textFR,
+      textEN,
+      comment: comment || textFR,
+      imageUrl: safeImg || null,
+      photoUrl: safeImg || null,
+      date,
+      created_at: date,
+      status: statusVal || (isPend ? 'pending' : 'approved'),
+      approved: !isPend,
+      pending: isPend,
+      verified: Boolean(r.verified),
+      verifiedOrderId: r.verifiedOrderId || r.order_id || null
+    };
+  }
+
+  async function readAllServerReviews() {
+    const stored = await readStoreValue('reviews').catch(() => []);
+    const fromStore = (Array.isArray(stored) ? stored : Object.values(stored || {})).filter(Boolean).map(normalizeServerReviewRecord);
+    const supaAdmin = options.supabaseClient || getSupabaseClient();
+    let fromSupa = [];
+    if (supaAdmin) {
+      try {
+        const { data, error } = await supaAdmin.from('reviews').select('*').order('created_at', { ascending: false });
+        if (!error && Array.isArray(data)) {
+          fromSupa = data.map((row, idx) => normalizeServerReviewRecord({
+            ...row,
+            productId: row.product_id || 'general',
+            authorName: row.author_name,
+            name: row.author_name,
+            imageUrl: row.image_url,
+            comment: row.comment || row.review,
+            created_at: row.created_at
+          }, idx));
+        }
+      } catch (err) {
+        console.warn('[Reviews] Lecture Supabase ignorée:', err?.message || err);
+      }
+    }
+    const merged = new Map();
+    [...fromSupa, ...fromStore].forEach(r => {
+      if (r && r.id) merged.set(String(r.id), r);
+    });
+    return [...merged.values()].sort((a, b) => new Date(b.created_at || b.date || 0) - new Date(a.created_at || a.date || 0));
+  }
+
+  async function syncReviewToSupaBestEffort(supaAdmin, review) {
+    if (!supaAdmin || !review) return false;
+    try {
+      const row = {
+        id: String(review.id),
+        product_id: review.productId && review.productId !== 'general' ? review.productId : 'general',
+        author_name: review.authorName || review.name || 'Client',
+        rating: Number(review.rating || review.stars || 5),
+        comment: review.comment || review.textFR || '',
+        image_url: review.imageUrl || null,
+        status: review.status || (review.approved ? 'approved' : 'pending'),
+        created_at: review.created_at || review.date || new Date().toISOString()
+      };
+      const { error } = await supaAdmin.from('reviews').upsert(row, { onConflict: 'id' });
+      if (error) throw error;
+      return true;
+    } catch (err) {
+      console.warn('[Reviews] Écriture Supabase best-effort ignorée:', err?.message || err);
+      return false;
+    }
+  }
+
+  app.get('/api/reviews', async (request, response) => {
+    try {
+      const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
+      const all = await readAllServerReviews();
+      const reviews = isAdmin ? all : all.filter(r => r.approved !== false && r.pending !== true && r.status !== 'pending' && r.status !== 'rejected');
+      return response.json({ ok: true, reviews });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture des avis impossible.' });
+    }
+  });
+
+  app.post('/api/reviews', rateLimit('public-reviews', { windowMs: 60_000, max: 20 }), async (request, response) => {
+    try {
+      const body = request.body || {};
+      const name = cleanText(body.name || body.authorName, '');
+      const comment = cleanText(body.comment || body.textFR || body.text, '');
+      const rating = Math.round(Number(body.rating ?? body.stars ?? 0));
+      if (!name || !comment || !Number.isFinite(rating) || rating < 1 || rating > 5) {
+        return response.status(400).json({ ok: false, error: 'Nom, note (1-5) et commentaire obligatoires.' });
+      }
+      const review = normalizeServerReviewRecord({
+        id: cleanText(body.id, `rv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+        name,
+        authorName: name,
+        productId: cleanText(body.productId, 'general'),
+        stars: rating,
+        rating,
+        textFR: cleanText(body.textFR || comment, comment),
+        textEN: cleanText(body.textEN || '', ''),
+        comment,
+        imageUrl: body.imageUrl || body.photoUrl || null,
+        photoUrl: body.imageUrl || body.photoUrl || null,
+        date: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        status: 'pending',
+        approved: false,
+        pending: true,
+        verified: false
+      });
+
+      const current = await readAllServerReviews();
+      const nextList = [review, ...current.filter(item => String(item.id) !== String(review.id))];
+      const savedStore = await writeStoreValue('reviews', nextList, 'set');
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const savedSupaTable = await syncReviewToSupaBestEffort(supaAdmin, review);
+      return response.status(201).json({
+        ok: true,
+        review,
+        persistence: {
+          supabaseTable: savedSupaTable,
+          supabaseStore: Boolean(savedStore?.savedToSupabase),
+          firebase: Boolean(savedStore?.savedToFirebase),
+          localStore: Boolean(savedStore?.savedToLocalStore)
+        }
+      });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Enregistrement avis impossible.' });
+    }
+  });
+
+  app.put('/api/admin/reviews', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const body = request.body || {};
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      if (Array.isArray(body.reviews)) {
+        const cleanList = body.reviews.map((r, i) => normalizeServerReviewRecord(r, i));
+        const savedStore = await writeStoreValue('reviews', cleanList, 'set');
+        await Promise.all(cleanList.slice(0, 50).map(r => syncReviewToSupaBestEffort(supaAdmin, r)));
+        return response.json({ ok: true, reviews: cleanList, savedStore });
+      }
+      if (body.review && typeof body.review === 'object') {
+        const cleanRev = normalizeServerReviewRecord(body.review);
+        const current = await readAllServerReviews();
+        const idx = current.findIndex(item => String(item.id) === String(cleanRev.id));
+        const nextList = idx >= 0
+          ? current.map((item, i) => (i === idx ? cleanRev : item))
+          : [cleanRev, ...current];
+        const savedStore = await writeStoreValue('reviews', nextList, 'set');
+        await syncReviewToSupaBestEffort(supaAdmin, cleanRev);
+        return response.json({ ok: true, review: cleanRev, reviews: nextList, savedStore });
+      }
+      return response.status(400).json({ ok: false, error: 'Objet review ou tableau reviews attendu.' });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Mise à jour des avis impossible.' });
+    }
+  });
+
+  app.delete('/api/admin/reviews/:id', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const id = cleanText(request.params.id, '');
+      if (!id) return response.status(400).json({ ok: false, error: 'Identifiant avis manquant.' });
+      const current = await readAllServerReviews();
+      const nextList = current.filter(item => String(item.id) !== String(id));
+      await writeStoreValue('reviews', nextList, 'set');
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      if (supaAdmin) {
+        await supaAdmin.from('reviews').delete().eq('id', id).catch(() => {});
+      }
+      return response.json({ ok: true, id, reviews: nextList });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Suppression avis impossible.' });
+    }
+  });
+
+  app.post('/api/promo-codes/consume', rateLimit('promo-code-consume', { windowMs: 60_000, max: 30 }), async (request, response) => {
+    try {
+      const code = cleanText(request.body?.code, '').toUpperCase().replace(/\s+/g, '');
+      if (!code) return response.json({ ok: true, discount: 0 });
+      const stored = await readStoreValue('promoCodes').catch(() => []);
+      const list = (Array.isArray(stored) ? stored : Object.values(stored || {})).filter(Boolean);
+      const idx = list.findIndex(c => String(c.code || '').trim().toUpperCase().replace(/\s+/g, '') === code);
+      if (idx < 0 || list[idx].used) {
+        return response.status(400).json({ ok: false, discount: 0, error: 'Code promo invalide ou déjà utilisé.' });
+      }
+      const nextList = list.map((c, i) => (i === idx ? { ...c, used: true, usedAt: new Date().toISOString() } : c));
+      await writeStoreValue('promoCodes', nextList, 'set');
+      return response.json({ ok: true, discount: Number(list[idx].discount || 10), code });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Validation code promo impossible.' });
     }
   });
 

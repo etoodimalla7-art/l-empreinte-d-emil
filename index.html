@@ -4341,12 +4341,18 @@ Action: Immediate restocking required.</textarea></div>
             <div><label class="admin-label">Date de clôture</label><input class="admin-input" type="datetime-local" id="adm-conc-end"></div>
             <div><label class="admin-label">Date annonce résultats</label><input class="admin-input" type="datetime-local" id="adm-conc-results-date"></div>
             <div></div>
+            <div><label class="admin-label">Sur-titre (FR)</label><input class="admin-input" id="adm-conc-eyebrow-fr"></div>
+            <div><label class="admin-label">Sur-titre (EN)</label><input class="admin-input" id="adm-conc-eyebrow-en"></div>
             <div><label class="admin-label">Titre (FR)</label><input class="admin-input" id="adm-conc-title-fr"></div>
             <div><label class="admin-label">Titre (EN)</label><input class="admin-input" id="adm-conc-title-en"></div>
             <div><label class="admin-label">Description (FR)</label><textarea class="admin-textarea" rows="2" id="adm-conc-desc-fr"></textarea></div>
             <div><label class="admin-label">Description (EN)</label><textarea class="admin-textarea" rows="2" id="adm-conc-desc-en"></textarea></div>
             <div><label class="admin-label">Conditions d'éligibilité (FR)</label><input class="admin-input" id="adm-conc-elig-fr"></div>
             <div><label class="admin-label">Conditions d'éligibilité (EN)</label><input class="admin-input" id="adm-conc-elig-en"></div>
+            <div><label class="admin-label">Méthode de désignation (FR)</label><input class="admin-input" id="adm-conc-selection-fr"></div>
+            <div><label class="admin-label">Méthode de désignation (EN)</label><input class="admin-input" id="adm-conc-selection-en"></div>
+            <div><label class="admin-label">Annonce des résultats (FR)</label><input class="admin-input" id="adm-conc-results-ann-fr"></div>
+            <div><label class="admin-label">Annonce des résultats (EN)</label><input class="admin-input" id="adm-conc-results-ann-en"></div>
             <div><label class="admin-label">Règlement officiel résumé (FR)</label><textarea class="admin-textarea" rows="2" id="adm-conc-rules-fr"></textarea></div>
             <div><label class="admin-label">Règlement officiel résumé (EN)</label><textarea class="admin-textarea" rows="2" id="adm-conc-rules-en"></textarea></div>
             <div><label class="admin-label">Message confirmation (FR)</label><input class="admin-input" id="adm-conc-success-fr"></div>
@@ -4367,6 +4373,7 @@ Action: Immediate restocking required.</textarea></div>
             <div><label class="admin-label">Valeur estimative (optionnel)</label><input class="admin-input" id="adm-lot-value" placeholder="85 000 FCFA"></div>
             <div><label class="admin-label">Rang</label><select class="admin-select" id="adm-lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Prix Spécial</option></select></div>
             <div><label class="admin-label">Condition remise (FR)</label><input class="admin-input" id="adm-lot-cond-fr" placeholder="Remise à Douala ou expédition"></div>
+            <div><label class="admin-label">Condition remise (EN)</label><input class="admin-input" id="adm-lot-cond-en" placeholder="Hand delivery in Douala or shipping"></div>
             <div>
               <label class="admin-label">Image du lot</label>
               <div style="display:flex;gap:6px">
@@ -4384,7 +4391,8 @@ Action: Immediate restocking required.</textarea></div>
           <div class="admin-form-grid" style="margin-bottom:10px">
             <div><label class="admin-label">Question (FR)</label><input class="admin-input" id="adm-quiz-q-fr" placeholder="Quelle est la ville du showroom ?"></div>
             <div><label class="admin-label">Question (EN)</label><input class="admin-input" id="adm-quiz-q-en"></div>
-            <div><label class="admin-label">Réponses séparées par |</label><input class="admin-input" id="adm-quiz-answers" placeholder="Douala | Yaoundé | Kribi"></div>
+            <div><label class="admin-label">Réponses FR séparées par |</label><input class="admin-input" id="adm-quiz-answers" placeholder="Douala | Yaoundé | Kribi"></div>
+            <div><label class="admin-label">Réponses EN séparées par |</label><input class="admin-input" id="adm-quiz-answers-en" placeholder="Douala | Yaounde | Kribi"></div>
             <div><label class="admin-label">N° bonne réponse (1, 2...)</label><input class="admin-input" type="number" min="1" value="1" id="adm-quiz-correct"></div>
           </div>
           <button type="button" class="admin-btn admin-btn-sm" style="margin-bottom:12px" onclick="adminAddConcoursQuiz()">➕ Ajouter question</button>
@@ -5618,7 +5626,10 @@ window.reconcileReviews = function(source, incomingValue) {
 
   const fbRows = Array.isArray(window.__emilReviewSources.firebase) ? window.__emilReviewSources.firebase : [];
   const sbRows = Array.isArray(window.__emilReviewSources.supabase) ? window.__emilReviewSources.supabase : [];
-  const combinedSource = fbRows.length || sbRows.length ? [...fbRows, ...sbRows] : [...existingNonDefault, ...incoming];
+  const backendRows = Array.isArray(window.__emilReviewSources.backend) ? window.__emilReviewSources.backend : [];
+  const combinedSource = fbRows.length || sbRows.length || backendRows.length
+    ? [...fbRows, ...sbRows, ...backendRows]
+    : [...existingNonDefault, ...incoming];
 
   const byId = new Map();
   const seenContent = new Map();
@@ -5988,7 +5999,7 @@ function shouldApplyTimestampedUpdate(currentVal, incomingVal) {
 }
 
 // Global update handler for split streams
-function handleKeyUpdate(key, value) {
+function handleKeyUpdate(key, value, source = 'firebase') {
   if (key === 'promoBanner') {
     if (!value || typeof value !== 'object' || (!value.fr && !value.en)) return;
     const currentBanner = window.__emilFreeDeliveryPromo?.banner;
@@ -6008,7 +6019,7 @@ function handleKeyUpdate(key, value) {
   if (key === 'colors' && (!value || typeof value !== 'object' || !Object.keys(value).length)) {
     return;
   }
-  if (key === 'ft_' && typeof value === 'object') {
+  if (key === 'ft_' && typeof value === 'object' && value !== null) {
     Object.entries(value).forEach(([ftKey, ftVal]) => cacheSet(ftKey, ftVal));
   } else if (key !== 'reviews') {
     cacheSet(key, value);
@@ -6018,9 +6029,16 @@ function handleKeyUpdate(key, value) {
   if (key === 'categories') categories = typeof hydrateCategoryDefaults === 'function' ? hydrateCategoryDefaults(value) : value;
   else if (key === 'products') products = value;
   else if (key === 'settings') settings = value;
+  else if (key === 'quartiers' && Array.isArray(value)) {
+    if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
+      DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...value);
+    }
+    if (typeof populateQuartiersSelect === 'function') populateQuartiersSelect(true);
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+  }
   else if (key === 'reviews') {
     if (typeof window.reconcileReviews === 'function') {
-      window.reconcileReviews('firebase', value);
+      window.reconcileReviews(source || 'firebase', value);
     } else {
       reviews = reviewRows(value);
       pendingReviews = reviews.filter(reviewIsPending);
@@ -6029,40 +6047,47 @@ function handleKeyUpdate(key, value) {
     }
   }
   else if (key === 'orders') orders = value;
-  else if (key === 'deliveryFees') deliveryFees = value;
-  else if (key === 'deliveryRules') deliveryRules = value;
+  else if (key === 'deliveryFees') {
+    deliveryFees = value;
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+  }
+  else if (key === 'deliveryRules') {
+    deliveryRules = value;
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+  }
   else if (key === 'pillars') pillars = value;
   else if (key === 'whyItems') whyItems = value;
   else if (key === 'lookProducts') lookProducts = value;
   else if (key === 'aboutTagline') aboutTagline = value;
-  else if (key === 'promos') promos = value;
+  else if (key === 'promos') { promos = value; if (typeof applyPromos === 'function') applyPromos(); }
   else if (key === 'promoCodes') promoCodes = Array.isArray(value) ? value : Object.values(value || {}).filter(Boolean);
-  else if (key === 'quizQuestions') quizQuestions = value;
+  else if (key === 'quizQuestions') quizQuestions = typeof migrateQuizData === 'function' ? migrateQuizData(Array.isArray(value) ? value : []) : value;
   else if (key === 'bundleRelations') bundleRelations = value;
   else if (key === 'loyaltyRules') loyaltyRules = value;
   else if (key === 'loyaltyCustomers') loyaltyCustomers = value;
-  else if (key === 'showcasePhotos') showcasePhotos = value;
-  else if (key === 'countdowns') countdowns = value;
+  else if (key === 'showcasePhotos') { showcasePhotos = value; if (typeof renderShowcaseGrids === 'function') renderShowcaseGrids(); }
+  else if (key === 'countdowns') { countdowns = value; if (typeof applyCountdowns === 'function') applyCountdowns(); }
   else if (key === 'orderStatuses') orderStatuses = value;
   else if (key === 'statusLabels') statusLabels = value;
   else if (key === 'faqItems') faqItems = value;
-  else if (key === 'giftSettings') giftSettings = value;
+  else if (key === 'giftSettings') { giftSettings = value; if (typeof applyGiftOption === 'function') applyGiftOption(); }
   else if (key === 'pendingReviews') pendingReviews = reviewRows(value);
   else if (key === 'emilConvs') emilConvs = value;
-  else if (key === 'emilConfig') emilConfig = value;
+  else if (key === 'emilConfig') { emilConfig = value; if (typeof emilApplyFab === 'function') emilApplyFab(); }
   else if (key === 'videoLibrary') videoLibrary = value;
   else if (key === 'stockNotifConfig') stockNotifConfig = value;
   else if (key === 'lookbook') {
     if (typeof window.reconcileLookbook === 'function') {
-      window.reconcileLookbook('firebase', value);
+      window.reconcileLookbook(source || 'firebase', value);
     } else {
       lookbook = value;
       if (typeof renderLookbook === 'function') renderLookbook();
       if (adminLoggedIn && typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
     }
   }
-  // Les avis doivent se refléter immédiatement sur la page publique et dans
-  // l’interface de modération, y compris lorsqu’un autre appareil les modifie.
+  if (key === 'ft_') {
+    if (typeof applyAllFeatures === 'function') applyAllFeatures();
+  }
   if (key === 'reviews') {
     if (typeof renderHomeReviews === 'function') renderHomeReviews();
     if (typeof renderReviewsPage === 'function' && currentPage === 'reviews') renderReviewsPage();
@@ -6075,8 +6100,7 @@ function handleKeyUpdate(key, value) {
   
   // Re-render UI
   if (typeof renderAll === 'function') {
-    // On force le rendu si on est sur la home ou si le catalogue vient d'arriver (hasProducts pass de 0 à >0)
-    if (currentPage === 'home' || !adminLoggedIn || (key === 'products' && value.length > 0)) {
+    if (currentPage === 'home' || !adminLoggedIn || (key === 'products' && Array.isArray(value) && value.length > 0)) {
       renderAll();
     }
   }
@@ -8215,6 +8239,60 @@ async function syncAdminOrdersFromServer() {
 }
 window.syncAdminOrdersFromServer = syncAdminOrdersFromServer;
 
+async function syncAdminStoreFromServer() {
+  if (!window.__emilAdminToken) return null;
+  try {
+    const [storeRes, reviewsRes] = await Promise.all([
+      fetch(emilApiUrl('/api/store'), {
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+        cache: 'no-store'
+      }),
+      fetch(emilApiUrl('/api/reviews'), {
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+        cache: 'no-store'
+      })
+    ]);
+    if (storeRes.ok) {
+      const storeJson = await storeRes.json().catch(() => null);
+      const storeData = storeJson?.data && typeof storeJson.data === 'object' ? storeJson.data : null;
+      if (storeData) {
+        Object.entries(storeData).forEach(([k, v]) => {
+          if (k && v !== undefined && v !== null) handleKeyUpdate(k, v, 'backend');
+        });
+      }
+    }
+    if (reviewsRes.ok) {
+      const revJson = await reviewsRes.json().catch(() => null);
+      if (Array.isArray(revJson?.reviews) && typeof window.reconcileReviews === 'function') {
+        window.reconcileReviews('backend', revJson.reviews);
+      }
+    }
+    if (typeof renderAdminDashboard === 'function') renderAdminDashboard();
+    if (typeof renderAdminCats === 'function') renderAdminCats();
+    if (typeof renderAdminDelivery === 'function') renderAdminDelivery();
+    if (typeof renderAdminReviews === 'function') renderAdminReviews();
+    if (typeof renderAdminAboutContent === 'function') renderAdminAboutContent();
+    if (typeof loadAdminSettings === 'function') loadAdminSettings();
+    if (typeof loadAdminColors === 'function') loadAdminColors();
+    if (typeof renderQuizAdmin === 'function') renderQuizAdmin();
+    if (typeof renderBundlesAdmin === 'function') renderBundlesAdmin();
+    if (typeof renderLoyaltyAdmin === 'function') renderLoyaltyAdmin();
+    if (typeof renderShowcaseAdmin === 'function') renderShowcaseAdmin();
+    if (typeof renderCountdownAdmin === 'function') renderCountdownAdmin();
+    if (typeof renderTrackingOrders === 'function') renderTrackingOrders();
+    if (typeof renderFaqAdmin === 'function') renderFaqAdmin();
+    if (typeof renderPromosAdmin === 'function') renderPromosAdmin();
+    if (typeof loadGiftAdmin === 'function') loadGiftAdmin();
+    if (typeof loadHeroAdmin === 'function') loadHeroAdmin();
+    if (typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
+    if (typeof loadEmilAdmin === 'function') loadEmilAdmin();
+    if (typeof loadStockNotifAdmin === 'function') loadStockNotifAdmin();
+  } catch (err) {
+    console.warn('[AdminSync] Hydratation serveur partielle:', err);
+  }
+}
+window.syncAdminStoreFromServer = syncAdminStoreFromServer;
+
 function showAdminPanel() {
   document.getElementById('admin-panel').classList.add('open');
   renderAdminDashboard();
@@ -8228,6 +8306,7 @@ function showAdminPanel() {
   loadAdminSettings();
   loadAdminColors();
   populateProdCatSelect();
+  if (typeof syncAdminStoreFromServer === 'function') syncAdminStoreFromServer();
   if (typeof syncAdminOrdersFromServer === 'function') syncAdminOrdersFromServer();
   if (typeof loadAdminPromoDelivery === 'function') loadAdminPromoDelivery();
   if (typeof loadAdminPromoBanner === 'function') loadAdminPromoBanner(true);
@@ -8575,6 +8654,13 @@ async function saveProduct() {
     volumes,
     variants: volumes,
     options: volumes,
+    engraving: {
+      enabled: document.getElementById('p-engraving-enabled')?.checked || false,
+      price: parseInt(document.getElementById('p-engraving-price')?.value) || 0,
+      maxChars: parseInt(document.getElementById('p-engraving-chars')?.value) || 20,
+      labelFR: document.getElementById('p-engraving-label-fr')?.value?.trim() || 'Votre gravure',
+      labelEN: document.getElementById('p-engraving-label-en')?.value?.trim() || 'Your engraving'
+    }
   };
 
   if (!window.__emilAdminToken && !window.supabaseClient && (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb)) {
@@ -8859,12 +8945,21 @@ function editCat(id) {
   }
 }
 
-function deleteCat(id) {
-  if (!confirm('Supprimer cette catégorie ?')) return;
-  categories = getValidCategories().filter(c=>c.id!==id);
-  DB.set('categories', categories);
-  renderAdminCats(); populateProdCatSelect();
-  showToast('Catégorie supprimée','🗑');
+async function deleteCat(id) {
+  if (!confirm('Supprimer cette catégorie ?')) return false;
+  const previousCategories = [...categories];
+  const nextCategories = getValidCategories().filter(c => c.id !== id);
+  try {
+    await persistAdminStoreKey('categories', nextCategories);
+    categories = nextCategories;
+    renderAdminCats(); populateProdCatSelect(); renderAll();
+    showToast('Catégorie supprimée','🗑');
+    return true;
+  } catch (err) {
+    categories = previousCategories;
+    showToast(err?.message || 'Erreur suppression catégorie', '❌');
+    return false;
+  }
 }
 
 // ORDERS
@@ -9474,7 +9569,7 @@ function renderAdminDelivery() {
   document.getElementById('delivery-fees-list').innerHTML = deliveryFees.map((r,i)=>`
     <div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid rgba(245,240,232,.05)">
       <span style="flex:1;font-size:13px">${r.city}</span>
-      <input class="admin-input" style="width:100px" type="number" value="${r.fee}" onchange="deliveryFees[${i}].fee=parseInt(this.value)||0;DB.set('deliveryFees',deliveryFees)">
+      <input class="admin-input" style="width:100px" type="number" value="${r.fee}" onchange="updateDeliveryCityFee(${i},this.value)">
       <span style="font-size:11px;color:var(--muted);width:80px">${r.delay||''}</span>
       <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="removeDeliveryCity(${i})">🗑</button>
     </div>`).join('');
@@ -9486,79 +9581,192 @@ function renderAdminDelivery() {
         <span style="font-size:12px;font-weight:500">${r.titleFR}</span>
         <button class="admin-btn admin-btn-sm admin-btn-danger" onclick="removeDeliveryRule(${i})">🗑</button>
       </div>
-      <input class="admin-input" style="margin-bottom:5px" value="${r.titleFR}" oninput="deliveryRules[${i}].titleFR=this.value;DB.set('deliveryRules',deliveryRules)" placeholder="Titre FR">
-      <input class="admin-input" style="margin-bottom:5px" value="${r.titleEN||''}" oninput="deliveryRules[${i}].titleEN=this.value;DB.set('deliveryRules',deliveryRules)" placeholder="Title EN">
-      <input class="admin-input" style="margin-bottom:5px" value="${r.detailFR||''}" oninput="deliveryRules[${i}].detailFR=this.value;DB.set('deliveryRules',deliveryRules)" placeholder="Détail FR">
-      <input class="admin-input" value="${r.detailEN||''}" oninput="deliveryRules[${i}].detailEN=this.value;DB.set('deliveryRules',deliveryRules)" placeholder="Detail EN">
+      <input class="admin-input" style="margin-bottom:5px" value="${r.titleFR}" onchange="updateDeliveryRuleField(${i},'titleFR',this.value)" placeholder="Titre FR">
+      <input class="admin-input" style="margin-bottom:5px" value="${r.titleEN||''}" onchange="updateDeliveryRuleField(${i},'titleEN',this.value)" placeholder="Title EN">
+      <input class="admin-input" style="margin-bottom:5px" value="${r.detailFR||''}" onchange="updateDeliveryRuleField(${i},'detailFR',this.value)" placeholder="Détail FR">
+      <input class="admin-input" value="${r.detailEN||''}" onchange="updateDeliveryRuleField(${i},'detailEN',this.value)" placeholder="Detail EN">
     </div>`).join('');
 }
 
-function addQuartier() {
+async function addQuartier() {
   const name = document.getElementById('nq-name').value.trim();
   const zone = document.getElementById('nq-zone').value;
   const distKm = parseFloat(document.getElementById('nq-dist').value)||0;
   const fee = parseInt(document.getElementById('nq-fee').value)||0;
-  if (!name||!fee) { showToast('Remplissez nom et frais','⚠️'); return; }
-  const quartiers = getQuartiers();
-  quartiers.push({ name, zone, fee, distKm });
-  DB.set('quartiers', quartiers);
-  document.getElementById('nq-name').value='';
-  document.getElementById('nq-dist').value='';
-  document.getElementById('nq-fee').value='';
-  renderAdminDelivery();
-  showToast('Quartier ajouté !');
+  if (!name||!fee) { showToast('Remplissez nom et frais','⚠️'); return false; }
+  const current = getQuartiers();
+  const next = [...current, { name, zone, fee, distKm }];
+  try {
+    await persistAdminStoreKey('quartiers', next);
+    if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
+      DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...next);
+    }
+    document.getElementById('nq-name').value='';
+    document.getElementById('nq-dist').value='';
+    document.getElementById('nq-fee').value='';
+    renderAdminDelivery();
+    if (typeof populateQuartiersSelect === 'function') populateQuartiersSelect(true);
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Quartier ajouté !');
+    return true;
+  } catch (err) {
+    showToast(err?.message || 'Erreur sauvegarde quartier', '❌');
+    return false;
+  }
 }
 
-function updateQuartierFee(idx, val) {
-  const quartiers = getQuartiers();
-  if (quartiers[idx]) { quartiers[idx].fee = parseInt(val)||0; DB.set('quartiers', quartiers); }
+async function updateQuartierFee(idx, val) {
+  const current = getQuartiers();
+  if (!current[idx]) return false;
+  const next = current.map((q, i) => i === idx ? { ...q, fee: parseInt(val)||0 } : q);
+  try {
+    await persistAdminStoreKey('quartiers', next);
+    if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
+      DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...next);
+    }
+    if (typeof populateQuartiersSelect === 'function') populateQuartiersSelect(true);
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Tarif quartier enregistré !', '✅');
+    return true;
+  } catch (err) {
+    renderAdminDelivery();
+    showToast(err?.message || 'Erreur sauvegarde tarif quartier', '❌');
+    return false;
+  }
 }
 
-function removeQuartier(idx) {
-  const quartiers = getQuartiers();
-  quartiers.splice(idx,1);
-  DB.set('quartiers', quartiers);
-  renderAdminDelivery();
-  showToast('Quartier supprimé','🗑');
+async function removeQuartier(idx) {
+  const current = getQuartiers();
+  const next = current.filter((_, i) => i !== idx);
+  try {
+    await persistAdminStoreKey('quartiers', next);
+    if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
+      DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...next);
+    }
+    renderAdminDelivery();
+    if (typeof populateQuartiersSelect === 'function') populateQuartiersSelect(true);
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Quartier supprimé','🗑');
+    return true;
+  } catch (err) {
+    showToast(err?.message || 'Erreur suppression quartier', '❌');
+    return false;
+  }
 }
 
-function addDeliveryCity() {
+async function updateDeliveryCityFee(idx, val) {
+  const previous = deliveryFees.map(x => ({ ...x }));
+  const next = deliveryFees.map((r, i) => i === idx ? { ...r, fee: parseInt(val)||0 } : r);
+  try {
+    await persistAdminStoreKey('deliveryFees', next);
+    deliveryFees = next;
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Tarif ville enregistré !', '✅');
+    return true;
+  } catch (err) {
+    deliveryFees = previous;
+    renderAdminDelivery();
+    showToast(err?.message || 'Erreur sauvegarde tarif ville', '❌');
+    return false;
+  }
+}
+
+async function addDeliveryCity() {
   const city = document.getElementById('new-city').value.trim();
   const fee = parseInt(document.getElementById('new-fee').value)||0;
-  if (!city||!fee) return;
-  deliveryFees.push({city, fee, delay:'48h–72h'});
-  DB.set('deliveryFees', deliveryFees);
-  document.getElementById('new-city').value='';
-  document.getElementById('new-fee').value='';
-  renderAdminDelivery();
-  showToast('Ville ajoutée !');
+  if (!city||!fee) return false;
+  const previous = [...deliveryFees];
+  const next = [...deliveryFees, {city, fee, delay:'48h–72h'}];
+  try {
+    await persistAdminStoreKey('deliveryFees', next);
+    deliveryFees = next;
+    document.getElementById('new-city').value='';
+    document.getElementById('new-fee').value='';
+    renderAdminDelivery();
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Ville ajoutée !');
+    return true;
+  } catch (err) {
+    deliveryFees = previous;
+    showToast(err?.message || 'Erreur sauvegarde ville', '❌');
+    return false;
+  }
 }
 
-function removeDeliveryCity(i) {
-  deliveryFees.splice(i,1);
-  DB.set('deliveryFees', deliveryFees);
-  renderAdminDelivery();
+async function removeDeliveryCity(i) {
+  const previous = [...deliveryFees];
+  const next = deliveryFees.filter((_, idx) => idx !== i);
+  try {
+    await persistAdminStoreKey('deliveryFees', next);
+    deliveryFees = next;
+    renderAdminDelivery();
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Ville supprimée','🗑');
+    return true;
+  } catch (err) {
+    deliveryFees = previous;
+    showToast(err?.message || 'Erreur suppression ville', '❌');
+    return false;
+  }
 }
 
-function addDeliveryRule() {
+async function updateDeliveryRuleField(i, field, value) {
+  const previous = deliveryRules.map(x => ({ ...x }));
+  const next = deliveryRules.map((r, idx) => idx === i ? { ...r, [field]: value } : r);
+  try {
+    await persistAdminStoreKey('deliveryRules', next);
+    deliveryRules = next;
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Règle mise à jour !', '✅');
+    return true;
+  } catch (err) {
+    deliveryRules = previous;
+    renderAdminDelivery();
+    showToast(err?.message || 'Erreur sauvegarde règle', '❌');
+    return false;
+  }
+}
+
+async function addDeliveryRule() {
   const titleFR = document.getElementById('new-rule-fr').value.trim();
-  if (!titleFR) return;
-  deliveryRules.push({
+  if (!titleFR) return false;
+  const previous = [...deliveryRules];
+  const next = [...deliveryRules, {
     id:'r'+Date.now(), titleFR,
     titleEN: document.getElementById('new-rule-en').value.trim(),
     detailFR: document.getElementById('new-rule-detail-fr').value.trim(),
     detailEN: document.getElementById('new-rule-detail-en').value.trim(),
-  });
-  DB.set('deliveryRules', deliveryRules);
-  ['new-rule-fr','new-rule-en','new-rule-detail-fr','new-rule-detail-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  renderAdminDelivery();
-  showToast('Règle ajoutée !');
+  }];
+  try {
+    await persistAdminStoreKey('deliveryRules', next);
+    deliveryRules = next;
+    ['new-rule-fr','new-rule-en','new-rule-detail-fr','new-rule-detail-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+    renderAdminDelivery();
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Règle ajoutée !');
+    return true;
+  } catch (err) {
+    deliveryRules = previous;
+    showToast(err?.message || 'Erreur sauvegarde règle', '❌');
+    return false;
+  }
 }
 
-function removeDeliveryRule(i) {
-  deliveryRules.splice(i,1);
-  DB.set('deliveryRules', deliveryRules);
-  renderAdminDelivery();
+async function removeDeliveryRule(i) {
+  const previous = [...deliveryRules];
+  const next = deliveryRules.filter((_, idx) => idx !== i);
+  try {
+    await persistAdminStoreKey('deliveryRules', next);
+    deliveryRules = next;
+    renderAdminDelivery();
+    if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    showToast('Règle supprimée','🗑');
+    return true;
+  } catch (err) {
+    deliveryRules = previous;
+    showToast(err?.message || 'Erreur suppression règle', '❌');
+    return false;
+  }
 }
 
 // DESIGN / COLORS
@@ -9589,8 +9797,8 @@ function loadAdminColors() {
 }
 
 async function persistAdminStoreKey(key, value) {
-  DB.set(key, value);
   let serverOk = false;
+  let firebaseOk = false;
   if (window.__emilAdminToken) {
     const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
       method: 'PUT',
@@ -9607,8 +9815,54 @@ async function persistAdminStoreKey(key, value) {
     }
     serverOk = true;
   }
-  await syncPush();
-  return serverOk;
+  if (typeof initFirebase === 'function' && initFirebase() && typeof firebaseDb !== 'undefined' && firebaseDb) {
+    await firebaseDb.ref('storedData/' + key).set(value);
+    firebaseOk = true;
+  }
+  if (!serverOk && !firebaseOk) {
+    throw new Error('Session administrateur ou base distante indisponible.');
+  }
+  cacheSet(key, value);
+  return serverOk || firebaseOk;
+}
+
+async function persistFeatureTogglesMap() {
+  const ftMap = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith(PREFIX + 'ft_')) {
+      const ftKey = k.slice(PREFIX.length);
+      try { ftMap[ftKey] = JSON.parse(localStorage.getItem(k)); } catch (_) {}
+    }
+  }
+  return await persistAdminStoreKey('ft_', ftMap);
+}
+
+async function persistCategoryImage(imgVal, catId) {
+  const src = String(imgVal || '').trim();
+  if (!src || !/^data:image\//i.test(src)) return src;
+  if (!window.__emilAdminToken) {
+    throw new Error('Session administrateur requise pour téléverser une image de catégorie.');
+  }
+  const res = await fetch(emilApiUrl('/api/upload'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + window.__emilAdminToken
+    },
+    body: JSON.stringify({
+      dataUrl: src,
+      folder: 'categories',
+      productId: String(catId || 'cat'),
+      name: `${catId || 'cat'}-${Date.now()}`
+    })
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || (!payload.imageUrl && !payload.url)) {
+    throw new Error(payload?.error || `Upload image catégorie refusé (${res.status}).`);
+  }
+  return payload.imageUrl || payload.url;
 }
 
 async function applyColors() {
@@ -9984,17 +10238,19 @@ async function saveReview() {
 }
 
 function editReview(id) {
-  const r = reviews.find(rv=>rv.id===id); if (!r) return;
+  const r = reviews.find(rv=>String(rv.id)===String(id)); if (!r) return;
   document.getElementById('editing-review-id').value = r.id;
-  document.getElementById('rv-name').value = r.name;
+  document.getElementById('rv-name').value = r.name || r.authorName || '';
   document.getElementById('rv-product').value = r.productId||'';
-  document.getElementById('rv-stars').value = r.stars;
-  document.getElementById('rv-text-fr').value = r.textFR||'';
+  document.getElementById('rv-stars').value = r.stars || r.rating || 5;
+  document.getElementById('rv-text-fr').value = r.textFR || r.comment || '';
   document.getElementById('rv-text-en').value = r.textEN||'';
   document.getElementById('rv-date').value = r.date||'';
-  currentReviewStars = r.stars;
+  const imgInput = document.getElementById('rv-image-url');
+  if (imgInput) imgInput.value = r.imageUrl || r.photoUrl || '';
+  currentReviewStars = r.stars || r.rating || 5;
   document.querySelectorAll('#rv-stars-picker .sp-star').forEach(s => {
-    s.classList.toggle('active', parseInt(s.getAttribute('data-v')) <= r.stars);
+    s.classList.toggle('active', parseInt(s.getAttribute('data-v')) <= currentReviewStars);
   });
   document.getElementById('review-form-title').textContent = '✏️ Modifier l\u2019avis';
   showToast('Modification en cours...','\u270F\uFE0F');
@@ -10002,13 +10258,29 @@ function editReview(id) {
 
 async function deleteReview(id) {
   if (!confirm('Supprimer cet avis ?')) return false;
-  const nextReviews = reviews.filter(r=>r.id!==id);
+  const previous = [...reviews];
+  const nextReviews = reviews.filter(r=>String(r.id)!==String(id));
   try {
-    await writeSharedData({ reviews: nextReviews });
+    let deletedRemote = false;
+    if (window.__emilAdminToken) {
+      const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
+        method: 'DELETE',
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
+      deletedRemote = true;
+    }
+    if (typeof firebaseDb !== 'undefined' && firebaseDb) {
+      try { await writeSharedData({ reviews: nextReviews }); deletedRemote = true; } catch (_) {}
+    }
+    if (!deletedRemote) throw new Error('Aucun backend disponible.');
     reviews = nextReviews;
+    cacheSet('reviews', nextReviews);
   } catch (error) {
-    console.error('[Reviews] Échec de suppression Firebase :', error);
-    showToast('Avis non supprimé : erreur de synchronisation Firebase.', '❌');
+    reviews = previous;
+    console.error('[Reviews] Échec de suppression :', error);
+    showToast(error?.message || 'Avis non supprimé : erreur de synchronisation.', '❌');
     return false;
   }
   renderAdminReviews();
@@ -10025,6 +10297,8 @@ function resetReviewForm() {
   document.getElementById('rv-text-fr').value = '';
   document.getElementById('rv-text-en').value = '';
   document.getElementById('rv-date').value = '';
+  const imgInput = document.getElementById('rv-image-url');
+  if (imgInput) imgInput.value = '';
   document.getElementById('review-form-title').textContent = '\u2795 Ajouter un avis client';
   currentReviewStars = 5;
   document.querySelectorAll('#rv-stars-picker .sp-star').forEach(s => s.classList.add('active'));
@@ -10145,9 +10419,9 @@ let pendingReviews = DB.get('pendingReviews', []);
 let currentReviewTab = 'approved';
 let pubStars = 0;
 
-function savePillars()    { DB.set('pillars', pillars); }
-function saveWhyItems()   { DB.set('whyItems', whyItems); }
-function saveLook()       { DB.set('lookProducts', lookProducts); }
+async function savePillars()    { return await persistAdminStoreKey('pillars', pillars); }
+async function saveWhyItems()   { return await persistAdminStoreKey('whyItems', whyItems); }
+async function saveLook()       { return await persistAdminStoreKey('lookProducts', lookProducts); }
 async function savePendingRvs() {
   await writeSharedData({ pendingReviews });
 }
@@ -10345,11 +10619,10 @@ async function uploadLookbookVideo() {
       date: new Date().toISOString()
     };
     const nextLookbook = [...lookbook, entry];
-    if (window.saveLookbookToSupabase && window.supabaseClient) await window.saveLookbookToSupabase(entry);
-    else {
-      if (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb) throw new Error('Realtime Database indisponible.');
-      await firebaseDb.ref('storedData/lookbook').set(nextLookbook);
+    if (window.saveLookbookToSupabase && window.supabaseClient) {
+      await window.saveLookbookToSupabase(entry).catch(() => {});
     }
+    await persistAdminStoreKey('lookbook', nextLookbook);
     lookbook = nextLookbook;
     cacheSet('lookbook', lookbook);
 
@@ -10363,8 +10636,8 @@ async function uploadLookbookVideo() {
     showToast('Vidéo ajoutée au Lookbook', '🎞️');
     return true;
   } catch (error) {
-    console.error('[Lookbook] Échec de sauvegarde RTDB :', error);
-    showToast('Vidéo non enregistrée : erreur Firebase Realtime Database.', '❌');
+    console.error('[Lookbook] Échec de sauvegarde :', error);
+    showToast(error?.message || 'Vidéo non enregistrée : erreur de synchronisation.', '❌');
     return false;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '⬆️ Ajouter au Lookbook'; }
@@ -10380,12 +10653,10 @@ async function deleteLookbookVideo(id) {
   const nextLookbook = lookbook.filter(v => v.id !== id);
 
   try {
-    if (window.deleteLookbookFromSupabase && window.supabaseClient) await window.deleteLookbookFromSupabase(id);
-    else {
-      if (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb) throw new Error('Realtime Database indisponible.');
-      // Fallback legacy : réécriture de la collection Firebase.
-      await firebaseDb.ref('storedData/lookbook').set(nextLookbook);
+    if (window.deleteLookbookFromSupabase && window.supabaseClient) {
+      await window.deleteLookbookFromSupabase(id).catch(() => {});
     }
+    await persistAdminStoreKey('lookbook', nextLookbook);
     lookbook = nextLookbook;
     cacheSet('lookbook', lookbook);
     if (firebaseStorage && entry?.storagePath) {
@@ -10394,8 +10665,8 @@ async function deleteLookbookVideo(id) {
       });
     }
   } catch (error) {
-    console.error('[Lookbook] Échec de suppression Firebase :', error);
-    showToast('Vidéo non supprimée : erreur de synchronisation Firebase.', '❌');
+    console.error('[Lookbook] Échec de suppression :', error);
+    showToast(error?.message || 'Vidéo non supprimée : erreur de synchronisation.', '❌');
     return false;
   }
 
@@ -10503,26 +10774,38 @@ async function submitPublicReview() {
   const name = document.getElementById('pub-rv-name').value.trim();
   const text = document.getElementById('pub-rv-text').value.trim();
   const stars = parseInt(document.getElementById('pub-rv-stars').value)||0;
-  const productId = document.getElementById('pub-rv-product').value;
+  const productId = document.getElementById('pub-rv-product').value || 'general';
 
   if (!name) { showToast(lang==='fr'?'Entrez votre nom':'Enter your name','⚠️'); return false; }
   if (!text)  { showToast(lang==='fr'?'Rédigez votre avis':'Write your review','⚠️'); return false; }
   if (!stars) { showToast(lang==='fr'?'Sélectionnez une note':'Select a rating','⚠️'); return false; }
 
   const rv = {
-    id: 'pub'+Date.now(), name, productId, stars,
+    id: 'pub'+Date.now(), name, authorName: name, productId, stars, rating: stars,
     textFR: lang==='fr' ? text : '',
     textEN: lang==='en' ? text : '',
-    date: new Date().toISOString().slice(0,10),
-    verified: false, pending: true
+    comment: text,
+    date: new Date().toISOString(),
+    status: 'pending', approved: false, verified: false, pending: true
   };
-  const nextPendingReviews = [rv, ...pendingReviews];
   try {
-    await writeSharedData({ pendingReviews: nextPendingReviews });
-    pendingReviews = nextPendingReviews;
+    const res = await fetch(emilApiUrl('/api/reviews'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(rv)
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok || !payload.review) {
+      throw new Error(payload?.error || 'Erreur serveur lors de l’envoi de l’avis.');
+    }
+    if (typeof window.reconcileReviews === 'function') {
+      window.reconcileReviews('backend', [payload.review, ...(Array.isArray(reviews) ? reviews : [])]);
+    } else {
+      pendingReviews = [payload.review, ...pendingReviews];
+    }
   } catch (error) {
-    console.error('[Reviews] Échec de soumission Firebase :', error);
-    showToast(lang==='fr' ? 'Avis non envoyé : erreur de synchronisation.' : 'Review not sent: synchronization error.', '❌');
+    console.error('[Reviews] Échec de soumission :', error);
+    showToast(error?.message || (lang==='fr' ? 'Avis non envoyé : erreur de synchronisation.' : 'Review not sent: synchronization error.'), '❌');
     return false;
   }
 
@@ -10593,75 +10876,159 @@ function renderAdminAboutContent() {
   if (lps) lps.innerHTML = getValidProducts().map(p => `<option value="${p.id}">${prodName(p)}</option>`).join('');
 }
 
-function savePillar() {
+async function savePillar() {
   const icon = document.getElementById('pil-icon').value.trim()||'✨';
   const titleFR = document.getElementById('pil-title-fr').value.trim();
   const titleEN = document.getElementById('pil-title-en').value.trim();
   const textFR = document.getElementById('pil-text-fr').value.trim();
   const textEN = document.getElementById('pil-text-en').value.trim();
-  if (!titleFR||!textFR) { showToast('Titre et description FR requis','⚠️'); return; }
-  pillars.push({ id:'pl'+Date.now(), icon, titleFR, titleEN, textFR, textEN });
-  savePillars();
-  ['pil-icon','pil-title-fr','pil-title-en','pil-text-fr','pil-text-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  renderAdminAboutContent();
-  showToast('Section ajoutée !');
+  if (!titleFR||!textFR) { showToast('Titre et description FR requis','⚠️'); return false; }
+  const prev = [...pillars];
+  pillars = [...pillars, { id:'pl'+Date.now(), icon, titleFR, titleEN, textFR, textEN }];
+  try {
+    await savePillars();
+    ['pil-icon','pil-title-fr','pil-title-en','pil-text-fr','pil-text-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+    renderAdminAboutContent();
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Section ajoutée !');
+    return true;
+  } catch (err) {
+    pillars = prev;
+    showToast(err?.message || 'Erreur sauvegarde section', '❌');
+    return false;
+  }
 }
 
-function editPillar(i) {
-  const p = pillars[i]; if (!p) return;
+async function editPillar(i) {
+  const p = pillars[i]; if (!p) return false;
   document.getElementById('pil-icon').value = p.icon;
   document.getElementById('pil-title-fr').value = p.titleFR;
   document.getElementById('pil-title-en').value = p.titleEN||'';
   document.getElementById('pil-text-fr').value = p.textFR;
   document.getElementById('pil-text-en').value = p.textEN||'';
-  pillars.splice(i,1); savePillars(); renderAdminAboutContent();
-  showToast('Modifiez puis enregistrez','✏️');
+  const prev = [...pillars];
+  pillars = pillars.filter((_, idx) => idx !== i);
+  try {
+    await savePillars();
+    renderAdminAboutContent();
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Modifiez puis enregistrez','✏️');
+    return true;
+  } catch (err) {
+    pillars = prev;
+    showToast(err?.message || 'Erreur modification section', '❌');
+    return false;
+  }
 }
 
-function deletePillar(i) {
-  if (!confirm('Supprimer cette section ?')) return;
-  pillars.splice(i,1); savePillars(); renderAdminAboutContent();
-  showToast('Section supprimée','🗑');
+async function deletePillar(i) {
+  if (!confirm('Supprimer cette section ?')) return false;
+  const prev = [...pillars];
+  pillars = pillars.filter((_, idx) => idx !== i);
+  try {
+    await savePillars();
+    renderAdminAboutContent();
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Section supprimée','🗑');
+    return true;
+  } catch (err) {
+    pillars = prev;
+    showToast(err?.message || 'Erreur suppression section', '❌');
+    return false;
+  }
 }
 
-function saveWhyItem() {
+async function saveWhyItem() {
   const icon = document.getElementById('why-icon').value.trim()||'⭐';
   const titleFR = document.getElementById('why-title-fr').value.trim();
   const titleEN = document.getElementById('why-title-en').value.trim();
   const textFR = document.getElementById('why-text-fr').value.trim();
   const textEN = document.getElementById('why-text-en').value.trim();
-  if (!titleFR) { showToast('Titre FR requis','⚠️'); return; }
-  whyItems.push({ id:'w'+Date.now(), icon, titleFR, titleEN, textFR, textEN });
-  saveWhyItems();
-  ['why-icon','why-title-fr','why-title-en','why-text-fr','why-text-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  renderAdminAboutContent();
-  showToast('Point fort ajouté !');
+  if (!titleFR) { showToast('Titre FR requis','⚠️'); return false; }
+  const prev = [...whyItems];
+  whyItems = [...whyItems, { id:'w'+Date.now(), icon, titleFR, titleEN, textFR, textEN }];
+  try {
+    await saveWhyItems();
+    ['why-icon','why-title-fr','why-title-en','why-text-fr','why-text-en'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+    renderAdminAboutContent();
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Point fort ajouté !');
+    return true;
+  } catch (err) {
+    whyItems = prev;
+    showToast(err?.message || 'Erreur sauvegarde point fort', '❌');
+    return false;
+  }
 }
 
-function deleteWhyItem(i) {
-  whyItems.splice(i,1); saveWhyItems(); renderAdminAboutContent();
-  showToast('Supprimé','🗑');
+async function deleteWhyItem(i) {
+  const prev = [...whyItems];
+  whyItems = whyItems.filter((_, idx) => idx !== i);
+  try {
+    await saveWhyItems();
+    renderAdminAboutContent();
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Supprimé','🗑');
+    return true;
+  } catch (err) {
+    whyItems = prev;
+    showToast(err?.message || 'Erreur suppression point fort', '❌');
+    return false;
+  }
 }
 
-function saveTagline() {
-  aboutTagline.fr = document.getElementById('about-tagline-fr').value;
-  aboutTagline.en = document.getElementById('about-tagline-en').value;
-  DB.set('aboutTagline', aboutTagline);
-  showToast('Tagline enregistrée !');
+async function saveTagline() {
+  const prev = { ...aboutTagline };
+  const next = {
+    fr: document.getElementById('about-tagline-fr').value,
+    en: document.getElementById('about-tagline-en').value
+  };
+  try {
+    await persistAdminStoreKey('aboutTagline', next);
+    aboutTagline = next;
+    if (typeof renderAboutPage === 'function') renderAboutPage();
+    showToast('Tagline enregistrée !');
+    return true;
+  } catch (err) {
+    aboutTagline = prev;
+    showToast(err?.message || 'Erreur sauvegarde tagline', '❌');
+    return false;
+  }
 }
 
-function addToLook() {
+async function addToLook() {
   const sel = document.getElementById('look-product-select');
-  const id = sel?.value; if (!id) return;
-  if (!lookProducts.includes(id)) {
-    lookProducts.push(id); saveLook(); renderAdminAboutContent();
+  const id = sel?.value; if (!id) return false;
+  if (lookProducts.includes(id)) { showToast('Déjà dans le Look','⚠️'); return false; }
+  const prev = [...lookProducts];
+  lookProducts = [...lookProducts, id];
+  try {
+    await saveLook();
+    renderAdminAboutContent();
+    if (typeof renderLookDuMoment === 'function') renderLookDuMoment();
     showToast('Ajouté au Look !');
-  } else { showToast('Déjà dans le Look','⚠️'); }
+    return true;
+  } catch (err) {
+    lookProducts = prev;
+    showToast(err?.message || 'Erreur ajout au Look', '❌');
+    return false;
+  }
 }
 
-function removeFromLook(i) {
-  lookProducts.splice(i,1); saveLook(); renderAdminAboutContent();
-  showToast('Retiré du Look','🗑');
+async function removeFromLook(i) {
+  const prev = [...lookProducts];
+  lookProducts = lookProducts.filter((_, idx) => idx !== i);
+  try {
+    await saveLook();
+    renderAdminAboutContent();
+    if (typeof renderLookDuMoment === 'function') renderLookDuMoment();
+    showToast('Retiré du Look','🗑');
+    return true;
+  } catch (err) {
+    lookProducts = prev;
+    showToast(err?.message || 'Erreur suppression Look', '❌');
+    return false;
+  }
 }
 
 // ── Admin reviews moderation ──────────────────────────────────
@@ -10995,12 +11362,25 @@ const FT = {
   bool(k,d) { const v=DB.get('ft_'+k,null); return v===null?d:v; }
 };
 
-function saveFeatureToggle(id, val) {
-  FT.set(id, val);
-  applyAllFeatures();
-  if (typeof emilApplyFab === 'function') emilApplyFab();
-  if (typeof applyQuizFab === 'function') applyQuizFab();
-  showToast(val ? 'Activé ✅' : 'Désactivé', val ? '✅' : '🔕');
+async function saveFeatureToggle(id, val) {
+  const prevVal = DB.get('ft_' + id, null);
+  cacheSet('ft_' + id, val);
+  try {
+    await persistFeatureTogglesMap();
+    applyAllFeatures();
+    if (typeof renderNavCats === 'function') renderNavCats();
+    if (typeof emilApplyFab === 'function') emilApplyFab();
+    if (typeof applyQuizFab === 'function') applyQuizFab();
+    showToast(val ? 'Activé ✅' : 'Désactivé', val ? '✅' : '🔕');
+    return true;
+  } catch (err) {
+    if (prevVal === null) { try { localStorage.removeItem(PREFIX + 'ft_' + id); } catch (_) {} }
+    else cacheSet('ft_' + id, prevVal);
+    const chk = document.getElementById(id);
+    if (chk && typeof prevVal === 'boolean') chk.checked = prevVal;
+    showToast(err?.message || 'Erreur sauvegarde option', '❌');
+    return false;
+  }
 }
 
 // ── APPLY ALL FEATURES ON LOAD ────────────────────────────────────
@@ -11023,9 +11403,9 @@ function applyAllFeatures() {
 let promos = DB.get('promos', []);
 let promoCodes = DB.get('promoCodes', []);
 
-function savePromo() {
+async function savePromo() {
   const textFR = document.getElementById('pf-text-fr').value.trim();
-  if (!textFR) { showToast('Texte requis','⚠️'); return; }
+  if (!textFR) { showToast('Texte requis','⚠️'); return false; }
   const promo = {
     id: 'prm'+Date.now(),
     textFR, textEN: document.getElementById('pf-text-en').value.trim(),
@@ -11035,25 +11415,52 @@ function savePromo() {
     end:   document.getElementById('pf-end').value,
     active: true
   };
-  promos.unshift(promo);
-  DB.set('promos', promos);
-  renderPromosAdmin();
-  applyPromos();
-  document.getElementById('promo-form').style.display='none';
-  showToast('Promo créée !','🔥');
+  const prev = [...promos];
+  promos = [promo, ...promos];
+  try {
+    await persistAdminStoreKey('promos', promos);
+    renderPromosAdmin();
+    applyPromos();
+    document.getElementById('promo-form').style.display='none';
+    showToast('Promo créée !','🔥');
+    return true;
+  } catch (err) {
+    promos = prev;
+    showToast(err?.message || 'Erreur sauvegarde promo', '❌');
+    return false;
+  }
 }
 
-function deletePromo(id) {
+async function deletePromo(id) {
+  const prev = [...promos];
   promos = promos.filter(p=>p.id!==id);
-  DB.set('promos', promos);
-  renderPromosAdmin();
-  applyPromos();
-  showToast('Promo supprimée','🗑');
+  try {
+    await persistAdminStoreKey('promos', promos);
+    renderPromosAdmin();
+    applyPromos();
+    showToast('Promo supprimée','🗑');
+    return true;
+  } catch (err) {
+    promos = prev;
+    showToast(err?.message || 'Erreur suppression promo', '❌');
+    return false;
+  }
 }
 
-function togglePromoActive(id) {
-  const p = promos.find(p=>p.id===id);
-  if (p) { p.active = !p.active; DB.set('promos', promos); renderPromosAdmin(); applyPromos(); }
+async function togglePromoActive(id) {
+  const prev = promos.map(p => ({ ...p }));
+  promos = promos.map(p => p.id === id ? { ...p, active: !p.active } : p);
+  try {
+    await persistAdminStoreKey('promos', promos);
+    renderPromosAdmin();
+    applyPromos();
+    return true;
+  } catch (err) {
+    promos = prev;
+    renderPromosAdmin();
+    showToast(err?.message || 'Erreur mise à jour promo', '❌');
+    return false;
+  }
 }
 
 function normalizePromoCode(value) { return String(value || '').trim().toUpperCase().replace(/\s+/g, ''); }
@@ -11062,12 +11469,21 @@ function renderOtpPromosAdmin() {
   const rows = Array.isArray(promoCodes) ? promoCodes : [];
   el.innerHTML = rows.length ? rows.map(c => `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:6px;padding:10px;margin-bottom:7px"><div><strong style="letter-spacing:.12em;color:var(--gold)">${String(c.code).replace(/[&<>"']/g,'')}</strong><div style="font-size:10px;color:var(--muted);margin-top:3px">-10% · Créé le ${new Date(c.createdAt||Date.now()).toLocaleDateString('fr-FR')}</div></div><span style="font-size:11px;color:${c.used?'var(--danger)':'var(--success)'}">${c.used?'Déjà utilisé':'Disponible'}</span></div>`).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0">Aucun code généré.</div>';
 }
-function generatePromoCode() {
+async function generatePromoCode() {
   const bytes = new Uint8Array(6); (window.crypto || crypto).getRandomValues(bytes);
   const code = 'EMIL-' + Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('').slice(0,8).toUpperCase();
-  promoCodes = [{code, discount:10, used:false, createdAt:new Date().toISOString()}, ...(Array.isArray(promoCodes)?promoCodes:[])];
-  DB.set('promoCodes', promoCodes); renderOtpPromosAdmin();
-  if (typeof showToast === 'function') showToast('Code généré : '+code, '✅');
+  const prev = Array.isArray(promoCodes) ? [...promoCodes] : [];
+  promoCodes = [{code, discount:10, used:false, createdAt:new Date().toISOString()}, ...prev];
+  try {
+    await persistAdminStoreKey('promoCodes', promoCodes);
+    renderOtpPromosAdmin();
+    if (typeof showToast === 'function') showToast('Code généré : '+code, '✅');
+    return code;
+  } catch (err) {
+    promoCodes = prev;
+    if (typeof showToast === 'function') showToast(err?.message || 'Erreur génération code promo', '❌');
+    return null;
+  }
 }
 function getPromoCodeRecord(code) { const n=normalizePromoCode(code); return (Array.isArray(promoCodes)?promoCodes:[]).find(c=>normalizePromoCode(c.code)===n); }
 function promoDiscountFor(code, subtotal) { const r=getPromoCodeRecord(code); return r && !r.used ? Math.round(Number(subtotal||0)*0.10) : 0; }
@@ -11082,15 +11498,30 @@ function renderCheckoutPromo() {
 function applyCheckoutPromo(){ renderCheckoutPromo(); }
 async function consumePromoCode(code) {
   const n=normalizePromoCode(code); if(!n) return {ok:true,discount:0};
+  try {
+    const res = await fetch(emilApiUrl('/api/promo-codes/consume'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ code: n })
+    });
+    const payload = await res.json().catch(() => null);
+    if (payload && typeof payload.ok === 'boolean') {
+      if (payload.ok) {
+        promoCodes = promoCodes.map(c => normalizePromoCode(c.code) === n ? { ...c, used: true, usedAt: new Date().toISOString() } : c);
+        cacheSet('promoCodes', promoCodes);
+      }
+      return payload;
+    }
+  } catch (_) {}
   if (typeof initFirebase==='function' && initFirebase() && firebaseDb) {
     try {
       const ref=firebaseDb.ref('storedData/promoCodes'); let result={ok:false,discount:0};
       await ref.transaction(current => { const list=Array.isArray(current)?current:(current?Object.values(current):[]); const i=list.findIndex(c=>normalizePromoCode(c.code)===n); if(i<0||list[i].used){result={ok:false,discount:0};return current;} list[i]={...list[i],used:true,usedAt:new Date().toISOString()}; result={ok:true,discount:10}; return list; });
-      if(result.ok){ promoCodes=promoCodes.map(c=>normalizePromoCode(c.code)===n?{...c,used:true,usedAt:new Date().toISOString()}:c); DB.set('promoCodes',promoCodes); return result; }
+      if(result.ok){ promoCodes=promoCodes.map(c=>normalizePromoCode(c.code)===n?{...c,used:true,usedAt:new Date().toISOString()}:c); cacheSet('promoCodes',promoCodes); return result; }
       return result;
-    } catch(e) { console.warn('[Promo] Transaction Firebase indisponible, fallback local.',e); }
+    } catch(e) { console.warn('[Promo] Transaction Firebase indisponible.',e); }
   }
-  const local=getPromoCodeRecord(n); if(!local||local.used)return {ok:false,discount:0}; local.used=true; local.usedAt=new Date().toISOString(); DB.set('promoCodes',promoCodes); return {ok:true,discount:10};
+  return {ok:false,discount:0};
 }
 
 function applyPromos() {
@@ -11401,13 +11832,23 @@ function renderQuizResults(body) {
 let editingQuizQuestionId = null;
 let quizOptionRows = []; // [{fr, en, icon, img, pids:[]}]
 
-function saveQuizMeta() {
-  FT.set('quiz-btn-text-fr',  document.getElementById('quiz-btn-text-fr')?.value  || '');
-  FT.set('quiz-btn-text-en',  document.getElementById('quiz-btn-text-en')?.value  || '');
-  FT.set('quiz-subtitle-fr',  document.getElementById('quiz-subtitle-fr')?.value  || '');
-  FT.set('quiz-subtitle-en',  document.getElementById('quiz-subtitle-en')?.value  || '');
-  applyQuizFab();
-  showToast('Quiz configuré !', '✅');
+async function saveQuizMeta() {
+  const keys = ['quiz-btn-text-fr','quiz-btn-text-en','quiz-subtitle-fr','quiz-subtitle-en'];
+  const prevMap = Object.fromEntries(keys.map(k => [k, DB.get('ft_' + k, null)]));
+  keys.forEach(k => cacheSet('ft_' + k, document.getElementById(k)?.value || ''));
+  try {
+    await persistFeatureTogglesMap();
+    applyQuizFab();
+    showToast('Quiz configuré !', '✅');
+    return true;
+  } catch (err) {
+    Object.entries(prevMap).forEach(([k, v]) => {
+      if (v === null) { try { localStorage.removeItem(PREFIX + 'ft_' + k); } catch (_) {} }
+      else cacheSet('ft_' + k, v);
+    });
+    showToast(err?.message || 'Erreur sauvegarde configuration quiz', '❌');
+    return false;
+  }
 }
 
 function renderQuizAdmin() {
@@ -11462,17 +11903,24 @@ function toggleQuizAdminQ(id) {
   document.getElementById('quiz-admin-q-'+id)?.classList.toggle('open');
 }
 
-function moveQuizQ(id, dir) {
+async function moveQuizQ(id, dir) {
+  const prev = quizQuestions.map(q => ({ ...q }));
   const sorted = [...quizQuestions].sort((a,b)=>(a.order||0)-(b.order||0));
-  const idx = sorted.findIndex(q=>q.id===id); if (idx<0) return;
+  const idx = sorted.findIndex(q=>q.id===id); if (idx<0) return false;
   const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= sorted.length) return;
-  // Swap order values
+  if (newIdx < 0 || newIdx >= sorted.length) return false;
   const tmp = sorted[idx].order ?? idx;
   sorted[idx].order   = sorted[newIdx].order ?? newIdx;
   sorted[newIdx].order = tmp;
-  DB.set('quizQuestions', quizQuestions);
-  renderQuizAdmin();
+  try {
+    await persistAdminStoreKey('quizQuestions', quizQuestions);
+    renderQuizAdmin();
+    return true;
+  } catch (err) {
+    quizQuestions = prev;
+    showToast(err?.message || 'Erreur réorganisation quiz', '❌');
+    return false;
+  }
 }
 
 // ── Open form to add or edit a question ───────────────────────
@@ -11601,58 +12049,97 @@ function removeQuizOptPid(i, pid) {
 }
 
 // ── Save question ──────────────────────────────────────────────
-function saveQuizQuestionFull() {
+async function saveQuizQuestionFull() {
   const fr = document.getElementById('qq-fr').value.trim();
   const en = document.getElementById('qq-en').value.trim();
-  if (!fr) { showToast('Question FR requise ⚠️','⚠️'); return; }
-  if (!en) { showToast('Question EN requise ⚠️','⚠️'); return; }
-  if (quizOptionRows.length < 2) { showToast('Minimum 2 réponses requises','⚠️'); return; }
+  if (!fr) { showToast('Question FR requise ⚠️','⚠️'); return false; }
+  if (!en) { showToast('Question EN requise ⚠️','⚠️'); return false; }
+  if (quizOptionRows.length < 2) { showToast('Minimum 2 réponses requises','⚠️'); return false; }
 
   const validOpts = quizOptionRows.filter(o => o.fr.trim() && o.en.trim());
-  if (validOpts.length < 2) { showToast('Labels FR et EN requis pour chaque réponse','⚠️'); return; }
+  if (validOpts.length < 2) { showToast('Labels FR et EN requis pour chaque réponse','⚠️'); return false; }
 
   const editId = document.getElementById('qq-editing-id').value;
   const sorted = [...quizQuestions].sort((a,b)=>(a.order||0)-(b.order||0));
   const newOrder = editId ? (quizQuestions.find(q=>q.id===editId)?.order ?? sorted.length) : sorted.length;
 
-  const question = {
-    id:      editId || 'q'+Date.now(),
-    fr, en,
-    order:   newOrder,
-    options: validOpts.map(o => ({
-      id:   o.id  || 'opt'+Date.now()+Math.random().toString(36).slice(2),
-      fr:   o.fr.trim(),
-      en:   o.en.trim(),
-      icon: o.icon.trim() || '•',
-      img:  o.img  || '',
-      pids: o.pids || []
-    }))
-  };
+  try {
+    const resolvedOpts = [];
+    for (const o of validOpts) {
+      let optImg = o.img || '';
+      if (optImg && /^data:image\//i.test(optImg) && window.__emilAdminToken) {
+        const upRes = await fetch(emilApiUrl('/api/upload'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+          body: JSON.stringify({ dataUrl: optImg, folder: 'editorial', productId: 'quiz', name: `quiz-${Date.now()}` })
+        });
+        const upJson = await upRes.json().catch(() => ({}));
+        if (upRes.ok && (upJson.imageUrl || upJson.url)) optImg = upJson.imageUrl || upJson.url;
+      }
+      resolvedOpts.push({
+        id:   o.id  || 'opt'+Date.now()+Math.random().toString(36).slice(2),
+        fr:   o.fr.trim(),
+        en:   o.en.trim(),
+        icon: o.icon.trim() || '•',
+        img:  optImg,
+        pids: o.pids || []
+      });
+    }
 
-  if (editId) {
-    const idx = quizQuestions.findIndex(q=>q.id===editId);
-    if (idx>-1) quizQuestions[idx] = question; else quizQuestions.push(question);
-  } else {
-    quizQuestions.push(question);
+    const question = {
+      id:      editId || 'q'+Date.now(),
+      fr, en,
+      order:   newOrder,
+      options: resolvedOpts
+    };
+
+    const prev = [...quizQuestions];
+    const next = [...quizQuestions];
+    if (editId) {
+      const idx = next.findIndex(q=>q.id===editId);
+      if (idx>-1) next[idx] = question; else next.push(question);
+    } else {
+      next.push(question);
+    }
+
+    try {
+      await persistAdminStoreKey('quizQuestions', next);
+      quizQuestions = next;
+    } catch (saveErr) {
+      quizQuestions = prev;
+      throw saveErr;
+    }
+
+    closeQuizQuestionForm();
+    renderQuizAdmin();
+    showToast(editId ? 'Question mise à jour !' : 'Question ajoutée !', '✅');
+    return true;
+  } catch (err) {
+    showToast(err?.message || 'Erreur sauvegarde question quiz', '❌');
+    return false;
   }
-
-  DB.set('quizQuestions', quizQuestions);
-  closeQuizQuestionForm();
-  renderQuizAdmin();
-  showToast(editId ? 'Question mise à jour !' : 'Question ajoutée !', '✅');
 }
 
 // Keep old deleteQuizQ working
-function deleteQuizQ(id) {
-  if (!confirm('Supprimer cette question ?')) return;
-  quizQuestions = quizQuestions.filter(q=>q.id!==id);
-  DB.set('quizQuestions', quizQuestions);
-  renderQuizAdmin();
-  showToast('Question supprimée','🗑');
+async function deleteQuizQ(id) {
+  if (!confirm('Supprimer cette question ?')) return false;
+  const prev = [...quizQuestions];
+  const next = quizQuestions.filter(q=>q.id!==id);
+  try {
+    await persistAdminStoreKey('quizQuestions', next);
+    quizQuestions = next;
+    renderQuizAdmin();
+    showToast('Question supprimée','🗑');
+    return true;
+  } catch (err) {
+    quizQuestions = prev;
+    showToast(err?.message || 'Erreur suppression question quiz', '❌');
+    return false;
+  }
 }
 
 // ── Old saveQuizQuestion kept as alias (for backward compat) ──
-function saveQuizQuestion() { saveQuizQuestionFull(); }
+function saveQuizQuestion() { return saveQuizQuestionFull(); }
 function showQuizForm()      { openQuizQuestionForm(); }
 
 // ════════════════════════════════════════════════════════════════
@@ -11661,21 +12148,39 @@ function showQuizForm()      { openQuizQuestionForm(); }
 let bundleRelations = DB.get('bundleRelations', []);
 let lastAddedProductId = null;
 
-function addBundleRelation() {
+async function addBundleRelation() {
   const from = document.getElementById('br-from')?.value;
   const to   = document.getElementById('br-to')?.value;
   const disc = parseInt(document.getElementById('br-discount')?.value)||0;
-  if (!from||!to||from===to) { showToast('Sélectionnez deux produits différents','⚠️'); return; }
-  bundleRelations.push({ id:'br'+Date.now(), from, to, discount:disc, enabled:true });
-  DB.set('bundleRelations', bundleRelations);
-  renderBundlesAdmin();
-  showToast('Relation ajoutée !');
+  if (!from||!to||from===to) { showToast('Sélectionnez deux produits différents','⚠️'); return false; }
+  const prev = [...bundleRelations];
+  const next = [...bundleRelations, { id:'br'+Date.now(), from, to, discount:disc, enabled:true }];
+  try {
+    await persistAdminStoreKey('bundleRelations', next);
+    bundleRelations = next;
+    renderBundlesAdmin();
+    showToast('Relation ajoutée !');
+    return true;
+  } catch (err) {
+    bundleRelations = prev;
+    showToast(err?.message || 'Erreur sauvegarde relation bundle', '❌');
+    return false;
+  }
 }
 
-function deleteBundleRelation(id) {
-  bundleRelations = bundleRelations.filter(r=>r.id!==id);
-  DB.set('bundleRelations', bundleRelations);
-  renderBundlesAdmin();
+async function deleteBundleRelation(id) {
+  const prev = [...bundleRelations];
+  const next = bundleRelations.filter(r=>r.id!==id);
+  try {
+    await persistAdminStoreKey('bundleRelations', next);
+    bundleRelations = next;
+    renderBundlesAdmin();
+    return true;
+  } catch (err) {
+    bundleRelations = prev;
+    showToast(err?.message || 'Erreur suppression relation bundle', '❌');
+    return false;
+  }
 }
 
 function showBundleSuggestion(addedProductId) {
@@ -11804,17 +12309,27 @@ function redeemPoints() {
   showToast(lang==='fr'?`−${fmt(discount)} appliqué à votre prochaine commande !`:`−${fmt(discount)} applied to your next order!`,'🎁');
 }
 
-function saveLoyaltyRules() {
-  loyaltyRules.ptsPerOrder = parseInt(document.getElementById('loy-pts-order')?.value)||10;
-  loyaltyRules.ptsPerK     = parseInt(document.getElementById('loy-pts-amount')?.value)||1;
-  loyaltyRules.redeemMin   = parseInt(document.getElementById('loy-redeem-min')?.value)||50;
-  loyaltyRules.ptValue     = parseInt(document.getElementById('loy-pt-value')?.value)||100;
-  const tiersRaw = document.getElementById('loy-tiers')?.value||'';
-  loyaltyRules.tiers = tiersRaw.split('\n').filter(Boolean).map(line=>{
-    const p=line.split('|'); return { name:p[0]||'Tier', min:parseInt(p[1])||0, icon:p[2]||'🏅' };
-  });
-  DB.set('loyaltyRules', loyaltyRules);
-  showToast('Règles de fidélité enregistrées !');
+async function saveLoyaltyRules() {
+  const prev = JSON.parse(JSON.stringify(loyaltyRules));
+  const next = {
+    ptsPerOrder: parseInt(document.getElementById('loy-pts-order')?.value)||10,
+    ptsPerK:     parseInt(document.getElementById('loy-pts-amount')?.value)||1,
+    redeemMin:   parseInt(document.getElementById('loy-redeem-min')?.value)||50,
+    ptValue:     parseInt(document.getElementById('loy-pt-value')?.value)||100,
+    tiers: (document.getElementById('loy-tiers')?.value||'').split('\n').filter(Boolean).map(line=>{
+      const p=line.split('|'); return { name:p[0]||'Tier', min:parseInt(p[1])||0, icon:p[2]||'🏅' };
+    })
+  };
+  try {
+    await persistAdminStoreKey('loyaltyRules', next);
+    loyaltyRules = next;
+    showToast('Règles de fidélité enregistrées !');
+    return true;
+  } catch (err) {
+    loyaltyRules = prev;
+    showToast(err?.message || 'Erreur sauvegarde règles fidélité', '❌');
+    return false;
+  }
 }
 
 function renderLoyaltyAdmin() {
@@ -11843,14 +12358,22 @@ function renderLoyaltyCustomers() {
     </tr>`).join('') : '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:16px">Aucun client</td></tr>';
 }
 
-function adjustPoints(phone) {
+async function adjustPoints(phone) {
   const val = parseInt(document.getElementById('loy-adj-'+phone.replace(/\+/g,'p'))?.value)||0;
-  if (!loyaltyCustomers[phone]) loyaltyCustomers[phone] = {points:0,totalSpent:0};
-  loyaltyCustomers[phone].points = val;
-  DB.set('loyaltyCustomers', loyaltyCustomers);
-  renderLoyaltyCustomers();
-  updateLoyaltyBadge();
-  showToast('Points ajustés !');
+  const prev = JSON.parse(JSON.stringify(loyaltyCustomers));
+  const next = { ...loyaltyCustomers, [phone]: { ...(loyaltyCustomers[phone] || { points:0, totalSpent:0 }), points: val } };
+  try {
+    await persistAdminStoreKey('loyaltyCustomers', next);
+    loyaltyCustomers = next;
+    renderLoyaltyCustomers();
+    updateLoyaltyBadge();
+    showToast('Points ajustés !');
+    return true;
+  } catch (err) {
+    loyaltyCustomers = prev;
+    showToast(err?.message || 'Erreur ajustement points', '❌');
+    return false;
+  }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -11876,25 +12399,58 @@ function handleShowcaseUpload(input) {
   reader.readAsDataURL(file);
 }
 
-function saveShowcasePhoto() {
+async function saveShowcasePhoto() {
   const caption = document.getElementById('showcase-caption')?.value?.trim();
   const productId = document.getElementById('showcase-product')?.value;
-  if (!showcasePendingImg) { showToast('Uploadez une image d\'abord','⚠️'); return; }
-  showcasePhotos.unshift({ id:'sc'+Date.now(), img:showcasePendingImg, caption:caption||'', productId:productId||'', date:new Date().toISOString().slice(0,10) });
-  DB.set('showcasePhotos', showcasePhotos);
-  showcasePendingImg = '';
-  if (document.getElementById('showcase-caption')) document.getElementById('showcase-caption').value='';
-  if (document.getElementById('showcase-preview-note')) document.getElementById('showcase-preview-note').textContent='';
-  renderShowcaseAdmin();
-  renderShowcaseGrids();
-  showToast('Photo publiée !','📸');
+  if (!showcasePendingImg) { showToast('Uploadez une image d\'abord','⚠️'); return false; }
+  const prev = [...showcasePhotos];
+  try {
+    let imgUrl = showcasePendingImg;
+    if (/^data:image\//i.test(imgUrl)) {
+      if (!window.__emilAdminToken) throw new Error('Session administrateur requise pour téléverser une photo.');
+      const upRes = await fetch(emilApiUrl('/api/upload'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+        body: JSON.stringify({ dataUrl: imgUrl, folder: 'showcase', productId: productId || 'showcase', name: `showcase-${Date.now()}` })
+      });
+      const upJson = await upRes.json().catch(() => ({}));
+      if (!upRes.ok || (!upJson.imageUrl && !upJson.url)) {
+        throw new Error(upJson?.error || `Upload photo showcase refusé (${upRes.status}).`);
+      }
+      imgUrl = upJson.imageUrl || upJson.url;
+    }
+    const next = [{ id:'sc'+Date.now(), img:imgUrl, caption:caption||'', productId:productId||'', date:new Date().toISOString().slice(0,10) }, ...showcasePhotos];
+    await persistAdminStoreKey('showcasePhotos', next);
+    showcasePhotos = next;
+    showcasePendingImg = '';
+    if (document.getElementById('showcase-caption')) document.getElementById('showcase-caption').value='';
+    if (document.getElementById('showcase-preview-note')) document.getElementById('showcase-preview-note').textContent='';
+    renderShowcaseAdmin();
+    renderShowcaseGrids();
+    showToast('Photo publiée !','📸');
+    return true;
+  } catch (err) {
+    showcasePhotos = prev;
+    showToast(err?.message || 'Erreur publication photo showcase', '❌');
+    return false;
+  }
 }
 
-function deleteShowcasePhoto(id) {
-  showcasePhotos = showcasePhotos.filter(s=>s.id!==id);
-  DB.set('showcasePhotos', showcasePhotos);
-  renderShowcaseAdmin();
-  renderShowcaseGrids();
+async function deleteShowcasePhoto(id) {
+  const prev = [...showcasePhotos];
+  const next = showcasePhotos.filter(s=>s.id!==id);
+  try {
+    await persistAdminStoreKey('showcasePhotos', next);
+    showcasePhotos = next;
+    renderShowcaseAdmin();
+    renderShowcaseGrids();
+    showToast('Photo supprimée','🗑');
+    return true;
+  } catch (err) {
+    showcasePhotos = prev;
+    showToast(err?.message || 'Erreur suppression photo showcase', '❌');
+    return false;
+  }
 }
 
 function renderShowcaseGrids() {
@@ -11966,26 +12522,43 @@ function applyCountdowns() {
 
 function showCountdownForm() { document.getElementById('countdown-form').style.display='block'; }
 
-function saveCountdown() {
+async function saveCountdown() {
   const pid = document.getElementById('cd-product')?.value;
   const dt  = document.getElementById('cd-datetime')?.value;
-  if (!pid||!dt) { showToast('Produit et date requis','⚠️'); return; }
-  countdowns = countdowns.filter(c=>c.productId!==pid);
-  countdowns.unshift({ productId:pid, datetime:dt,
+  if (!pid||!dt) { showToast('Produit et date requis','⚠️'); return false; }
+  const prev = [...countdowns];
+  const next = [{ productId:pid, datetime:dt,
     labelFR:document.getElementById('cd-label-fr')?.value||'Disponible dans',
-    labelEN:document.getElementById('cd-label-en')?.value||'Available in' });
-  DB.set('countdowns', countdowns);
-  applyCountdowns();
-  renderCountdownAdmin();
-  document.getElementById('countdown-form').style.display='none';
-  showToast('Countdown défini !','⏳');
+    labelEN:document.getElementById('cd-label-en')?.value||'Available in' }, ...countdowns.filter(c=>c.productId!==pid)];
+  try {
+    await persistAdminStoreKey('countdowns', next);
+    countdowns = next;
+    applyCountdowns();
+    renderCountdownAdmin();
+    document.getElementById('countdown-form').style.display='none';
+    showToast('Countdown défini !','⏳');
+    return true;
+  } catch (err) {
+    countdowns = prev;
+    showToast(err?.message || 'Erreur sauvegarde countdown', '❌');
+    return false;
+  }
 }
 
-function deleteCountdown(pid) {
-  countdowns = countdowns.filter(c=>c.productId!==pid);
-  DB.set('countdowns', countdowns);
-  applyCountdowns();
-  renderCountdownAdmin();
+async function deleteCountdown(pid) {
+  const prev = [...countdowns];
+  const next = countdowns.filter(c=>c.productId!==pid);
+  try {
+    await persistAdminStoreKey('countdowns', next);
+    countdowns = next;
+    applyCountdowns();
+    renderCountdownAdmin();
+    return true;
+  } catch (err) {
+    countdowns = prev;
+    showToast(err?.message || 'Erreur suppression countdown', '❌');
+    return false;
+  }
 }
 
 function renderCountdownAdmin() {
@@ -12085,28 +12658,51 @@ function renderTrackingOrders() {
     <div><label class="admin-label">${s} (EN)</label><input class="admin-input" id="sl-${s}-en" value="${statusLabels[s]?.en||s}"></div>`).join('');
 }
 
-function updateOrderStatus(orderId, status) {
-  orderStatuses[orderId] = status;
-  DB.set('orderStatuses', orderStatuses);
-  if (window.__emilAdminToken) {
-    fetch(emilApiUrl('/api/admin/orders/' + encodeURIComponent(orderId) + '/status'), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
-      body: JSON.stringify({ status })
-    }).catch(() => {});
+async function updateOrderStatus(orderId, status) {
+  const prev = { ...orderStatuses };
+  const next = { ...orderStatuses, [orderId]: status };
+  try {
+    if (window.__emilAdminToken) {
+      const res = await fetch(emilApiUrl('/api/admin/orders/' + encodeURIComponent(orderId) + '/status'), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+        body: JSON.stringify({ status })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json?.error || `Erreur statut (${res.status}).`);
+    }
+    await persistAdminStoreKey('orderStatuses', next);
+    orderStatuses = next;
+    renderTrackingOrders();
+    showToast('Statut mis à jour !','🚀');
+    return true;
+  } catch (err) {
+    orderStatuses = prev;
+    renderTrackingOrders();
+    showToast(err?.message || 'Erreur mise à jour statut', '❌');
+    return false;
   }
-  showToast('Statut mis à jour !','🚀');
 }
 
-function saveStatusLabels() {
+async function saveStatusLabels() {
+  const prev = JSON.parse(JSON.stringify(statusLabels));
+  const next = {};
   STATUS_ORDER.forEach(s=>{
-    statusLabels[s] = {
+    next[s] = {
       fr: document.getElementById(`sl-${s}-fr`)?.value||s,
       en: document.getElementById(`sl-${s}-en`)?.value||s
     };
   });
-  DB.set('statusLabels', statusLabels);
-  showToast('Labels enregistrés !');
+  try {
+    await persistAdminStoreKey('statusLabels', next);
+    statusLabels = next;
+    showToast('Labels enregistrés !');
+    return true;
+  } catch (err) {
+    statusLabels = prev;
+    showToast(err?.message || 'Erreur sauvegarde labels', '❌');
+    return false;
+  }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -12144,25 +12740,46 @@ function toggleFaq(id) {
 function showFaqForm() { document.getElementById('faq-admin-form').style.display='block'; document.getElementById('faq-editing-id').value=''; }
 function closeFaqForm() { document.getElementById('faq-admin-form').style.display='none'; document.getElementById('faq-editing-id').value=''; }
 
-function saveFaqItem() {
+async function saveFaqItem() {
   const fr = document.getElementById('faq-q-fr')?.value.trim();
   const afr= document.getElementById('faq-a-fr')?.value.trim();
-  if (!fr||!afr) { showToast('Question et réponse FR requises','⚠️'); return; }
+  if (!fr||!afr) { showToast('Question et réponse FR requises','⚠️'); return false; }
   const editId = document.getElementById('faq-editing-id')?.value;
   const item = { id:editId||'f'+Date.now(), fr, en:document.getElementById('faq-q-en')?.value.trim()||fr,
     afr, aen:document.getElementById('faq-a-en')?.value.trim()||afr };
-  if (editId) { const idx=faqItems.findIndex(f=>f.id===editId); if(idx>-1) faqItems[idx]=item; }
-  else faqItems.unshift(item);
-  DB.set('faqItems', faqItems);
-  renderFaqAdmin();
-  closeFaqForm();
-  showToast('FAQ enregistrée !');
+  const prev = [...faqItems];
+  const next = [...faqItems];
+  if (editId) { const idx=next.findIndex(f=>f.id===editId); if(idx>-1) next[idx]=item; }
+  else next.unshift(item);
+  try {
+    await persistAdminStoreKey('faqItems', next);
+    faqItems = next;
+    renderFaqAdmin();
+    if (typeof renderFaqPage === 'function' && currentPage === 'faq') renderFaqPage();
+    closeFaqForm();
+    showToast('FAQ enregistrée !');
+    return true;
+  } catch (err) {
+    faqItems = prev;
+    showToast(err?.message || 'Erreur sauvegarde FAQ', '❌');
+    return false;
+  }
 }
 
-function deleteFaqItem(id) {
-  faqItems = faqItems.filter(f=>f.id!==id);
-  DB.set('faqItems', faqItems);
-  renderFaqAdmin();
+async function deleteFaqItem(id) {
+  const prev = [...faqItems];
+  const next = faqItems.filter(f=>f.id!==id);
+  try {
+    await persistAdminStoreKey('faqItems', next);
+    faqItems = next;
+    renderFaqAdmin();
+    if (typeof renderFaqPage === 'function' && currentPage === 'faq') renderFaqPage();
+    return true;
+  } catch (err) {
+    faqItems = prev;
+    showToast(err?.message || 'Erreur suppression FAQ', '❌');
+    return false;
+  }
 }
 
 function editFaqItem(id) {
@@ -12221,16 +12838,26 @@ function applyHeroVideo() {
   }
 }
 
-function saveHeroVideo() {
+async function saveHeroVideo() {
   const urlVal = document.getElementById('hero-video-url')?.value?.trim() || '';
   const opVal  = parseFloat(document.getElementById('hero-video-opacity')?.value) || 0.18;
-  FT.set('hero-video-url', urlVal);
-  FT.set('hero-video-opacity', opVal);
-  // Force clear cached data-src to ensure reload
-  const video = document.getElementById('hero-video-bg');
-  if (video) video.removeAttribute('data-src');
-  applyHeroVideo();
-  showToast('Vidéo appliquée sur le hero !', '🎬');
+  const prevUrl = DB.get('ft_hero-video-url', null);
+  const prevOp  = DB.get('ft_hero-video-opacity', null);
+  cacheSet('ft_hero-video-url', urlVal);
+  cacheSet('ft_hero-video-opacity', opVal);
+  try {
+    await persistFeatureTogglesMap();
+    const video = document.getElementById('hero-video-bg');
+    if (video) video.removeAttribute('data-src');
+    applyHeroVideo();
+    showToast('Vidéo appliquée sur le hero !', '🎬');
+    return true;
+  } catch (err) {
+    if (prevUrl === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-url'); } catch (_) {} } else cacheSet('ft_hero-video-url', prevUrl);
+    if (prevOp === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-opacity'); } catch (_) {} } else cacheSet('ft_hero-video-opacity', prevOp);
+    showToast(err?.message || 'Erreur sauvegarde vidéo hero', '❌');
+    return false;
+  }
 }
 
 function loadHeroAdmin() {
@@ -12298,14 +12925,26 @@ function getGiftMessage() {
   return giftSelected ? document.getElementById('gift-message')?.value?.trim()||'' : '';
 }
 
-function saveGiftSettings() {
-  giftSettings.titleFR = document.getElementById('gift-title-fr')?.value||giftSettings.titleFR;
-  giftSettings.titleEN = document.getElementById('gift-title-en')?.value||giftSettings.titleEN;
-  giftSettings.price   = parseInt(document.getElementById('gift-price-admin')?.value)||0;
-  giftSettings.msgLabelFR = document.getElementById('gift-msg-label-fr')?.value||giftSettings.msgLabelFR;
-  DB.set('giftSettings', giftSettings);
-  applyGiftOption();
-  showToast('Option cadeau enregistrée !','🎀');
+async function saveGiftSettings() {
+  const prev = { ...giftSettings };
+  const next = {
+    ...giftSettings,
+    titleFR: document.getElementById('gift-title-fr')?.value||giftSettings.titleFR,
+    titleEN: document.getElementById('gift-title-en')?.value||giftSettings.titleEN,
+    price:   parseInt(document.getElementById('gift-price-admin')?.value)||0,
+    msgLabelFR: document.getElementById('gift-msg-label-fr')?.value||giftSettings.msgLabelFR
+  };
+  try {
+    await persistAdminStoreKey('giftSettings', next);
+    giftSettings = next;
+    applyGiftOption();
+    showToast('Option cadeau enregistrée !','🎀');
+    return true;
+  } catch (err) {
+    giftSettings = prev;
+    showToast(err?.message || 'Erreur sauvegarde option cadeau', '❌');
+    return false;
+  }
 }
 
 function loadGiftAdmin() {
@@ -12539,44 +13178,7 @@ function editProductGo(id) {
   switchProductTab(document.querySelectorAll('.tab-btn')[1], 'add');
 }
 
-// Patch saveProduct to save engraving config
-const _origSaveProduct = saveProduct;
-saveProduct = async function() {
-  // Conserver l'identifiant avant que la fonction principale ne réinitialise
-  // editingProductId, afin de mettre à jour le bon produit en mode édition.
-  const productIdBeingEdited = editingProductId;
-  const saved = await _origSaveProduct();
-  if (!saved) return false;
-
-  const enabled = document.getElementById('p-engraving-enabled')?.checked || false;
-  const targetId = productIdBeingEdited || products[products.length - 1]?.id;
-  if (targetId) {
-    const idx = products.findIndex(p => String(p.id) === String(targetId));
-    if (idx > -1) {
-      products[idx].engraving = {
-        enabled,
-        price:    parseInt(document.getElementById('p-engraving-price')?.value)||0,
-        maxChars: parseInt(document.getElementById('p-engraving-chars')?.value)||20,
-        labelFR:  document.getElementById('p-engraving-label-fr')?.value||'Votre gravure',
-        labelEN:  document.getElementById('p-engraving-label-en')?.value||'Your engraving'
-      };
-      try {
-        // Cette seconde écriture est attendue avant la confirmation finale.
-        await saveProductFirebaseSafe(products[idx], idx);
-      } catch (firebaseError) {
-        console.error('[saveProduct] Échec pour la configuration de gravure :', firebaseError);
-        showToast('Échec : la configuration du produit n’a pas été enregistrée.', '❌');
-        return false;
-      }
-      // Le cache est facultatif : cacheSet filtre les images Base64 et gère le quota.
-      cacheSet('products', products);
-      if (typeof window.emilWriteIdbProducts === 'function') window.emilWriteIdbProducts(products).catch(() => {});
-    }
-  }
-
-  showToast('Produit enregistré !');
-  return true;
-};
+// Engraving fields are read and persisted directly inside saveProduct() prior to form reset.
 
 // Patch editProduct to load engraving fields
 const _origEditProduct = editProduct;
@@ -12627,24 +13229,48 @@ let stockNotifications = DB.get('stockNotifications', []); // persisted notifica
 let stockAlertCooldowns = DB.get('stockAlertCooldowns', {}); // { productId: timestamp }
 let notifDropdownOpen = false;
 
-function saveStockNotifConfig() {
-  stockNotifConfig.threshold = parseInt(document.getElementById('sn-threshold')?.value) || 5;
-  stockNotifConfig.cooldown  = parseInt(document.getElementById('sn-cooldown')?.value)  || 60;
-  stockNotifConfig.waNumber  = document.getElementById('sn-wa-number')?.value?.trim()   || '';
-  stockNotifConfig.enabled   = document.getElementById('sn-enabled')?.checked   || false;
-  stockNotifConfig.dashboard = document.getElementById('sn-dashboard')?.checked || false;
-  stockNotifConfig.whatsapp  = document.getElementById('sn-whatsapp')?.checked  || false;
-  DB.set('stockNotifConfig', stockNotifConfig);
-  showToast('Configuration alertes enregistrée !', '🔔');
+async function saveStockNotifConfig() {
+  const prev = { ...stockNotifConfig };
+  const next = {
+    ...stockNotifConfig,
+    threshold: parseInt(document.getElementById('sn-threshold')?.value) || 5,
+    cooldown:  parseInt(document.getElementById('sn-cooldown')?.value)  || 60,
+    waNumber:  document.getElementById('sn-wa-number')?.value?.trim()   || '',
+    enabled:   document.getElementById('sn-enabled')?.checked   || false,
+    dashboard: document.getElementById('sn-dashboard')?.checked || false,
+    whatsapp:  document.getElementById('sn-whatsapp')?.checked  || false
+  };
+  try {
+    await persistAdminStoreKey('stockNotifConfig', next);
+    stockNotifConfig = next;
+    showToast('Configuration alertes enregistrée !', '🔔');
+    return true;
+  } catch (err) {
+    stockNotifConfig = prev;
+    showToast(err?.message || 'Erreur sauvegarde alertes stock', '❌');
+    return false;
+  }
 }
 
-function saveStockMessages() {
-  stockNotifConfig.msgLowFR = document.getElementById('sn-msg-low-fr')?.value || stockNotifConfig.msgLowFR;
-  stockNotifConfig.msgLowEN = document.getElementById('sn-msg-low-en')?.value || stockNotifConfig.msgLowEN;
-  stockNotifConfig.msgOutFR = document.getElementById('sn-msg-out-fr')?.value || stockNotifConfig.msgOutFR;
-  stockNotifConfig.msgOutEN = document.getElementById('sn-msg-out-en')?.value || stockNotifConfig.msgOutEN;
-  DB.set('stockNotifConfig', stockNotifConfig);
-  showToast('Messages enregistrés !');
+async function saveStockMessages() {
+  const prev = { ...stockNotifConfig };
+  const next = {
+    ...stockNotifConfig,
+    msgLowFR: document.getElementById('sn-msg-low-fr')?.value || stockNotifConfig.msgLowFR,
+    msgLowEN: document.getElementById('sn-msg-low-en')?.value || stockNotifConfig.msgLowEN,
+    msgOutFR: document.getElementById('sn-msg-out-fr')?.value || stockNotifConfig.msgOutFR,
+    msgOutEN: document.getElementById('sn-msg-out-en')?.value || stockNotifConfig.msgOutEN
+  };
+  try {
+    await persistAdminStoreKey('stockNotifConfig', next);
+    stockNotifConfig = next;
+    showToast('Messages enregistrés !');
+    return true;
+  } catch (err) {
+    stockNotifConfig = prev;
+    showToast(err?.message || 'Erreur sauvegarde messages stock', '❌');
+    return false;
+  }
 }
 
 function checkStockAlerts(forceShow) {
@@ -13116,77 +13742,100 @@ function resetCatImgUpload() {
 const _origAddCategory = addCategory;
 addCategory = async function() {
   const nameFR = document.getElementById('cat-name-fr').value.trim();
-  if (!nameFR) { showToast('Entrez un nom','⚠️'); return; }
-    const nextIndex = categories.length;
-  const cat = {
-    id: 'c' + Date.now(),
-    icon: document.getElementById('cat-icon').value.trim() || '🏷️',
-    img: typeof catImgPending !== 'undefined' ? catImgPending : '',
-    nameFR,
-    nameEN: document.getElementById('cat-name-en').value.trim(),
-    sloganFR: document.getElementById('cat-slogan-fr').value.trim(),
-    sloganEN: document.getElementById('cat-slogan-en').value.trim(),
-  };
-  categories.push(cat);
-  if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-    firebaseDb.ref('storedData/categories/' + nextIndex).set(cat);
+  if (!nameFR) { showToast('Entrez un nom','⚠️'); return false; }
+  const id = 'c' + Date.now();
+  const previousCategories = [...categories];
+  try {
+    const rawImg = typeof catImgPending !== 'undefined' ? catImgPending : '';
+    const imgUrl = rawImg ? await persistCategoryImage(rawImg, id) : '';
+    const cat = {
+      id,
+      icon: document.getElementById('cat-icon').value.trim() || '🏷️',
+      img: imgUrl,
+      nameFR,
+      nameEN: document.getElementById('cat-name-en').value.trim(),
+      sloganFR: document.getElementById('cat-slogan-fr').value.trim(),
+      sloganEN: document.getElementById('cat-slogan-en').value.trim(),
+    };
+    const nextCategories = [...categories, cat];
+    await persistAdminStoreKey('categories', nextCategories);
+    categories = nextCategories;
+  } catch (err) {
+    categories = previousCategories;
+    console.error('[Category] Échec ajout:', err);
+    showToast(err?.message || 'Catégorie non enregistrée : erreur serveur.', '❌');
+    return false;
   }
-  DB.set('categories', categories);
-  ['cat-name-fr','cat-name-en','cat-icon','cat-slogan-fr','cat-slogan-en'].forEach(id=>{
-    const el=document.getElementById(id); if(el) el.value='';
+  ['cat-name-fr','cat-name-en','cat-icon','cat-slogan-fr','cat-slogan-en'].forEach(fid=>{
+    const el=document.getElementById(fid); if(el) el.value='';
   });
   resetCatImgUpload();
   renderAdminCats();
   populateProdCatSelect();
-  showToast('Catégorie ajoutée !');
-  // syncPush handled via direct set or DB.set patch
+  renderAll();
+  showToast('Catégorie ajoutée et synchronisée !');
+  return true;
 };
 
 // Patch editCat to handle image upload
 const _origEditCat = editCat;
-editCat = function(id) {
-  const c = categories.find(cat=>cat.id===id); if (!c) return;
-  const newNameFR = prompt('Nom (FR):', c.nameFR); if (newNameFR===null) return;
+editCat = async function(id) {
+  const idx = categories.findIndex(cat=>cat.id===id); if (idx === -1) return false;
+  const c = categories[idx];
+  const newNameFR = prompt('Nom (FR):', c.nameFR); if (newNameFR===null) return false;
   const newNameEN = prompt('Nom (EN):', c.nameEN||'');
   const newIcon   = prompt('Icône (emoji de secours):', c.icon||'🏷️');
   const newSloganFR = prompt('Slogan (FR):', c.sloganFR||'');
   const newSloganEN = prompt('Slogan (EN):', c.sloganEN||'');
 
-  if (newNameFR.trim()) {
-    c.nameFR   = newNameFR.trim();
-    c.nameEN   = newNameEN   || c.nameEN;
-    c.icon     = newIcon     || c.icon;
-    c.sloganFR = newSloganFR;
-    c.sloganEN = newSloganEN;
-
-    // Ask about image update
-    const updateImg = confirm('Voulez-vous mettre à jour l\'image de cette catégorie ?');
-    if (updateImg) {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.onchange = e => {
-        const file = e.target.files[0]; if (!file) return;
-        const reader = new FileReader();
-        reader.onload = ev => {
-          c.img = ev.target.result;
-          DB.set('categories', categories);
-          renderAdminCats();
-          populateProdCatSelect();
-          showToast('Image mise à jour !','🖼️');
-          renderAll();
-        };
-        reader.readAsDataURL(file);
-      };
-      input.click();
-    } else {
-      DB.set('categories', categories);
+  if (!newNameFR.trim()) return false;
+  const updated = {
+    ...c,
+    nameFR: newNameFR.trim(),
+    nameEN: newNameEN || c.nameEN,
+    icon: newIcon || c.icon,
+    sloganFR: newSloganFR,
+    sloganEN: newSloganEN
+  };
+  const saveUpdatedCat = async (candidate) => {
+    const previousCategories = [...categories];
+    const nextCategories = categories.map((item, i) => (i === idx ? candidate : item));
+    try {
+      await persistAdminStoreKey('categories', nextCategories);
+      categories = nextCategories;
       renderAdminCats();
       populateProdCatSelect();
-      showToast('Catégorie mise à jour !');
       renderAll();
+      showToast('Catégorie mise à jour et synchronisée !', '✅');
+      return true;
+    } catch (err) {
+      categories = previousCategories;
+      showToast(err?.message || 'Catégorie non enregistrée : erreur serveur.', '❌');
+      return false;
     }
+  };
+  const updateImg = confirm('Voulez-vous mettre à jour l\'image de cette catégorie ?');
+  if (updateImg) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = e => {
+      const file = e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async ev => {
+        try {
+          const uploadedUrl = await persistCategoryImage(ev.target.result, id);
+          await saveUpdatedCat({ ...updated, img: uploadedUrl });
+        } catch (err) {
+          showToast(err?.message || 'Image catégorie non enregistrée.', '❌');
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+    return true;
   }
+  return await saveUpdatedCat(updated);
 };
 
 // Override renderAdminCats to show image thumbnails
@@ -13323,11 +13972,10 @@ function handleHeroVideoUpload(input) {
   if (statusEl) statusEl.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-top:8px">⏳ Chargement de "${file.name}"...</div>`;
 
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
     const dataUrl = e.target.result;
     const sizeMB  = (file.size / 1048576).toFixed(1);
 
-    // Warn if video is very large (localStorage has ~5-10MB limit)
     if (file.size > 4 * 1024 * 1024) {
       if (statusEl) statusEl.innerHTML = `<div style="font-size:12px;color:#E67E22;margin-top:8px">⚠️ Cette vidéo est grande (${sizeMB} MB). Pour de meilleures performances, utilisez une vidéo de moins de 4 MB ou hébergez-la en ligne et utilisez son URL directe.</div>`;
     }
@@ -13339,21 +13987,21 @@ function handleHeroVideoUpload(input) {
       sizeMB,
       date:    new Date().toISOString().slice(0,10)
     };
-    videoLibrary.unshift(vid);
-    if (videoLibrary.length > 5) videoLibrary = videoLibrary.slice(0,5); // keep last 5 to save space
+    const prevLibrary = [...videoLibrary];
+    const prevUrl = DB.get('ft_hero-video-url', null);
+    let nextLibrary = [vid, ...videoLibrary];
+    if (nextLibrary.length > 5) nextLibrary = nextLibrary.slice(0,5);
     try {
-      DB.set('videoLibrary', videoLibrary);
-    } catch(e) {
-      // localStorage full - clear old videos
-      videoLibrary = [vid];
-      DB.set('videoLibrary', videoLibrary);
-    }
-
-    // Auto-select this video
-    try {
-      FT.set('hero-video-url', dataUrl);
+      await persistAdminStoreKey('videoLibrary', nextLibrary);
+      videoLibrary = nextLibrary;
+      cacheSet('ft_hero-video-url', dataUrl);
+      await persistFeatureTogglesMap();
     } catch(storageErr) {
-      if (statusEl) statusEl.innerHTML = `<div style="font-size:12px;color:var(--danger);margin-top:8px">❌ Vidéo trop grande pour le stockage local. Compressez-la ou utilisez une URL externe (hébergée sur Google Drive, Cloudinary, etc.).</div>`;
+      videoLibrary = prevLibrary;
+      if (prevUrl === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-url'); } catch (_) {} }
+      else cacheSet('ft_hero-video-url', prevUrl);
+      if (statusEl) statusEl.innerHTML = `<div style="font-size:12px;color:var(--danger);margin-top:8px">❌ ${esc(storageErr?.message || 'Vidéo trop grande ou erreur serveur. Utilisez une URL externe (Cloudinary, Drive, etc.).')}</div>`;
+      showToast(storageErr?.message || 'Vidéo non enregistrée.', '❌');
       return;
     }
     renderVideoLibrary();
@@ -13361,7 +14009,6 @@ function handleHeroVideoUpload(input) {
     applyHeroVideo();
     if (statusEl) statusEl.innerHTML = `<div class="video-preview-label">✅ "${file.name}" uploadé (${sizeMB} MB) et appliqué au hero</div>`;
     showToast(`Vidéo "${file.name}" uploadée et active !`,'🎬');
-    // Reset input
     input.value = '';
   };
   reader.onerror = () => {
@@ -13394,31 +14041,55 @@ function renderVideoLibrary() {
   }).join('');
 }
 
-function setHeroVideoFromLib(id) {
-  const vid = videoLibrary.find(v => v.id === id); if (!vid) return;
-  FT.set('hero-video-url', vid.dataUrl);
-  FT.set('ft-video-enabled', true);
+async function setHeroVideoFromLib(id) {
+  const vid = videoLibrary.find(v => v.id === id); if (!vid) return false;
+  const prevUrl = DB.get('ft_hero-video-url', null);
+  const prevEnabled = DB.get('ft_ft-video-enabled', null);
+  cacheSet('ft_hero-video-url', vid.dataUrl);
+  cacheSet('ft_ft-video-enabled', true);
+  try {
+    await persistFeatureTogglesMap();
+  } catch (err) {
+    if (prevUrl === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-url'); } catch (_) {} } else cacheSet('ft_hero-video-url', prevUrl);
+    if (prevEnabled === null) { try { localStorage.removeItem(PREFIX + 'ft_ft-video-enabled'); } catch (_) {} } else cacheSet('ft_ft-video-enabled', prevEnabled);
+    showToast(err?.message || 'Vidéo non activée : erreur serveur.', '❌');
+    return false;
+  }
   const videoEl = document.getElementById('hero-video-bg');
   if (videoEl) videoEl.removeAttribute('data-src');
   renderVideoLibrary();
   loadHeroAdmin();
   applyHeroVideo();
-  showToast(`Vidéo "${vid.name}" active sur le hero !`,'✅');
+  showToast(`Vidéo "${vid.name}" active et synchronisée !`,'✅');
+  return true;
 }
 
-function deleteVideoFromLib(id) {
-  if (!confirm('Supprimer cette vidéo de la bibliothèque ?')) return;
+async function deleteVideoFromLib(id) {
+  if (!confirm('Supprimer cette vidéo de la bibliothèque ?')) return false;
   const vid = videoLibrary.find(v=>v.id===id);
   const activeUrl = FT.get('hero-video-url')||'';
-  if (vid && vid.dataUrl === activeUrl) {
-    FT.set('hero-video-url','');
-    applyHeroVideo();
+  const prevLibrary = [...videoLibrary];
+  const prevUrl = DB.get('ft_hero-video-url', null);
+  const nextLibrary = videoLibrary.filter(v=>v.id!==id);
+  const clearingActive = Boolean(vid && vid.dataUrl === activeUrl);
+  try {
+    await persistAdminStoreKey('videoLibrary', nextLibrary);
+    videoLibrary = nextLibrary;
+    if (clearingActive) {
+      cacheSet('ft_hero-video-url', '');
+      await persistFeatureTogglesMap();
+      applyHeroVideo();
+    }
+  } catch (err) {
+    videoLibrary = prevLibrary;
+    if (prevUrl === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-url'); } catch (_) {} } else cacheSet('ft_hero-video-url', prevUrl);
+    showToast(err?.message || 'Suppression refusée : erreur serveur.', '❌');
+    return false;
   }
-  videoLibrary = videoLibrary.filter(v=>v.id!==id);
-  DB.set('videoLibrary', videoLibrary);
   renderVideoLibrary();
   loadHeroAdmin();
-  showToast('Vidéo supprimée','🗑');
+  showToast('Vidéo supprimée et synchronisée','🗑');
+  return true;
 }
 
 function previewHeroVideoUrl() {
@@ -13433,15 +14104,25 @@ function previewHeroVideoUrl() {
   showToast('Aperçu chargé','👁');
 }
 
-function clearHeroVideo() {
-  if (!confirm('Supprimer la vidéo hero active ?')) return;
-  FT.set('hero-video-url', '');
-  document.getElementById('hero-video-url').value = '';
+async function clearHeroVideo() {
+  if (!confirm('Supprimer la vidéo hero active ?')) return false;
+  const prevUrl = DB.get('ft_hero-video-url', null);
+  cacheSet('ft_hero-video-url', '');
+  try {
+    await persistFeatureTogglesMap();
+  } catch (err) {
+    if (prevUrl === null) { try { localStorage.removeItem(PREFIX + 'ft_hero-video-url'); } catch (_) {} } else cacheSet('ft_hero-video-url', prevUrl);
+    showToast(err?.message || 'Erreur lors de la suppression vidéo.', '❌');
+    return false;
+  }
+  const urlInp = document.getElementById('hero-video-url');
+  if (urlInp) urlInp.value = '';
   const wrap = document.getElementById('hero-video-current-wrap');
   if (wrap) wrap.style.display = 'none';
   applyHeroVideo();
   renderVideoLibrary();
   showToast('Vidéo supprimée du hero','🗑');
+  return true;
 }
 
 // Patch loadHeroAdmin to also show library + current video
@@ -13566,44 +14247,70 @@ function handleCatEditImgUpload(input) {
 
 async function saveCatEdit() {
   const id = document.getElementById('cat-edit-id').value;
-  const cat = categories.find(c => c.id === id);
-  if (!cat) return;
+  const idx = categories.findIndex(c => c.id === id);
+  if (idx === -1) return false;
+  const cat = categories[idx];
 
   const nameFR = document.getElementById('cat-edit-name-fr').value.trim();
-  if (!nameFR) { showToast('Le nom français est requis','⚠️'); return; }
+  if (!nameFR) { showToast('Le nom français est requis','⚠️'); return false; }
 
-  cat.nameFR   = nameFR;
-  cat.nameEN   = document.getElementById('cat-edit-name-en').value.trim()   || cat.nameEN;
-  cat.icon     = document.getElementById('cat-edit-icon').value.trim()       || cat.icon;
-  cat.sloganFR = document.getElementById('cat-edit-slogan-fr').value.trim();
-  cat.sloganEN = document.getElementById('cat-edit-slogan-en').value.trim();
-  if (catEditImgPending) cat.img = catEditImgPending;
+  const previousCategories = [...categories];
+  try {
+    const imgUrl = catEditImgPending
+      ? await persistCategoryImage(catEditImgPending, id)
+      : cat.img;
+    const updatedCat = {
+      ...cat,
+      nameFR,
+      nameEN: document.getElementById('cat-edit-name-en').value.trim() || cat.nameEN,
+      icon: document.getElementById('cat-edit-icon').value.trim() || cat.icon,
+      sloganFR: document.getElementById('cat-edit-slogan-fr').value.trim(),
+      sloganEN: document.getElementById('cat-edit-slogan-en').value.trim(),
+      img: imgUrl
+    };
+    const nextCategories = categories.map((item, i) => (i === idx ? updatedCat : item));
+    await persistAdminStoreKey('categories', nextCategories);
+    categories = nextCategories;
+  } catch (err) {
+    categories = previousCategories;
+    console.error('[Category] Échec mise à jour:', err);
+    showToast(err?.message || 'Catégorie non enregistrée : erreur serveur.', '❌');
+    return false;
+  }
 
-  DB.set('categories', categories);
   renderAdminCats();
   populateProdCatSelect();
   renderAll();
   closeCatEditModal();
-  showToast(`Catégorie "${nameFR}" mise à jour !`, '✅');
-  // syncPush handled via direct set or DB.set patch
+  showToast(`Catégorie "${nameFR}" mise à jour et synchronisée !`, '✅');
+  return true;
 }
 
-function deleteCatFromModal() {
+async function deleteCatFromModal() {
   const id = document.getElementById('cat-edit-id').value;
   const cat = categories.find(c => c.id === id);
-  if (!cat) return;
+  if (!cat) return false;
   const prodCount = getValidProducts().filter(p => p.catId === id).length;
   const msg = prodCount > 0
     ? `Supprimer "${cat.nameFR}" ? Cette catégorie contient ${prodCount} produit(s). Les produits seront sans catégorie.`
     : `Supprimer "${cat.nameFR}" ?`;
-  if (!confirm(msg)) return;
-  categories = getValidCategories().filter(c => c.id !== id);
-  DB.set('categories', categories);
+  if (!confirm(msg)) return false;
+  const previousCategories = [...categories];
+  const nextCategories = getValidCategories().filter(c => c.id !== id);
+  try {
+    await persistAdminStoreKey('categories', nextCategories);
+    categories = nextCategories;
+  } catch (err) {
+    categories = previousCategories;
+    showToast(err?.message || 'Suppression catégorie refusée : erreur serveur.', '❌');
+    return false;
+  }
   renderAdminCats();
   populateProdCatSelect();
   renderAll();
   closeCatEditModal();
-  showToast('Catégorie supprimée', '🗑');
+  showToast('Catégorie supprimée et synchronisée', '🗑');
+  return true;
 }
 
 // Close on backdrop click
@@ -13842,13 +14549,25 @@ let emilEnabled    = FT.bool('ft-emil-enabled', true);
 let emilConfig     = DB.get('emilConfig', { featuredIds:[], welcomeFR:'', welcomeEN:'' });
 
 // ── CONFIG SAVE ───────────────────────────────────────────────
-function saveEmilConfig() {
+async function saveEmilConfig() {
   const idsRaw = document.getElementById('emil-featured-ids')?.value?.trim() || '';
-  emilConfig.featuredIds = idsRaw ? idsRaw.split(',').map(s=>s.trim()).filter(Boolean) : [];
-  emilConfig.welcomeFR   = document.getElementById('emil-welcome-fr')?.value?.trim() || '';
-  emilConfig.welcomeEN   = document.getElementById('emil-welcome-en')?.value?.trim() || '';
-  DB.set('emilConfig', emilConfig);
-  showToast('Configuration Emil enregistrée !', '💬');
+  const prev = { ...emilConfig };
+  const next = {
+    ...emilConfig,
+    featuredIds: idsRaw ? idsRaw.split(',').map(s=>s.trim()).filter(Boolean) : [],
+    welcomeFR: document.getElementById('emil-welcome-fr')?.value?.trim() || '',
+    welcomeEN: document.getElementById('emil-welcome-en')?.value?.trim() || ''
+  };
+  try {
+    await persistAdminStoreKey('emilConfig', next);
+    emilConfig = next;
+    showToast('Configuration Emil enregistrée et synchronisée !', '💬');
+    return true;
+  } catch (err) {
+    emilConfig = prev;
+    showToast(err?.message || 'Configuration Emil non enregistrée.', '❌');
+    return false;
+  }
 }
 
 // ── TEXT STRINGS ─────────────────────────────────────────────
@@ -15364,22 +16083,46 @@ async function sendAdminPushNotification(){
 }
 window.sendAdminPushNotification=sendAdminPushNotification;
 
+async function readPushNotificationMessagesMap() {
+  if (window.__emilAdminToken) {
+    const res = await fetch(emilApiUrl('/api/store'), {
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+      cache: 'no-store'
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && payload?.data && payload.data.adminNotificationMessages !== undefined) {
+      const raw = payload.data.adminNotificationMessages;
+      if (Array.isArray(raw)) {
+        return raw.filter(Boolean).reduce((acc, item) => { if (item.id) acc[item.id] = item; return acc; }, {});
+      }
+      return raw && typeof raw === 'object' ? { ...raw } : {};
+    }
+  }
+  if (typeof firebaseDb !== 'undefined' && firebaseDb) {
+    const snap = await firebaseDb.ref(EMIL_PUSH_MESSAGES_PATH).once('value');
+    const raw = snap.val();
+    if (Array.isArray(raw)) {
+      return raw.filter(Boolean).reduce((acc, item) => { if (item.id) acc[item.id] = item; return acc; }, {});
+    }
+    return raw && typeof raw === 'object' ? { ...raw } : {};
+  }
+  throw new Error('Session administrateur ou base distante indisponible.');
+}
 async function loadPushNotificationMessages(){
   const list=document.getElementById('push-notification-list');if(!list)return;
   list.innerHTML='<div style="color:var(--muted);font-size:12px">Chargement…</div>';
   try{
-    if(typeof firebaseDb==='undefined'||!firebaseDb)throw new Error('Firebase Realtime Database indisponible.');
-    const snap=await firebaseDb.ref(EMIL_PUSH_MESSAGES_PATH).once('value'),raw=snap.val();
-    const messages=Array.isArray(raw)?raw.filter(Boolean):Object.values(raw||{}).filter(Boolean);
+    const map=await readPushNotificationMessagesMap();
+    const messages=Object.values(map).filter(Boolean);
     if(!messages.length){list.innerHTML='<div style="color:var(--muted);font-size:12px">Aucun message enregistré.</div>';return;}
     messages.sort((a,b)=>Number(b.updatedAt||0)-Number(a.updatedAt||0));
     list.innerHTML=messages.map(m=>`<div class="review-admin-card" style="display:flex;gap:14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap"><div style="flex:1;min-width:240px"><strong style="color:var(--gold)">${escPush(m.title||'L’Empreinte d’Emil')}</strong><div style="font-size:13px;margin-top:6px">${escPush(m.text||m.body||'')}</div><div style="font-size:11px;color:var(--muted);margin-top:6px">${m.enabled!==false?'Actif':'Désactivé'}${m.url?' · '+escPush(m.url):''}</div></div><div style="display:flex;gap:7px"><button class="admin-btn admin-btn-sm" onclick="editPushNotificationMessage('${escPush(m.id)}')">Modifier</button><button class="admin-btn admin-btn-sm admin-btn-danger" onclick="deletePushNotificationMessage('${escPush(m.id)}')">Supprimer</button></div></div>`).join('');
-  }catch(e){console.error('[Push admin]',e);list.innerHTML='<div style="color:var(--danger);font-size:12px">Impossible de charger les messages. Vérifiez Firebase Realtime Database.</div>';}
+  }catch(e){console.error('[Push admin]',e);list.innerHTML='<div style="color:var(--danger);font-size:12px">Impossible de charger les messages.</div>';}
 }
 async function editPushNotificationMessage(id){
   try{
-    if(typeof firebaseDb==='undefined'||!firebaseDb)throw new Error('Firebase indisponible.');
-    const snap=await firebaseDb.ref(EMIL_PUSH_MESSAGES_PATH+'/'+id).once('value'),m=snap.val();if(!m)throw new Error('Message introuvable');
+    const map=await readPushNotificationMessagesMap();
+    const m=map[id];if(!m)throw new Error('Message introuvable');
     document.getElementById('push-message-id').value=id;document.getElementById('push-message-title').value=m.title||'';document.getElementById('push-message-url').value=m.url||'';document.getElementById('push-message-text').value=m.text||m.body||'';document.getElementById('push-message-enabled').checked=m.enabled!==false;
   }catch(e){if(typeof showToast==='function')showToast('Message introuvable','❌');}
 }
@@ -15387,16 +16130,23 @@ async function savePushNotificationMessage(){
   const id=document.getElementById('push-message-id')?.value.trim(),text=document.getElementById('push-message-text')?.value.trim();
   if(!text){showToast('Le texte de notification est requis','⚠️');return false;}
   try{
-    if(typeof firebaseDb==='undefined'||!firebaseDb)throw new Error('Firebase Realtime Database indisponible.');
     const message={id:id||'msg_'+Date.now(),title:document.getElementById('push-message-title')?.value.trim()||'L’Empreinte d’Emil',text,body:text,url:document.getElementById('push-message-url')?.value.trim()||'',enabled:document.getElementById('push-message-enabled')?.checked!==false,updatedAt:Date.now()};
-    await firebaseDb.ref(EMIL_PUSH_MESSAGES_PATH+'/'+message.id).set(message);
-    resetPushNotificationForm();await loadPushNotificationMessages();showToast('Message enregistré','✅');return true;
-  }catch(e){console.error('[Push admin]',e);showToast('Enregistrement refusé : Firebase Realtime Database indisponible.','❌');return false;}
+    let currentMap = {};
+    try { currentMap = await readPushNotificationMessagesMap(); } catch (_) {}
+    const nextMap = { ...currentMap, [message.id]: message };
+    await persistAdminStoreKey('adminNotificationMessages', nextMap);
+    resetPushNotificationForm();await loadPushNotificationMessages();showToast('Message enregistré et synchronisé','✅');return true;
+  }catch(e){console.error('[Push admin]',e);showToast(e?.message || 'Enregistrement refusé : erreur de synchronisation.','❌');return false;}
 }
 async function deletePushNotificationMessage(id){
   if(!confirm('Supprimer ce message ?'))return false;
-  try{if(typeof firebaseDb==='undefined'||!firebaseDb)throw new Error('Firebase indisponible.');await firebaseDb.ref(EMIL_PUSH_MESSAGES_PATH+'/'+id).remove();await loadPushNotificationMessages();showToast('Message supprimé','✅');return true;}
-  catch(e){showToast('Suppression refusée','❌');return false;}
+  try{
+    const currentMap = await readPushNotificationMessagesMap();
+    const nextMap = { ...currentMap };
+    delete nextMap[id];
+    await persistAdminStoreKey('adminNotificationMessages', nextMap);
+    await loadPushNotificationMessages();showToast('Message supprimé et synchronisé','✅');return true;
+  }catch(e){showToast(e?.message || 'Suppression refusée','❌');return false;}
 }
 
 function getProductImageUrls(productList) {
@@ -15512,16 +16262,31 @@ function init() {
   
   async function syncPublicNodesFromBackendStore() {
     try {
-      const res = await fetch(emilApiUrl('/api/store'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
-      if (!res.ok) return;
-      const payload = await res.json().catch(() => null);
-      const storeData = payload?.data && typeof payload.data === 'object' ? payload.data : null;
-      if (!storeData) return;
-      ['settings', 'colors', 'promoBanner'].forEach(key => {
-        if (storeData[key] !== undefined && storeData[key] !== null) {
-          handleKeyUpdate(key, storeData[key]);
+      const headers = { Accept: 'application/json' };
+      if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
+      const [storeRes, reviewsRes] = await Promise.allSettled([
+        fetch(emilApiUrl('/api/store'), { headers, cache: 'no-store' }),
+        fetch(emilApiUrl('/api/reviews'), { headers, cache: 'no-store' })
+      ]);
+      if (storeRes.status === 'fulfilled' && storeRes.value.ok) {
+        const payload = await storeRes.value.json().catch(() => null);
+        const storeData = payload?.data && typeof payload.data === 'object' ? payload.data : null;
+        if (storeData) {
+          Object.entries(storeData).forEach(([key, val]) => {
+            if (!key || key === 'reviews' || val === undefined || val === null) return;
+            handleKeyUpdate(key, val, 'backend');
+          });
         }
-      });
+      }
+      if (reviewsRes.status === 'fulfilled' && reviewsRes.value.ok) {
+        const revPayload = await reviewsRes.value.json().catch(() => null);
+        if (Array.isArray(revPayload?.reviews) && typeof window.reconcileReviews === 'function') {
+          window.reconcileReviews('backend', revPayload.reviews);
+        }
+      }
+      if (typeof applySavedColors === 'function') applySavedColors();
+      if (typeof applyAllFeatures === 'function') applyAllFeatures();
+      if (typeof renderAll === 'function') renderAll();
     } catch (_) {}
   }
 
@@ -15638,24 +16403,28 @@ window.addEventListener('load', function() {
     if(!name||!comment||!rating){ if(window.showToast)window.showToast('Nom, note et commentaire requis','⚠️'); return false; }
     try {
       const imageUrl = file ? await uploadReviewPhoto(file, productId) : null;
-      const review={name,authorName:name,productId:productId||'general',rating,stars:rating,comment,textFR:comment,textEN:'',imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false};
-      const pending=Array.isArray(window.pendingReviews)?window.pendingReviews:[];
-      const current=Array.isArray(window.reviews)?window.reviews:[];
-      const savedReview={...review,id:'rv'+Date.now()};
-      pending.unshift(savedReview);
-      window.pendingReviews=pending;
-      window.reviews=[savedReview, ...current];
-      let persistedRemote = false;
-      if(window.supabaseClient && typeof window.saveReviewToSupabase === 'function') {
-        try { await window.saveReviewToSupabase(savedReview); persistedRemote = true; } catch (_) {}
+      const review={id:'rv_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,authorName:name,productId:productId||'general',rating,stars:rating,comment,textFR:comment,textEN:'',imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false};
+      const res = await fetch(emilApiUrl('/api/reviews'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(review)
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.ok || !payload.review) {
+        throw new Error(payload?.error || 'Impossible d’enregistrer votre avis.');
       }
-      if(typeof firebaseDb!=='undefined' && firebaseDb) {
-        try { await firebaseDb.ref('storedData/reviews').set(window.reviews); persistedRemote = true; } catch (_) {}
+      const savedReview = payload.review;
+      const current = Array.isArray(window.reviews) ? window.reviews : [];
+      const nextList = [savedReview, ...current.filter(item => String(item.id) !== String(savedReview.id))];
+      if (typeof window.reconcileReviews === 'function') {
+        window.reconcileReviews('backend', nextList);
+      } else {
+        window.reviews = nextList;
+        window.pendingReviews = [savedReview, ...(Array.isArray(window.pendingReviews) ? window.pendingReviews : [])];
+        if (typeof DB !== 'undefined') DB.set('reviews', nextList);
       }
-      if(!persistedRemote) throw new Error('Aucun backend de sauvegarde disponible.');
-      if(typeof DB!=='undefined')DB.set('reviews', window.reviews);
-      if(typeof window.resetPublicReviewForm==='function')window.resetPublicReviewForm(prefix);
-      if(window.showToast)window.showToast('Avis soumis pour modération','✅');
+      if (typeof window.resetPublicReviewForm === 'function') window.resetPublicReviewForm(prefix);
+      if (window.showToast) window.showToast('Avis soumis pour modération','✅');
       return true;
     } catch(e) {
       console.error('[Reviews] Upload error:',e);
@@ -16146,7 +16915,7 @@ window.enableSmartPush=enableSmartPush;
   window.clearTransactionHistory=function(){ const confirmation=prompt('Tapez EFFACER pour vider le cache local/Firebase d’affichage des transactions (les enregistrements serveur restent conservés) :'); if(String(confirmation||'').trim().toUpperCase()!=='EFFACER') return toast('Action annulée.','ℹ️'); if(typeof orders!=='undefined') orders=[]; window.orders=[]; lastOrderData=null; window.currentOrder=null; DB.set('orders',[]); if(typeof writeSharedData==='function') writeSharedData({ orders: [] }).catch(()=>{}); renderLiveAdminOps(); refreshMonitoringTables(); if(typeof renderAdminOrders==='function') renderAdminOrders(); if(typeof renderAdminDashboard==='function') renderAdminDashboard(); toast('Cache local des transactions vidé.','✅'); };
   function renderLiveAdminOps(){ const dash=q('#admin-dashboard'); if(!dash)return; const existing=q('#emil-live-ops'); const rows=monitoringOrders(); if(existing){ const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); refreshMonitoringTables(); return; } const box=document.createElement('div'); box.id='emil-live-ops'; box.className='emil-live-ops'; box.innerHTML='<div style="font-family:var(--font-display);font-size:20px;color:var(--gold)">Suivi temps réel</div><div class="emil-live-ops-grid"><div class="emil-live-chip"><b id="emil-pay-count">0</b><span>Paiements / commandes</span></div><div class="emil-live-chip"><b id="emil-transfer-total">0</b><span>Montants reçus</span></div><div class="emil-live-chip"><b id="emil-review-count">0</b><span>Avis à modérer</span></div><div class="emil-live-chip"><b id="emil-push-state">Actif</b><span>Push navigateur</span></div></div><div class="emil-live-ops-actions"><button type="button" onclick="enableSmartPush()">Activer / tester les notifications</button><button type="button" onclick="(window.syncAdminOrdersFromServer?syncAdminOrdersFromServer():renderLiveAdminOps())">Actualiser</button><button type="button" onclick="clearTransactionHistory()" style="color:#E57373;border-color:rgba(229,115,115,.45)">Vider le cache local</button></div>'; const stats=q('#stats-grid'); stats?.after(box); const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); q('#emil-push-state').textContent='Actif'; q('#emil-push-state').title=('Notification' in window?'Permission navigateur : '+Notification.permission:'Notifications non supportées'); }
   window.renderLiveAdminOps=renderLiveAdminOps;
-  function renderAdminDetails(){const host=q('#emil-live-ops');if(!host||q('#emil-admin-details'))return;const rows=monitoringOrders();const messages=JSON.parse(localStorage.getItem('emil-notif-messages')||JSON.stringify(notifTexts));const panel=document.createElement('div');panel.id='emil-admin-details';panel.style.marginTop='16px';panel.innerHTML='<div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">Opérations & notifications</div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Référence</th><th>Client</th><th>Méthode</th><th>Statut</th><th>Total</th><th>Date</th></tr></thead><tbody>'+rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'reçu')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleDateString('fr-FR')+'</td></tr>').join('')+'</tbody></table></div><div style="margin-top:14px"><label class="admin-label">Messages push personnalisables (JSON)</label><textarea class="admin-textarea" id="emil-notif-editor" rows="5">'+esc(JSON.stringify(messages,null,2))+'</textarea><button class="admin-btn" style="margin-top:8px" type="button" id="emil-save-notif">Enregistrer les messages</button></div>';host.appendChild(panel);q('#emil-save-notif').onclick=()=>{try{const value=JSON.parse(q('#emil-notif-editor').value);localStorage.setItem('emil-notif-messages',JSON.stringify(value));Object.assign(notifTexts,value);toast('Messages push enregistrés','✅');}catch(e){toast('JSON invalide','❌');}};}
+  function renderAdminDetails(){const host=q('#emil-live-ops');if(!host||q('#emil-admin-details'))return;const rows=monitoringOrders();const storedTexts=typeof DB!=='undefined'?DB.get('adminNotifTexts',null):null;const messages=storedTexts||JSON.parse(localStorage.getItem('emil-notif-messages')||JSON.stringify(notifTexts));if(storedTexts&&typeof storedTexts==='object')Object.assign(notifTexts,storedTexts);const panel=document.createElement('div');panel.id='emil-admin-details';panel.style.marginTop='16px';panel.innerHTML='<div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">Opérations & notifications</div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Référence</th><th>Client</th><th>Méthode</th><th>Statut</th><th>Total</th><th>Date</th></tr></thead><tbody>'+rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'reçu')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleDateString('fr-FR')+'</td></tr>').join('')+'</tbody></table></div><div style="margin-top:14px"><label class="admin-label">Messages push personnalisables (JSON)</label><textarea class="admin-textarea" id="emil-notif-editor" rows="5">'+esc(JSON.stringify(messages,null,2))+'</textarea><button class="admin-btn" style="margin-top:8px" type="button" id="emil-save-notif">Enregistrer les messages</button></div>';host.appendChild(panel);q('#emil-save-notif').onclick=async ()=>{let value;try{value=JSON.parse(q('#emil-notif-editor').value);}catch(e){toast('JSON invalide','❌');return;}try{await persistAdminStoreKey('adminNotifTexts',value);localStorage.setItem('emil-notif-messages',JSON.stringify(value));Object.assign(notifTexts,value);toast('Messages push enregistrés et synchronisés','✅');}catch(err){toast(err?.message||'Messages push non enregistrés','❌');}};}
   function renderAdminDetailedViews(){
     const host=q('#emil-admin-details');
     if(!host||q('#emil-admin-detailed-views')) return;
@@ -16307,6 +17076,20 @@ window.enableSmartPush=enableSmartPush;
   async function persist(list){
     const clean=normalise(list);
     let saved=false;
+    if(window.__emilAdminToken) {
+      const res = await fetch(emilApiUrl('/api/admin/reviews'), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({ reviews: clean })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if(!res.ok || !payload.ok) throw new Error(payload?.error || 'Synchronisation avis refusée (' + res.status + ').');
+      saved=true;
+    }
     if(window.supabaseClient) {
       try {
         const existing = await window.supabaseClient.from('reviews').select('id');
@@ -16319,15 +17102,15 @@ window.enableSmartPush=enableSmartPush;
       } catch(err) { console.warn('[Reviews] Supabase persist warning:', err); }
     }
     if(typeof firebaseDb!=='undefined'&&firebaseDb) {
-      await firebaseDb.ref('storedData/reviews').set(clean);
-      saved=true;
+      try { await firebaseDb.ref('storedData/reviews').set(clean); saved=true; } catch (_) {}
     }
     if(!saved) throw new Error('Aucun backend disponible.');
     window.reviews=clean;
     window.pendingReviews=clean.filter(isPending);
     if(typeof reviews!=='undefined')reviews=clean;
     if(typeof pendingReviews!=='undefined')pendingReviews=clean.filter(isPending);
-    if(typeof DB!=='undefined')DB.set('reviews',clean);
+    if(typeof cacheSet==='function')cacheSet('reviews',clean);
+    else if(typeof DB!=='undefined')DB.set('reviews',clean);
     renderPublicReviews(); if(typeof renderAdminReviews==='function')renderAdminReviews();
     return clean;
   }
@@ -16347,14 +17130,29 @@ window.enableSmartPush=enableSmartPush;
   async function submitReview(){
     const name=$('#pub-rv-name')?.value.trim(),text=$('#pub-rv-text')?.value.trim(),stars=Number($('#pub-rv-stars')?.value||0),productId=$('#pub-rv-product')?.value||'general',file=$('#pub-rv-photo')?.files?.[0];
     if(!name||!text||!stars){notify('Nom, note et commentaire requis','⚠️');return false}
-    try{const imageUrl=await uploadImage(file,productId);await persist([{id:'rv_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,authorName:name,productId,stars,rating:stars,textFR:text,textEN:'',comment:text,imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false},...allReviews()]);$('#pub-rv-sent')?.classList.add('show');notify('Merci. Votre avis a été envoyé pour modération.','✅');return false}catch(e){console.error('[Reviews] submission failed:',e);notify(e.message||'Avis non envoyé.','❌');return false}
+    try{
+      const imageUrl=await uploadImage(file,productId);
+      const review={id:'rv_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,authorName:name,productId,stars,rating:stars,textFR:text,textEN:'',comment:text,imageUrl,photoUrl:imageUrl,date:new Date().toISOString(),status:'pending',approved:false,pending:true,verified:false};
+      const res = await fetch(emilApiUrl('/api/reviews'), {
+        method:'POST',
+        headers:{'Content-Type':'application/json',Accept:'application/json'},
+        body:JSON.stringify(review)
+      });
+      const payload = await res.json().catch(()=>({}));
+      if(!res.ok || !payload.ok || !payload.review) throw new Error(payload?.error || 'Avis non envoyé.');
+      const nextList = [payload.review, ...allReviews().filter(item => String(item.id) !== String(payload.review.id))];
+      if(typeof window.reconcileReviews==='function') window.reconcileReviews('backend', nextList);
+      $('#pub-rv-sent')?.classList.add('show');
+      notify('Merci. Votre avis a été envoyé pour modération.','✅');
+      return false;
+    }catch(e){console.error('[Reviews] submission failed:',e);notify(e.message||'Avis non envoyé.','❌');return false}
   }
   window.submitPublicReview=submitReview; window.submitReview=submitReview;
   async function moderate(id,status){const list=allReviews(),index=list.findIndex(r=>String(r.id)===String(id));if(index<0){notify('Avis introuvable.','❌');return false}list[index]={...list[index],status,approved:status==='approved',pending:status!=='approved'};try{await persist(list);notify(status==='approved'?'Avis approuvé et publié.':'Avis supprimé.','✅');return true}catch(e){console.error('[Reviews] moderation failed:',e);notify('Opération refusée : erreur de synchronisation.','❌');return false}}
   window.approveReview=id=>moderate(id,'approved');
   window.rejectReview=id=>window.deleteReview(id);
   window.deleteReview=async id=>{if(!confirm('Supprimer cet avis ?'))return false;const next=allReviews().filter(r=>String(r.id)!==String(id));try{await persist(next);notify('Avis supprimé.','🗑');return true}catch(e){console.error('[Reviews] delete failed:',e);notify('Suppression refusée : erreur de synchronisation.','❌');return false}};
-  window.saveReview=async function(){const id=$('#editing-review-id')?.value,name=$('#rv-name')?.value.trim(),text=$('#rv-text-fr')?.value.trim(),stars=Number($('#rv-stars')?.value||5);if(!name||!text){notify('Nom et avis (FR) obligatoires','⚠️');return false}const list=allReviews(),prev=id?list.find(r=>String(r.id)===String(id)):null,rv={...(prev||{}),id:id||'rev'+Date.now(),name,authorName:name,productId:$('#rv-product')?.value||'general',stars,rating:stars,textFR:text,textEN:$('#rv-text-en')?.value.trim()||'',comment:text,date:$('#rv-date')?.value||new Date().toISOString(),status:'approved',approved:true,pending:false,verified:Boolean(prev?.verified),verifiedOrderId:prev?.verifiedOrderId||null,imageUrl:$('#rv-image-url')?.value.trim()||prev?.imageUrl||''};const i=list.findIndex(r=>String(r.id)===String(rv.id));if(i<0)list.unshift(rv);else list[i]=rv;try{await persist(list);if(typeof resetReviewForm==='function')resetReviewForm();notify('Avis enregistré et publié.','✅');return true}catch(e){console.error('[Reviews] admin save failed:',e);notify('Avis non enregistré : erreur de synchronisation.','❌');return false}};
+  window.saveReview=async function(){const id=$('#editing-review-id')?.value,name=$('#rv-name')?.value.trim(),text=$('#rv-text-fr')?.value.trim(),stars=Number($('#rv-stars')?.value||5);if(!name||!text){notify('Nom et avis (FR) obligatoires','⚠️');return false}const list=allReviews(),prev=id?list.find(r=>String(r.id)===String(id)):null,rv={...(prev||{}),id:id||'rev'+Date.now(),name,authorName:name,productId:$('#rv-product')?.value||'general',stars,rating:stars,textFR:text,textEN:$('#rv-text-en')?.value.trim()||'',comment:text,date:$('#rv-date')?.value||new Date().toISOString(),status:'approved',approved:true,pending:false,verified:Boolean(prev?.verified),verifiedOrderId:prev?.verifiedOrderId||null,imageUrl:$('#rv-image-url')?.value.trim()||prev?.imageUrl||''};const i=list.findIndex(r=>String(r.id)===String(rv.id));if(i<0)list.unshift(rv);else list[i]=rv;try{await persist(list);if(typeof resetReviewForm==='function')resetReviewForm();notify('Avis enregistré et publié.','✅');return true}catch(e){console.error('[Reviews] admin save failed:',e);notify(e?.message||'Avis non enregistré : erreur de synchronisation.','❌');return false}};
 
   function ensureReviewFields(){const text=$('#pub-rv-text');if(text&&!$('#pub-rv-photo')){const wrap=document.createElement('div');wrap.className='emil-review-image-field';wrap.innerHTML='<label class="form-label" for="pub-rv-photo">Photo optionnelle</label><input class="form-input" id="pub-rv-photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">';text.closest('div')?.after(wrap)}const adminText=$('#rv-text-fr');if(adminText&&!$('#rv-image-url')){const wrap=document.createElement('div');wrap.className='emil-review-image-field';wrap.innerHTML='<label class="form-label" for="rv-image-url">URL de l’image (optionnelle)</label><input class="form-input" id="rv-image-url" type="url" placeholder="https://…">';adminText.closest('div')?.after(wrap)}}
   window.renderProductReviews=async function(productId,target){const list=allReviews().filter(r=>isApproved(r)&&r.productId===productId);if(target)target.innerHTML=list.length?list.map(publicCard).join(''):'<div style="font-size:12px;color:var(--muted);margin-top:10px">Aucun avis approuvé pour ce produit.</div>'};
@@ -16864,15 +17662,32 @@ window.enableSmartPush=enableSmartPush;
       const product = productId !== 'general' && typeof getProd === 'function' ? getProd(productId) : null;
       const review = normalise({ id:'rv_' + Date.now() + '_' + Math.random().toString(36).slice(2,7), name, authorName:name, productId, productTitle:product?.nameFR || 'Boutique en général', rating, comment, imageUrl, status:'pending', approved:false, pending:true, created_at:new Date().toISOString(), verified:false });
       let savedRemote = false;
-      if (window.supabaseClient) {
-        try { await saveRow(review); savedRemote = true; } catch (_) {}
+      let savedReview = review;
+      const apiRes = await fetch(emilApiUrl('/api/reviews'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(review)
+      });
+      const apiJson = await apiRes.json().catch(() => ({}));
+      if (apiRes.ok && apiJson.ok && apiJson.review) {
+        savedReview = normalise(apiJson.review);
+        savedRemote = true;
+      } else if (!apiRes.ok) {
+        throw new Error(apiJson?.error || 'Erreur serveur lors de la soumission.');
       }
-      const nextList = [review, ...all().filter(item => item.id !== review.id)];
+      if (window.supabaseClient) {
+        try { await saveRow(savedReview); savedRemote = true; } catch (_) {}
+      }
+      const nextList = [savedReview, ...all().filter(item => item.id !== savedReview.id)];
       if (typeof firebaseDb !== 'undefined' && firebaseDb) {
         try { await firebaseDb.ref('storedData/reviews').set(nextList); savedRemote = true; } catch (_) {}
       }
       if (!savedRemote) throw new Error('Aucun backend disponible pour enregistrer cet avis.');
-      setState(nextList);
+      if (typeof window.reconcileReviews === 'function') {
+        window.reconcileReviews('backend', nextList);
+      } else {
+        setState(nextList);
+      }
       resetGeneralForm();
       const sent = q('#pub-rv-sent'); if (sent) { sent.classList.add('show'); clearTimeout(sent.__emilTimer); sent.__emilTimer = setTimeout(() => sent.classList.remove('show'), 4000); }
       toast('Merci. Votre avis a été envoyé pour modération.', '✅');
@@ -16913,16 +17728,31 @@ window.enableSmartPush=enableSmartPush;
   };
   async function moderate(id, nextStatus) {
     const list = all(); const index = list.findIndex(r => String(r.id) === String(id)); if (index < 0) return false;
-    list[index] = {...list[index], status:nextStatus, approved:nextStatus === 'approved', pending:nextStatus === 'pending'};
+    const updatedReview = {...list[index], status:nextStatus, approved:nextStatus === 'approved', pending:nextStatus === 'pending'};
+    list[index] = updatedReview;
     try {
       let ok = false;
-      if (window.supabaseClient) { try { await saveRow(list[index]); ok = true; } catch (_) {} }
+      if (window.__emilAdminToken) {
+        const res = await fetch(emilApiUrl('/api/admin/reviews'), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: 'Bearer ' + window.__emilAdminToken
+          },
+          body: JSON.stringify({ review: updatedReview })
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Modération refusée.');
+        ok = true;
+      }
+      if (window.supabaseClient) { try { await saveRow(updatedReview); ok = true; } catch (_) {} }
       if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(list); ok = true; } catch (_) {} }
       if (!ok) throw new Error('Aucun backend disponible.');
       setState(list); window.renderAdminReviews(); window.renderHomeReviews();
       toast(nextStatus === 'approved' ? 'Avis approuvé et publié.' : 'Avis mis en attente.', '✅');
       return true;
-    } catch (e) { console.error('[Reviews] moderation failed:', e); toast('Opération refusée : erreur de synchronisation.', '❌'); return false; }
+    } catch (e) { console.error('[Reviews] moderation failed:', e); toast(e?.message || 'Opération refusée : erreur de synchronisation.', '❌'); return false; }
   }
   window.approveReview = id => moderate(id, 'approved');
   window.openPendingReviewsAdmin = function () {
@@ -16946,25 +17776,47 @@ window.enableSmartPush=enableSmartPush;
     try {
       let ok = false;
       const next = all().filter(r => String(r.id) !== String(id));
+      if (window.__emilAdminToken) {
+        const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
+          method: 'DELETE',
+          headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
+        ok = true;
+      }
       if (window.supabaseClient) { try { const result = await window.supabaseClient.from('reviews').delete().eq('id', String(id)); if (!result.error) ok = true; } catch (_) {} }
       if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(next); ok = true; } catch (_) {} }
       if (!ok) throw new Error('Aucun backend disponible.');
       setState(next); window.renderAdminReviews(); window.renderHomeReviews();
       toast('Avis supprimé.', '🗑'); return true;
-    } catch (e) { toast('Suppression refusée : erreur de synchronisation.', '❌'); return false; }
+    } catch (e) { toast(e?.message || 'Suppression refusée : erreur de synchronisation.', '❌'); return false; }
   };
 
   window.addEventListener('load', () => setTimeout(async () => {
     window.submitPublicReview = submitPublicReviewFixed; window.submitReview = submitPublicReviewFixed;
     try {
-      if (!window.supabaseClient) return;
-      const result = await window.supabaseClient.from('reviews').select('*').order('created_at', {ascending:false});
-      if (result.error) throw result.error;
-      const loaded = (result.data || []).map(row => normalise({...row, productId:row.product_id || 'general', productTitle:row.product_title, authorName:row.author_name, imageUrl:row.image_url, comment:row.comment || row.review, created_at:row.created_at}));
-      if (typeof window.reconcileReviews === 'function') {
-        window.reconcileReviews('supabase', loaded);
-      } else if (loaded.length) {
-        const existing = all(); const merged = new Map(existing.map(item => [String(item.id), item])); loaded.forEach(item => merged.set(String(item.id), item)); setState([...merged.values()]);
+      const headers = { Accept: 'application/json' };
+      if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
+      const revRes = await fetch(emilApiUrl('/api/reviews'), { headers, cache: 'no-store' });
+      if (revRes.ok) {
+        const revJson = await revRes.json().catch(() => ({}));
+        if (Array.isArray(revJson?.reviews) && typeof window.reconcileReviews === 'function') {
+          window.reconcileReviews('backend', revJson.reviews.map(normalise));
+        }
+      }
+    } catch (e) { console.warn('[Reviews] chargement backend impossible:', e); }
+    try {
+      if (window.supabaseClient) {
+        const result = await window.supabaseClient.from('reviews').select('*').order('created_at', {ascending:false});
+        if (!result.error) {
+          const loaded = (result.data || []).map(row => normalise({...row, productId:row.product_id || 'general', productTitle:row.product_title, authorName:row.author_name, imageUrl:row.image_url, comment:row.comment || row.review, created_at:row.created_at}));
+          if (typeof window.reconcileReviews === 'function') {
+            window.reconcileReviews('supabase', loaded);
+          } else if (loaded.length) {
+            const existing = all(); const merged = new Map(existing.map(item => [String(item.id), item])); loaded.forEach(item => merged.set(String(item.id), item)); setState([...merged.values()]);
+          }
+        }
       }
       updatePendingBadge(); window.renderHomeReviews(); window.renderAdminReviews(); if (typeof renderAdminDashboard === 'function') renderAdminDashboard();
     } catch (e) { console.warn('[Reviews] chargement Supabase impossible:', e); }

@@ -277,6 +277,8 @@
       setVal('adm-conc-start', (config.startDate || '').slice(0, 16));
       setVal('adm-conc-end', (config.endDate || '').slice(0, 16));
       setVal('adm-conc-results-date', (config.resultsDate || '').slice(0, 16));
+      setVal('adm-conc-eyebrow-fr', config.eyebrowFR || '');
+      setVal('adm-conc-eyebrow-en', config.eyebrowEN || '');
       setVal('adm-conc-title-fr', config.titleFR || '');
       setVal('adm-conc-title-en', config.titleEN || '');
       setVal('adm-conc-desc-fr', config.descriptionFR || '');
@@ -285,6 +287,10 @@
       setVal('adm-conc-rules-en', config.rulesSummaryEN || '');
       setVal('adm-conc-elig-fr', config.eligibilityFR || '');
       setVal('adm-conc-elig-en', config.eligibilityEN || '');
+      setVal('adm-conc-selection-fr', config.selectionMethodFR || '');
+      setVal('adm-conc-selection-en', config.selectionMethodEN || '');
+      setVal('adm-conc-results-ann-fr', config.resultsAnnouncementFR || '');
+      setVal('adm-conc-results-ann-en', config.resultsAnnouncementEN || '');
       setVal('adm-conc-success-fr', config.successMsgFR || '');
       setVal('adm-conc-success-en', config.successMsgEN || '');
       setVal('adm-conc-closed-fr', config.closedMsgFR || '');
@@ -316,6 +322,8 @@
         startDate: val('adm-conc-start'),
         endDate: val('adm-conc-end'),
         resultsDate: val('adm-conc-results-date'),
+        eyebrowFR: val('adm-conc-eyebrow-fr'),
+        eyebrowEN: val('adm-conc-eyebrow-en'),
         titleFR: val('adm-conc-title-fr'),
         titleEN: val('adm-conc-title-en'),
         descriptionFR: val('adm-conc-desc-fr'),
@@ -324,6 +332,10 @@
         rulesSummaryEN: val('adm-conc-rules-en'),
         eligibilityFR: val('adm-conc-elig-fr'),
         eligibilityEN: val('adm-conc-elig-en'),
+        selectionMethodFR: val('adm-conc-selection-fr'),
+        selectionMethodEN: val('adm-conc-selection-en'),
+        resultsAnnouncementFR: val('adm-conc-results-ann-fr'),
+        resultsAnnouncementEN: val('adm-conc-results-ann-en'),
         successMsgFR: val('adm-conc-success-fr'),
         successMsgEN: val('adm-conc-success-en'),
         closedMsgFR: val('adm-conc-closed-fr'),
@@ -363,20 +375,22 @@
     if (!concOverview) return;
     const nameFR = document.getElementById('adm-lot-name-fr')?.value?.trim();
     if (!nameFR) { toastMsg('Nom du lot requis', '⚠️'); return; }
+    const condFR = document.getElementById('adm-lot-cond-fr')?.value?.trim() || '';
     const lots = [...(concOverview.lots || []), {
       nameFR,
       nameEN: document.getElementById('adm-lot-name-en')?.value?.trim() || nameFR,
       descFR: document.getElementById('adm-lot-desc-fr')?.value?.trim() || '',
       descEN: document.getElementById('adm-lot-desc-en')?.value?.trim() || '',
       valueText: document.getElementById('adm-lot-value')?.value?.trim() || '',
-      conditionFR: document.getElementById('adm-lot-cond-fr')?.value?.trim() || '',
+      conditionFR: condFR,
+      conditionEN: document.getElementById('adm-lot-cond-en')?.value?.trim() || condFR,
       img: document.getElementById('adm-lot-img-url')?.value?.trim() || '',
       rank: document.getElementById('adm-lot-rank')?.value || 'first',
       visible: true
     }];
     try {
       await adminJson('/api/admin/concours/lots', 'PUT', { lots });
-      ['adm-lot-name-fr','adm-lot-name-en','adm-lot-desc-fr','adm-lot-desc-en','adm-lot-value','adm-lot-cond-fr','adm-lot-img-url'].forEach(id => {
+      ['adm-lot-name-fr','adm-lot-name-en','adm-lot-desc-fr','adm-lot-desc-en','adm-lot-value','adm-lot-cond-fr','adm-lot-cond-en','adm-lot-img-url'].forEach(id => {
         const el = document.getElementById(id); if (el) el.value = '';
       });
       toastMsg('Lot ajouté', '🎁');
@@ -436,7 +450,10 @@
     if (!concOverview) return;
     const questionFR = document.getElementById('adm-quiz-q-fr')?.value?.trim();
     const answersRaw = document.getElementById('adm-quiz-answers')?.value?.trim() || '';
+    const answersEnRaw = document.getElementById('adm-quiz-answers-en')?.value?.trim() || '';
     const answersFR = answersRaw.split('|').map(s => s.trim()).filter(Boolean);
+    const answersEnParsed = answersEnRaw ? answersEnRaw.split('|').map(s => s.trim()).filter(Boolean) : [];
+    const answersEN = answersEnParsed.length === answersFR.length ? answersEnParsed : answersFR;
     const correctIdx = Math.max(0, Number(document.getElementById('adm-quiz-correct')?.value || 1) - 1);
     if (!questionFR || answersFR.length < 2 || correctIdx >= answersFR.length) {
       toastMsg('Question et au moins 2 réponses séparées par | requises.', '⚠️');
@@ -446,12 +463,12 @@
       questionFR,
       questionEN: document.getElementById('adm-quiz-q-en')?.value?.trim() || questionFR,
       answersFR,
-      answersEN: answersFR,
+      answersEN,
       correct: correctIdx
     }];
     try {
       await adminJson('/api/admin/concours/quiz', 'PUT', { quiz });
-      ['adm-quiz-q-fr','adm-quiz-q-en','adm-quiz-answers'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+      ['adm-quiz-q-fr','adm-quiz-q-en','adm-quiz-answers','adm-quiz-answers-en'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
       toastMsg('Question ajoutée', '✅');
       await loadAdminConcoursSection();
     } catch (err) { toastMsg(err.message, '❌'); }
