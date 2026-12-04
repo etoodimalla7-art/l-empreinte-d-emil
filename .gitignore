@@ -2,6 +2,9 @@ node_modules/
 .env
 .env.*
 !.env.example
-backend/data/promo-state.json
+backend/data/
+backups/
+*.tar.gz
 *.log
 .DS_Store
+

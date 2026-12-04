@@ -86,6 +86,8 @@
 
   async function saveFavorites() {
     saveLocal();
+    const user = getUser();
+    if (!user || !user.phone) return;
     try {
       let res = await fetch(emilApiUrl('/api/account/favorites'), {
         method: 'PUT',
@@ -104,9 +106,12 @@
           });
         }
       }
-    } catch (_) {}
-    const user = getUser(); if (!user || !user.id || !db) return;
-    try { await db.ref('clients/' + user.id + '/favorites').set(favorites); } catch (e) {}
+      if (!res.ok) {
+        console.warn('[Favorites] Backend sync returned HTTP', res.status);
+      }
+    } catch (e) {
+      console.warn('[Favorites] Backend sync error:', e?.message || e);
+    }
   }
 
   function toggleFavorite(productId) {
@@ -161,43 +166,9 @@
         // Rejet métier explicite (code invalide ou auto-parrainage)
         return;
       }
+      console.warn('[Referral] Backend claim unsuccessful:', res.status, data?.error || '');
     } catch (e) {
-      console.warn('[Referral] Backend sync fallback:', e);
-    }
-
-    if (!db || !user.id) return;
-    try {
-      const cfgSnap = await db.ref('referralsConfig').once('value');
-      const cfg = cfgSnap.val() || { ptsParrain: 500, ptsFilleul: 200 };
-      const parrainId = refCode.replace('EMIL-', '');
-      const existing = await db.ref('referrals_history/' + parrainId).orderByChild('filleulId').equalTo(user.id).once('value');
-      if (existing.val()) {
-        localStorage.setItem('emil_ref_processed_' + refCode, '1');
-        return;
-      }
-      const pSnap = await db.ref('referrals/' + parrainId + '/points').once('value');
-      const currentPtsParrain = pSnap.val() || 0;
-      await db.ref('referrals/' + parrainId + '/points').set(currentPtsParrain + cfg.ptsParrain);
-      const fSnap = await db.ref('referrals/' + user.id + '/points').once('value');
-      const currentPtsFilleul = fSnap.val() || 0;
-      await db.ref('referrals/' + user.id + '/points').set(currentPtsFilleul + cfg.ptsFilleul);
-      const historyEntry = {
-        parrainId,
-        parrainName: 'Utilisateur ' + parrainId.slice(-4),
-        filleulId: user.id,
-        filleulName: user.name,
-        ptsParrain: cfg.ptsParrain,
-        ptsFilleul: cfg.ptsFilleul,
-        date: new Date().toISOString()
-      };
-      await db.ref('referrals_history/' + parrainId).push(historyEntry);
-      await db.ref('referrals_history/' + user.id).push(historyEntry);
-      localStorage.setItem('emil_ref_processed_' + refCode, '1');
-      if (typeof window.showToast === 'function') {
-        window.showToast(`Bienvenue ! Vous avez reçu ${cfg.ptsFilleul} points de bienvenue.`, '🎁');
-      }
-    } catch (e) {
-      console.warn('[Referral] Erreur:', e);
+      console.warn('[Referral] Backend sync error:', e?.message || e);
     }
   }
 

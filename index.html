@@ -3255,6 +3255,7 @@ footer.xmas-footer-active{border-top-color:rgba(201,168,76,.32)}
       <div class="admin-nav-group">Espace Client & Concours</div>
       <div class="admin-nav-item" data-section="account-admin" onclick="adminNav(this)"><span class="icon">👤</span> Mon Compte & Clients</div>
       <div class="admin-nav-item" data-section="concours-admin" onclick="adminNav(this)"><span class="icon">🏆</span> Jeu Concours</div>
+      <div class="admin-nav-item" data-section="sync-admin" onclick="adminNav(this)"><span class="icon">🔄</span> Synchronisation DB</div>
       <div class="admin-nav-item" data-section="settings" onclick="adminNav(this)"><span class="icon">⚙️</span> Paramètres</div>
     </div>
     <div class="admin-content">
@@ -4917,6 +4918,12 @@ Action: Immediate restocking required.</textarea></div>
             <iframe id="xmas-preview-frame" title="Aperçu brouillon Noël" style="width:100%;height:100%;border:none;background:#0A0A0A;transition:width .25s ease"></iframe>
           </div>
         </div>
+      </div>
+
+      <!-- SYNC ADMIN SECTION -->
+      <div class="admin-section" id="admin-sync-admin">
+        <div class="admin-section-title">Synchronisation Dual-DB &amp; Outbox</div>
+        <div id="sync-admin-dashboard"></div>
       </div>
 
       <!-- SETTINGS -->
@@ -6634,49 +6641,62 @@ function handleKeyUpdate(key, value, source = 'firebase') {
 }
 
 async function syncPush() {
-  if (!initFirebase()) return;
+  if (!window.__emilAdminToken) {
+    setSyncStatus('disabled');
+    return false;
+  }
   if (!isInitialPullComplete) {
-    console.warn('[Sync] Push bloqué : Récupération initiale non terminée.');
-    return;
+    console.warn('[Sync] Push différé : récupération initiale non terminée.');
+    return false;
   }
   setSyncStatus('syncing');
-  // Push each shared key individually to its own node
-  const pushPromises = SHARED_KEYS.map(async (key) => {
-    let val;
+  const updates = {};
+  SHARED_KEYS.forEach((key) => {
+    if (key === 'products') return; // Produits synchronisés individuellement via /api/admin/products
     if (key === 'ft_') {
-      val = {};
+      const ftVal = {};
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && k.startsWith(PREFIX + 'ft_')) {
           const ftKey = k.slice(PREFIX.length);
-          try { val[ftKey] = JSON.parse(localStorage.getItem(k)); } catch(e) {}
+          try { ftVal[ftKey] = JSON.parse(localStorage.getItem(k)); } catch (_) {}
         }
       }
+      updates.ft_ = ftVal;
+    } else if (key === 'categories') {
+      updates.categories = categories;
+    } else if (key === 'orders') {
+      updates.orders = orders;
+    } else if (key === 'settings') {
+      updates.settings = settings;
+    } else if (key === 'reviews') {
+      updates.reviews = reviews;
     } else {
-      // Priority: use memory variable if available, else cache
-      if (key === 'products') {
-        // On évite d'envoyer tout le catalogue via syncPush global pour prévenir l'erreur "Write too large"
-        // Les produits sont déjà synchronisés individuellement lors de leur sauvegarde.
-        return Promise.resolve();
-      }
-      else if (key === 'categories') val = categories;
-      else if (key === 'orders') val = orders;
-      else if (key === 'settings') val = settings;
-      else if (key === 'reviews') val = reviews;
-      else val = cacheGet(key, undefined);
-    }
-    
-    if (val !== undefined) {
-      return firebaseDb.ref('storedData/' + key).set(val);
+      const val = cacheGet(key, undefined);
+      if (val !== undefined) updates[key] = val;
     }
   });
 
   try {
-    await Promise.all(pushPromises);
+    const res = await fetch(emilApiUrl('/api/store'), {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ value: updates })
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload?.error || `Sync serveur HTTP ${res.status}`);
+    }
     setSyncStatus('ok');
-  } catch(e) {
-    console.warn('[Sync] Push failed:', e.message);
+    return true;
+  } catch (e) {
+    console.warn('[Sync] Backend push failed:', e?.message || e);
     setSyncStatus('offline');
+    return false;
   }
 }
 
@@ -6684,54 +6704,67 @@ async function syncPush() {
 let isFirstRenderDone = false;
 
 async function syncPull(silent) {
-  if (!initFirebase()) return;
   if (!silent) setSyncStatus('syncing');
-  
   try {
-    // 1. CHARGEMENT ULTRA-PRIORITAIRE (Produits & Catégories uniquement)
-    // On lance deux requêtes parallèles ciblées pour aller plus vite que de charger tout l'objet
-    const [snapProd, snapCats] = await Promise.all([
-      firebaseDb.ref("storedData/products").once("value"),
-      firebaseDb.ref("storedData/categories").once("value")
-    ]);
-
-    const valProd = snapProd.val();
-    const valCats = snapCats.val();
-
-    if (valProd) {
-      products = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
-    }
-    if (valCats) {
-      categories = typeof hydrateCategoryDefaults === 'function'
-        ? hydrateCategoryDefaults(valCats)
-        : Object.values(valCats).filter(c => c !== null && typeof c === 'object' && c.id);
-    }
-
-    // RENDU IMMÉDIAT : Dès que les produits ou catégories sont là, on affiche et on coupe le splash
-    if (products.length > 0 || categories.length > 0) {
-      if (typeof renderAll === "function") renderAll();
-      if (typeof filterProducts === "function" && currentPage === 'shop') filterProducts();
-    }
-
-    // 2. CHARGEMENT ASYNCHRONE DU RESTE (Avis, Commandes, Réglages, etc.)
-    // On fait ça en tâche de fond pour ne pas bloquer l'utilisateur
-    setTimeout(async () => {
-      try {
-        const snapshot = await firebaseDb.ref("storedData").once("value");
-        const val = snapshot.val();
-        if (val) {
-          SHARED_KEYS.forEach(key => {
-            if (val[key] !== undefined && key !== 'products' && key !== 'categories' && key !== 'ft_') {
-              handleKeyUpdate(key, val[key]);
-            }
-          });
-          if (typeof saveLocal === "function") saveLocal();
-          setSyncStatus('ok');
-        }
+    // 1. Lecture backend unifié (/api/store) en priorité, puis lecture seule Firebase fallback
+    let pulledFromBackend = false;
+    try {
+      const headers = { Accept: 'application/json' };
+      if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
+      const storeRes = await fetch(emilApiUrl('/api/store'), { headers, cache: 'no-store' });
+      const storeJson = await storeRes.json().catch(() => null);
+      if (storeRes.ok && storeJson && storeJson.ok && storeJson.data && typeof storeJson.data === 'object') {
+        const val = storeJson.data;
+        SHARED_KEYS.forEach(key => {
+          if (val[key] !== undefined && key !== 'ft_') {
+            handleKeyUpdate(key, val[key], 'backend');
+          }
+        });
+        if (typeof saveLocal === 'function') saveLocal();
         isInitialPullComplete = true;
-      } catch (e) { console.warn('[Sync] Background load failed', e); }
-    }, 100);
+        pulledFromBackend = true;
+        setSyncStatus('ok');
+      }
+    } catch (_) {}
 
+    if (initFirebase() && firebaseDb) {
+      const [snapProd, snapCats] = await Promise.all([
+        firebaseDb.ref("storedData/products").once("value"),
+        firebaseDb.ref("storedData/categories").once("value")
+      ]);
+      const valProd = snapProd.val();
+      const valCats = snapCats.val();
+      if (valProd && (!Array.isArray(products) || !products.length)) {
+        products = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
+      }
+      if (valCats) {
+        categories = typeof hydrateCategoryDefaults === 'function'
+          ? hydrateCategoryDefaults(valCats)
+          : Object.values(valCats).filter(c => c !== null && typeof c === 'object' && c.id);
+      }
+      if (products.length > 0 || categories.length > 0) {
+        if (typeof renderAll === "function") renderAll();
+        if (typeof filterProducts === "function" && currentPage === 'shop') filterProducts();
+      }
+      if (!pulledFromBackend) {
+        setTimeout(async () => {
+          try {
+            const snapshot = await firebaseDb.ref("storedData").once("value");
+            const val = snapshot.val();
+            if (val) {
+              SHARED_KEYS.forEach(key => {
+                if (val[key] !== undefined && key !== 'products' && key !== 'categories' && key !== 'ft_') {
+                  handleKeyUpdate(key, val[key], 'firebase');
+                }
+              });
+              if (typeof saveLocal === "function") saveLocal();
+              setSyncStatus('ok');
+            }
+            isInitialPullComplete = true;
+          } catch (e) { console.warn('[Sync] Background read failed', e); }
+        }, 100);
+      }
+    }
   } catch (e) {
     console.warn("[Sync] Priority pull failed:", e.message);
     setSyncStatus('offline');
@@ -6763,35 +6796,236 @@ function setSyncStatus(state) {
 
 function startAutoSync() { initFirebase(); }
 
+window.emilAdminSyncApi = async function(path, opts = {}) {
+  if (!window.__emilAdminToken) {
+    throw new Error('Session administrateur requise.');
+  }
+  const res = await fetch(emilApiUrl(path), {
+    method: opts.method || 'GET',
+    headers: {
+      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + window.__emilAdminToken
+    },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    cache: 'no-store'
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload?.error || `Erreur serveur HTTP ${res.status}`);
+  }
+  return payload;
+};
+
+window.retryAdminSyncOutbox = async function(opId) {
+  try {
+    const res = opId
+      ? await window.emilAdminSyncApi('/api/admin/sync/retry/' + encodeURIComponent(opId), { method: 'POST' })
+      : await window.emilAdminSyncApi('/api/admin/sync/retry', { method: 'POST', body: { includeDeadLetter: true } });
+    const succeededCount = Array.isArray(res.results) ? res.results.filter(r => r && r.status === 'completed').length : 0;
+    const remainingCount = Number(res.summary?.outbox?.pending || 0) + Number(res.summary?.outbox?.deadLetter || 0);
+    showToast(`Outbox traitée : ${succeededCount} réussie(s), ${remainingCount} restante(s).`, '🔄');
+    await loadAdminSyncDashboard();
+  } catch (err) {
+    showToast(err?.message || 'Relance outbox impossible.', '❌');
+  }
+};
+
+window.resolveAdminSyncConflict = async function(conflictId, strategy) {
+  try {
+    await window.emilAdminSyncApi('/api/admin/sync/conflicts/' + encodeURIComponent(conflictId) + '/resolve', {
+      method: 'POST',
+      body: { strategy }
+    });
+    showToast('Conflit résolu (' + strategy + ').', '✅');
+    await loadAdminSyncDashboard();
+  } catch (err) {
+    showToast(err?.message || 'Résolution conflit impossible.', '❌');
+  }
+};
+
+window.restoreAdminSyncTombstone = async function(collectionName, recordId) {
+  try {
+    await window.emilAdminSyncApi('/api/admin/sync/restore/' + encodeURIComponent(collectionName) + '/' + encodeURIComponent(recordId), {
+      method: 'POST'
+    });
+    showToast('Élément restauré dans les deux bases.', '♻️');
+    await loadAdminSyncDashboard();
+    if (collectionName === 'products' && typeof window.loadCombinedCatalogue === 'function') {
+      await window.loadCombinedCatalogue();
+    }
+  } catch (err) {
+    showToast(err?.message || 'Restauration impossible.', '❌');
+  }
+};
+
+window.runAdminDryAudit = async function(kind) {
+  const outEl = document.getElementById('sync-audit-output');
+  if (outEl) outEl.innerHTML = '<div style="font-size:12px;color:var(--gold)">Analyse en cours...</div>';
+  try {
+    if (kind === 'reconcile') {
+      const data = await window.emilAdminSyncApi('/api/admin/reconcile/products', { method: 'POST', body: { apply: false } });
+      const fb = data.firebaseSummary || {};
+      const xdb = data.crossDb || {};
+      const totalUnique = Number(fb.uniqueProductIds || 0) + Number(xdb.onlyInSupabaseCount || 0);
+      if (outEl) {
+        outEl.innerHTML = `<div style="font-size:12px;line-height:1.7;color:var(--cream)">
+          <strong>Audit Catalogue (Dry-Run)</strong> :
+          Firebase slots: <b>${Number(fb.rawArrayLength || 0)}</b> (${Number(fb.nonNullCount || 0)} non-nuls, ${Number(fb.nullSlotCount || 0)} null) ·
+          Uniques FB: <b>${Number(fb.uniqueProductIds || 0)}</b> ·
+          Supabase: <b>${Number(xdb.supabaseRowCount || 0)}</b> ·
+          Total unifié: <b>${totalUnique}</b> ·
+          Doublons FB: <b>${Number(fb.duplicateGroupCount || 0)}</b> ·
+          Conflits matériels: <b>${Number(fb.materialConflictCount || 0)}</b>
+        </div>`;
+      }
+    } else {
+      const data = await window.emilAdminSyncApi('/api/admin/media/audit', { method: 'GET' });
+      const byKind = data.byKind || {};
+      const b64 = data.base64Validation || {};
+      if (outEl) {
+        outEl.innerHTML = `<div style="font-size:12px;line-height:1.7;color:var(--cream)">
+          <strong>Audit Médias</strong> :
+          Références totales: <b>${Number(data.totalReferences || 0)}</b> ·
+          Base64 valides: <b>${Number(b64.valid || 0)}</b> ·
+          Base64 invalides: <b>${Number(b64.invalid || 0)}</b> ·
+          Supabase Storage: <b>${Number(byKind.supabaseStorage || 0)}</b> ·
+          URLs externes: <b>${Number(byKind.externalUrl || 0)}</b>
+        </div>`;
+      }
+    }
+  } catch (err) {
+    if (outEl) outEl.innerHTML = `<div style="font-size:12px;color:var(--danger)">${escapeHtml(err?.message || 'Audit impossible.')}</div>`;
+  }
+};
+
+async function loadAdminSyncDashboard() {
+  const dash = document.getElementById('sync-admin-dashboard');
+  const quick = document.getElementById('sync-admin-panel');
+  if (!window.__emilAdminToken) {
+    if (dash) dash.innerHTML = '<div style="color:var(--muted);font-size:12px">Connectez-vous en tant qu’administrateur pour consulter le statut de synchronisation.</div>';
+    return;
+  }
+  try {
+    const [healthRes, statusPayload, outboxPayload, conflictsPayload, tombstonesPayload] = await Promise.all([
+      fetch(emilApiUrl('/health'), { cache: 'no-store' }).then(r => r.json()).catch(() => null),
+      window.emilAdminSyncApi('/api/admin/sync/status'),
+      window.emilAdminSyncApi('/api/admin/sync/outbox?status=all'),
+      window.emilAdminSyncApi('/api/admin/sync/conflicts?status=open'),
+      window.emilAdminSyncApi('/api/admin/sync/tombstones?active=true')
+    ]);
+
+    const summary = statusPayload.summary || {};
+    const outboxStats = summary.outbox || {};
+    const supaHealth = healthRes?.supabase || {};
+    const fbHealth = healthRes?.firebaseAdmin || {};
+    const outboxItems = Array.isArray(outboxPayload.items) ? outboxPayload.items : [];
+    const openConflicts = Array.isArray(conflictsPayload.conflicts) ? conflictsPayload.conflicts : [];
+    const tombstones = Array.isArray(tombstonesPayload.tombstones) ? tombstonesPayload.tombstones : [];
+    const pendingCount = Number(outboxStats.pending || 0) + Number(outboxStats.processing || 0);
+    const deadLetterCount = Number(outboxStats.deadLetter || 0);
+
+    const badge = (ok, label) => `<span style="display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:${ok ? 'rgba(46,204,113,.14)' : 'rgba(231,76,60,.16)'};color:${ok ? '#2ecc71' : '#e74c3c'};border:1px solid ${ok ? 'rgba(46,204,113,.35)' : 'rgba(231,76,60,.35)'}">${escapeHtml(label)}</span>`;
+
+    if (quick) {
+      quick.innerHTML = `
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.18);border-radius:10px;padding:18px;margin-bottom:20px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+            <div style="font-family:var(--font-display);font-size:18px;color:var(--gold)">🔄 Synchronisation Dual-DB &amp; Outbox</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${badge(Boolean(supaHealth.reachable), supaHealth.reachable ? 'Supabase OK' : (supaHealth.configured ? 'Supabase Dégradé' : 'Supabase Non Configuré'))}
+              ${badge(Boolean(fbHealth.reachable), fbHealth.reachable ? 'Firebase OK' : (fbHealth.configured ? 'Firebase Dégradé' : 'Firebase Non Configuré'))}
+            </div>
+          </div>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.6">
+            En attente : <b>${pendingCount}</b> · Échecs définitifs (dead-letter) : <b>${deadLetterCount}</b> · Conflits ouverts : <b>${openConflicts.length}</b> · Suppressions protégées : <b>${tombstones.length}</b>
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <button class="admin-btn admin-btn-ghost" onclick="loadAdminSyncDashboard()">↻ Actualiser</button>
+            <button class="admin-btn admin-btn-ghost" onclick="retryAdminSyncOutbox()">⚡ Relancer Outbox</button>
+            <button class="admin-btn" onclick="adminNav(document.querySelector('.admin-nav-item[data-section=\\'sync-admin\\']'))">Ouvrir le moniteur complet →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (dash) {
+      dash.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:22px">
+          <div class="stat-card"><div class="stat-label">Supabase PostgreSQL</div><div class="stat-value" style="font-size:18px">${supaHealth.reachable ? 'Connecté' : (supaHealth.configured ? 'Erreur' : 'Off')}</div><div class="stat-sub">${escapeHtml(supaHealth.error || 'Opérationnel')}</div></div>
+          <div class="stat-card"><div class="stat-label">Firebase RTDB</div><div class="stat-value" style="font-size:18px">${fbHealth.reachable ? 'Connecté' : (fbHealth.configured ? 'Erreur' : 'Off')}</div><div class="stat-sub">${escapeHtml(fbHealth.error || 'Opérationnel')}</div></div>
+          <div class="stat-card"><div class="stat-label">Outbox en attente</div><div class="stat-value" style="color:${pendingCount ? '#E67E22' : 'var(--gold)'}">${pendingCount}</div><div class="stat-sub">Dead-letter : ${deadLetterCount}</div></div>
+          <div class="stat-card"><div class="stat-label">Conflits / Tombstones</div><div class="stat-value" style="color:${openConflicts.length ? 'var(--danger)' : 'var(--gold)'}">${openConflicts.length} / ${tombstones.length}</div><div class="stat-sub">Dernier sync : ${escapeHtml(summary.lastSuccessfulSyncAt ? new Date(summary.lastSuccessfulSyncAt).toLocaleString('fr-FR') : '—')}</div></div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.18);border-radius:10px;padding:18px;margin-bottom:20px">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <button class="admin-btn" onclick="loadAdminSyncDashboard()">↻ Actualiser le statut</button>
+            <button class="admin-btn admin-btn-ghost" onclick="retryAdminSyncOutbox()">⚡ Relancer toute l'Outbox</button>
+            <button class="admin-btn admin-btn-ghost" onclick="runAdminDryAudit('reconcile')">🔍 Auditer Catalogue (Dry-Run)</button>
+            <button class="admin-btn admin-btn-ghost" onclick="runAdminDryAudit('media')">🖼️ Auditer Médias</button>
+          </div>
+          <div id="sync-audit-output" style="margin-top:12px"></div>
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:10px;padding:18px;margin-bottom:20px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">📤 File Outbox (${outboxItems.length})</div>
+          ${outboxItems.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Collection / ID</th><th>Cible</th><th>Statut</th><th>Tentatives</th><th>Erreur</th><th>Action</th></tr></thead><tbody>${outboxItems.slice(0, 25).map(item => `<tr><td><b>${escapeHtml(item.collectionName)}</b><br><span style="font-size:11px;color:var(--muted)">${escapeHtml(item.recordId)}</span></td><td>${escapeHtml(item.targetSystem)}</td><td>${escapeHtml(item.status)}</td><td>${Number(item.attemptCount || 0)}/${Number(item.maxAttempts || 8)}</td><td style="font-size:11px;color:var(--muted)">${escapeHtml(item.lastError || '—')}</td><td>${item.status !== 'completed' ? `<button class="admin-btn admin-btn-sm" onclick="retryAdminSyncOutbox('${escapeHtml(item.operationId)}')">Relancer</button>` : '✅'}</td></tr>`).join('')}</tbody></table></div>` : '<div style="font-size:12px;color:var(--muted)">Aucune opération en attente dans l’outbox.</div>'}
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:10px;padding:18px;margin-bottom:20px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">⚠️ Conflits de version (${openConflicts.length})</div>
+          ${openConflicts.length ? openConflicts.map(c => `<div class="review-admin-card" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><strong>${escapeHtml(c.collectionName)} · ${escapeHtml(c.recordId)}</strong><div style="font-size:11px;color:var(--muted)">Source : ${escapeHtml(c.sourceSystem)} (v${Number(c.sourceVersion || 0)}) vs Cible (v${Number(c.targetVersion || 0)})</div></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="admin-btn admin-btn-sm" onclick="resolveAdminSyncConflict('${escapeHtml(c.id)}','keep_source')">Garder Source</button><button class="admin-btn admin-btn-sm admin-btn-ghost" onclick="resolveAdminSyncConflict('${escapeHtml(c.id)}','keep_target')">Garder Cible</button><button class="admin-btn admin-btn-sm admin-btn-danger" onclick="resolveAdminSyncConflict('${escapeHtml(c.id)}','dismiss')">Ignorer</button></div></div></div>`).join('') : '<div style="font-size:12px;color:var(--muted)">Aucun conflit ouvert.</div>'}
+        </div>
+
+        <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:10px;padding:18px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">🪦 Tombstones / Suppressions protégées (${tombstones.length})</div>
+          ${tombstones.length ? tombstones.slice(0, 20).map(t => `<div class="review-admin-card" style="margin-bottom:8px;display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><div><strong>${escapeHtml(t.collectionName)} · ${escapeHtml(t.recordId)}</strong><div style="font-size:11px;color:var(--muted)">Supprimé le ${escapeHtml(t.deletedAt ? new Date(t.deletedAt).toLocaleString('fr-FR') : '—')} par ${escapeHtml(t.deletedBy || 'admin')}</div></div><button class="admin-btn admin-btn-sm" onclick="restoreAdminSyncTombstone('${escapeHtml(t.collectionName)}','${escapeHtml(t.recordId)}')">♻️ Restaurer</button></div>`).join('') : '<div style="font-size:12px;color:var(--muted)">Aucune suppression active dans les tombstones.</div>'}
+        </div>
+      `;
+    }
+    setSyncStatus(supaHealth.reachable || fbHealth.reachable ? 'ok' : 'offline');
+  } catch (err) {
+    if (dash) dash.innerHTML = `<div style="color:var(--danger);font-size:12px">${escapeHtml(err?.message || 'Impossible de charger le moniteur de synchronisation.')}</div>`;
+  }
+}
+window.loadAdminSyncDashboard = loadAdminSyncDashboard;
+
 function renderSyncAdmin() {
-  const el = document.getElementById('sync-admin-panel'); if (!el) return;
-  el.innerHTML = `
-    <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:10px;padding:20px;margin-bottom:20px">
-      <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:6px">🌐 Synchronisation Fragmentée</div>
-      <p style="font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.6">
-        Les données sont désormais <strong>fragmentées par catégories</strong> pour éviter les limites de taille Firebase.<br>
-        Chaque modification est synchronisée instantanément.
-      </p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <button class="admin-btn admin-btn-ghost" onclick="syncPull(false)">⬇ Rafraîchir</button>
-        <button class="admin-btn admin-btn-ghost" onclick="syncPush()">⬆ Forcer Envoi Global</button>
+  const el = document.getElementById('sync-admin-panel');
+  if (el && !el.innerHTML.trim()) {
+    el.innerHTML = `
+      <div style="background:var(--dark-2);border:1px solid rgba(201,168,76,.15);border-radius:10px;padding:20px;margin-bottom:20px">
+        <div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:6px">🔄 Synchronisation Dual-DB &amp; Outbox</div>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.6">
+          Toutes les écritures passent par le backend unifié (Supabase PostgreSQL + Firebase RTDB) avec file d'attente de reprise automatique.
+        </p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="admin-btn admin-btn-ghost" onclick="syncPull(false)">⬇ Rafraîchir</button>
+          <button class="admin-btn admin-btn-ghost" onclick="loadAdminSyncDashboard()">🔄 Statut Dual-DB</button>
+        </div>
+        <div style="margin-top:14px;padding:12px;background:var(--dark-3);border-radius:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <span id="sync-status-dot" style="width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0"></span>
+          <span id="sync-status-txt" style="font-size:12px;color:var(--muted)">Connecté</span>
+          <span style="font-size:11px;color:var(--muted);margin-left:auto">Dernier sync: <span id="sync-last-time">—</span></span>
+        </div>
       </div>
-      <div style="margin-top:14px;padding:12px;background:var(--dark-3);border-radius:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <span id="sync-status-dot" style="width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0"></span>
-        <span id="sync-status-txt" style="font-size:12px;color:var(--muted)">Connecté</span>
-        <span style="font-size:11px;color:var(--muted);margin-left:auto">Dernier sync: <span id="sync-last-time">—</span></span>
-      </div>
-    </div>
-  `;
-  setSyncStatus('ok');
+    `;
+  }
+  loadAdminSyncDashboard().catch(() => {});
 }
 
-function saveSyncConfig() { showToast('Configuration fixe (Hardcoded)'); }
-function toggleSync(enabled) { showToast('Sync toujours active'); }
-async function testSyncConnection() { 
+function saveSyncConfig() { showToast('Configuration gérée côté serveur'); }
+function toggleSync(enabled) { showToast('Sync gérée par le backend'); }
+async function testSyncConnection() {
   showToast('Test de connexion...', '🔌');
-  const ok = await initFirebase();
-  showToast(ok ? 'Firebase Connecté !' : 'Erreur Firebase');
+  try {
+    const res = await fetch(emilApiUrl('/health'), { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    showToast(data?.ok ? 'Backend Dual-DB connecté !' : 'Connexion dégradée');
+  } catch (_) {
+    showToast('Serveur indisponible');
+  }
 }
 
 const DB = {
@@ -8863,6 +9097,7 @@ function adminNav(el) {
   if (section === 'christmas-manager' && typeof loadChristmasAdminSection === 'function') setTimeout(() => loadChristmasAdminSection(!window.__emilChristmasAdminState?.dirtyLocal), 0);
   if (section === 'account-admin' && typeof loadAdminAccountSection === 'function') setTimeout(loadAdminAccountSection, 0);
   if (section === 'concours-admin' && typeof loadAdminConcoursSection === 'function') setTimeout(loadAdminConcoursSection, 0);
+  if ((section === 'sync-admin' || section === 'settings') && typeof loadAdminSyncDashboard === 'function') setTimeout(loadAdminSyncDashboard, 0);
   // Close sidebar on mobile after nav
   if (window.innerWidth <= 900) closeSidebar();
 }
@@ -9110,43 +9345,26 @@ window.resolveFirebaseProductKey = async function(id, preferredFallbackIdx) {
 };
 
 async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions = {}) {
-  if (window.__emilAdminToken) {
-    const res = await fetch(emilApiUrl('/api/admin/products'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      },
-      body: JSON.stringify({
-        product: productToSave,
-        removedImageUrls: Array.isArray(syncOptions.removedImageUrls) ? syncOptions.removedImageUrls : []
-      })
-    });
-    const payload = await res.json().catch(() => ({}));
-    if (res.ok && payload.ok) {
-      return payload;
-    }
-    if (res.status !== 503 || payload?.reason !== 'not_configured') {
-      throw new Error(payload?.error || 'Échec de synchronisation produit (' + res.status + ').');
-    }
+  if (!window.__emilAdminToken) {
+    throw new Error('Session administrateur requise pour enregistrer un produit.');
   }
-
-  if (productToSave.source === 'firebase' && typeof firebaseDb !== 'undefined' && firebaseDb) {
-    const realKey = await window.resolveFirebaseProductKey(productToSave.id, fallbackIdx);
-    await firebaseDb.ref('storedData/products/' + realKey).set(productToSave);
-    return { ok: true, savedToFirebase: true };
+  const res = await fetch(emilApiUrl('/api/admin/products'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + window.__emilAdminToken
+    },
+    body: JSON.stringify({
+      product: productToSave,
+      removedImageUrls: Array.isArray(syncOptions.removedImageUrls) ? syncOptions.removedImageUrls : []
+    })
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (res.ok && payload.ok) {
+    return payload;
   }
-  if (window.supabaseClient && window.saveProductToSupabase) {
-    await window.saveProductToSupabase(productToSave);
-    return { ok: true, savedToSupabase: true };
-  }
-  if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-    const realKey = await window.resolveFirebaseProductKey(productToSave.id, fallbackIdx);
-    await firebaseDb.ref('storedData/products/' + realKey).set(productToSave);
-    return { ok: true, savedToFirebase: true };
-  }
-  throw new Error('Aucun backend disponible.');
+  throw new Error(payload?.error || 'Échec de synchronisation produit (' + res.status + ').');
 }
 
 async function saveProduct() {
@@ -9191,10 +9409,10 @@ async function saveProduct() {
     }
   };
 
-  if (!window.__emilAdminToken && !window.supabaseClient && (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb)) {
-    const error = new Error('Aucun backend disponible.');
-    console.error('[saveProduct] Backend indisponible :', error);
-    showToast('Échec : aucun backend disponible pour enregistrer le produit.', '❌');
+  if (!window.__emilAdminToken) {
+    const error = new Error('Session administrateur requise.');
+    console.error('[saveProduct] Session admin absente :', error);
+    showToast('Session administrateur requise pour enregistrer le produit.', '❌');
     return false;
   }
 
@@ -9307,37 +9525,21 @@ function editProduct(id) {
 
 async function deleteProduct(id) {
   if (!id || !confirm('Supprimer ce produit ?')) return false;
+  if (!window.__emilAdminToken) {
+    showToast('Session administrateur requise.', '⚠️');
+    return false;
+  }
   try {
-    let deletedViaBackend = false;
-    if (window.__emilAdminToken) {
-      const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id)), {
-        method: 'DELETE',
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer ' + window.__emilAdminToken
-        }
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (res.ok && payload.ok) {
-        deletedViaBackend = true;
-      } else if (res.status !== 503 || payload?.reason !== 'not_configured') {
-        throw new Error(payload?.error || 'Suppression refusée (' + res.status + ').');
+    const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id)), {
+      method: 'DELETE',
+      headers: {
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
       }
-    }
-
-    if (!deletedViaBackend) {
-      // Fallback si backend non configuré en mode local uniquement
-      if (window.supabaseClient && window.deleteProductFromSupabase) {
-        await window.deleteProductFromSupabase(id);
-      } else if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-        const snapshot = await firebaseDb.ref('storedData/products').once('value');
-        const stored = snapshot.val() || {};
-        const keys = Object.keys(stored).filter(key => stored[key] && String(stored[key].id) === String(id));
-        if (!keys.length) throw new Error('Produit introuvable dans Firebase : ' + id);
-        await Promise.all(keys.map(key => firebaseDb.ref('storedData/products/' + key).remove()));
-      } else {
-        throw new Error('Aucun backend disponible.');
-      }
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload?.error || 'Suppression refusée (' + res.status + ').');
     }
     if (window.__emilLocalProductMutations) window.__emilLocalProductMutations.delete(String(id));
     window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
@@ -10325,33 +10527,24 @@ function loadAdminColors() {
 }
 
 async function persistAdminStoreKey(key, value) {
-  let serverOk = false;
-  let firebaseOk = false;
-  if (window.__emilAdminToken) {
-    const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      },
-      body: JSON.stringify({ value })
-    });
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok || !payload.ok) {
-      throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
-    }
-    serverOk = true;
+  if (!window.__emilAdminToken) {
+    throw new Error('Session administrateur requise pour enregistrer.');
   }
-  if (typeof initFirebase === 'function' && initFirebase() && typeof firebaseDb !== 'undefined' && firebaseDb) {
-    await firebaseDb.ref('storedData/' + key).set(value);
-    firebaseOk = true;
-  }
-  if (!serverOk && !firebaseOk) {
-    throw new Error('Session administrateur ou base distante indisponible.');
+  const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + window.__emilAdminToken
+    },
+    body: JSON.stringify({ value })
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || !payload.ok) {
+    throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
   }
   cacheSet(key, value);
-  return serverOk || firebaseOk;
+  return true;
 }
 
 async function persistFeatureTogglesMap() {
@@ -10545,8 +10738,8 @@ let reviews = DB.get('reviews', DEFAULT_REVIEWS);
 let currentReviewStars = 5;
 
 async function writeSharedData(updates) {
-  if (typeof firebase === 'undefined' || !initFirebase() || !firebaseDb) {
-    throw new Error('Firebase Realtime Database indisponible.');
+  if (!window.__emilAdminToken) {
+    throw new Error('Session administrateur requise pour écrire les données partagées.');
   }
 
   const entries = Object.entries(updates || {});
@@ -10555,22 +10748,43 @@ async function writeSharedData(updates) {
   const storedUpdates = Object.fromEntries(
     entries.filter(([key]) => key !== 'reviews' && key !== 'pendingReviews')
   );
-  const writes = [];
   let nextRootReviews = null;
 
-  // Avis approuvés et avis en attente vivent ensemble dans reviews à la racine.
   if (reviewUpdate || pendingUpdate) {
     const approvedRows = reviewRows(reviewUpdate ? updates.reviews : reviews);
     const pendingRows = reviewRows(pendingUpdate ? updates.pendingReviews : pendingReviews);
     const byId = new Map();
     [...approvedRows, ...pendingRows].forEach(review => byId.set(String(review.id), review));
     nextRootReviews = [...byId.values()];
-    writes.push(firebaseDb.ref('storedData/reviews').set(nextRootReviews));
+    const revRes = await fetch(emilApiUrl('/api/admin/reviews'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ reviews: nextRootReviews })
+    });
+    const revPayload = await revRes.json().catch(() => ({}));
+    if (!revRes.ok || !revPayload.ok) {
+      throw new Error(revPayload?.error || 'Synchronisation avis refusée (' + revRes.status + ').');
+    }
   }
   if (Object.keys(storedUpdates).length) {
-    writes.push(firebaseDb.ref('storedData').update(storedUpdates));
+    const storeRes = await fetch(emilApiUrl('/api/store'), {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ value: storedUpdates })
+    });
+    const storePayload = await storeRes.json().catch(() => ({}));
+    if (!storeRes.ok || !storePayload.ok) {
+      throw new Error(storePayload?.error || 'Échec synchronisation serveur (' + storeRes.status + ').');
+    }
   }
-  await Promise.all(writes);
 
   entries.forEach(([key, value]) => cacheSet(key, value));
   if (nextRootReviews) cacheSet('reviews', nextRootReviews);
@@ -10786,23 +11000,19 @@ function editReview(id) {
 
 async function deleteReview(id) {
   if (!confirm('Supprimer cet avis ?')) return false;
+  if (!window.__emilAdminToken) {
+    showToast('Session administrateur requise.', '⚠️');
+    return false;
+  }
   const previous = [...reviews];
   const nextReviews = reviews.filter(r=>String(r.id)!==String(id));
   try {
-    let deletedRemote = false;
-    if (window.__emilAdminToken) {
-      const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
-        method: 'DELETE',
-        headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
-      deletedRemote = true;
-    }
-    if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-      try { await writeSharedData({ reviews: nextReviews }); deletedRemote = true; } catch (_) {}
-    }
-    if (!deletedRemote) throw new Error('Aucun backend disponible.');
+    const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
+      method: 'DELETE',
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
     reviews = nextReviews;
     cacheSet('reviews', nextReviews);
   } catch (error) {
@@ -11147,9 +11357,6 @@ async function uploadLookbookVideo() {
       date: new Date().toISOString()
     };
     const nextLookbook = [...lookbook, entry];
-    if (window.saveLookbookToSupabase && window.supabaseClient) {
-      await window.saveLookbookToSupabase(entry).catch(() => {});
-    }
     await persistAdminStoreKey('lookbook', nextLookbook);
     lookbook = nextLookbook;
     cacheSet('lookbook', lookbook);
@@ -11177,21 +11384,12 @@ async function deleteLookbookVideo(id) {
   if (!confirm('Supprimer cette vidéo du Lookbook ?')) return false;
   const idx = lookbook.findIndex(v => v.id === id);
   if (idx === -1) return false;
-  const entry = lookbook[idx];
   const nextLookbook = lookbook.filter(v => v.id !== id);
 
   try {
-    if (window.deleteLookbookFromSupabase && window.supabaseClient) {
-      await window.deleteLookbookFromSupabase(id).catch(() => {});
-    }
     await persistAdminStoreKey('lookbook', nextLookbook);
     lookbook = nextLookbook;
     cacheSet('lookbook', lookbook);
-    if (firebaseStorage && entry?.storagePath) {
-      await firebaseStorage.ref().child(entry.storagePath).delete().catch(error => {
-        console.warn('[Storage] Métadonnée supprimée mais fichier vidéo non supprimé :', error);
-      });
-    }
   } catch (error) {
     console.error('[Lookbook] Échec de suppression :', error);
     showToast(error?.message || 'Vidéo non supprimée : erreur de synchronisation.', '❌');
@@ -12041,14 +12239,6 @@ async function consumePromoCode(code) {
       return payload;
     }
   } catch (_) {}
-  if (typeof initFirebase==='function' && initFirebase() && firebaseDb) {
-    try {
-      const ref=firebaseDb.ref('storedData/promoCodes'); let result={ok:false,discount:0};
-      await ref.transaction(current => { const list=Array.isArray(current)?current:(current?Object.values(current):[]); const i=list.findIndex(c=>normalizePromoCode(c.code)===n); if(i<0||list[i].used){result={ok:false,discount:0};return current;} list[i]={...list[i],used:true,usedAt:new Date().toISOString()}; result={ok:true,discount:10}; return list; });
-      if(result.ok){ promoCodes=promoCodes.map(c=>normalizePromoCode(c.code)===n?{...c,used:true,usedAt:new Date().toISOString()}:c); cacheSet('promoCodes',promoCodes); return result; }
-      return result;
-    } catch(e) { console.warn('[Promo] Transaction Firebase indisponible.',e); }
-  }
   return {ok:false,discount:0};
 }
 
@@ -14039,37 +14229,21 @@ async function adjustProductStock(id) {
     productIndex === idx ? nextProduct : product
   );
   try {
-    let updatedRemote = false;
-    if (window.__emilAdminToken) {
-      const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id) + '/stock'), {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: 'Bearer ' + window.__emilAdminToken
-        },
-        body: JSON.stringify({ stock: val })
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (res.ok && payload.ok) {
-        updatedRemote = true;
-      } else if (res.status !== 503 || payload?.reason !== 'not_configured') {
-        throw new Error(payload?.error || 'Mise à jour stock refusée (' + res.status + ').');
-      }
+    if (!window.__emilAdminToken) {
+      throw new Error('Session administrateur requise pour modifier le stock.');
     }
-    if (!updatedRemote && window.supabaseClient && typeof window.saveProductToSupabase === 'function' && (nextProduct.source === 'supabase' || !(typeof firebase !== 'undefined' && initFirebase() && firebaseDb))) {
-      await window.saveProductToSupabase(nextProduct);
-      updatedRemote = true;
-    }
-    if (!updatedRemote && typeof firebase !== 'undefined' && initFirebase() && firebaseDb && (nextProduct.source !== 'supabase' || !updatedRemote)) {
-      const realKey = typeof window.resolveFirebaseProductKey === 'function'
-        ? await window.resolveFirebaseProductKey(id, idx)
-        : String(idx);
-      await firebaseDb.ref('storedData/products/' + realKey).update({ stock: val });
-      updatedRemote = true;
-    }
-    if (!updatedRemote) {
-      throw new Error('Aucun backend disponible pour enregistrer le stock.');
+    const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id) + '/stock'), {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ stock: val })
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload?.error || 'Mise à jour stock refusée (' + res.status + ').');
     }
     products = nextProducts;
     cacheSet('products', products);
@@ -14197,17 +14371,12 @@ renderCart = function() {
 // These run after init() via DOMContentLoaded or direct call
 
 function installSyncPatches() {
-  // Called after DB and FT are fully initialized
+  // Les écritures locales DB/FT ne doivent jamais pousser silencieusement vers les bases distantes sans action admin explicite.
   if (typeof DB === 'undefined' || typeof FT === 'undefined') return;
-  const _origDBset = DB.set.bind(DB);
-  DB.set = function(k, v) {
-    _origDBset(k, v);
-    if (isSharedKey(k) && SYNC_CONFIG.enabled) syncPush();
-  };
   const _origFTset = FT.set.bind(FT);
   FT.set = function(k, v) {
     _origFTset(k, v);
-    if (SYNC_CONFIG.enabled) syncPush();
+    if (window.__emilAdminToken) syncPush().catch(() => {});
   };
 }
 function initNewFeatures() {
@@ -16898,17 +17067,6 @@ window.addEventListener('load', function() {
     if (!file.type.startsWith('image/') || file.size > 8 * 1024 * 1024) {
       throw new Error('La photo doit être une image de 8 Mo maximum.');
     }
-    if (window.supabaseClient && typeof window.uploadSupabaseMedia === 'function') {
-      try { return await window.uploadSupabaseMedia(file, 'review-images', productId || 'general'); } catch (_) {}
-    }
-    if (typeof firebase !== 'undefined' && firebase.apps.length && typeof firebase.storage === 'function') {
-      try {
-        const storage = firebase.storage(firebase.app());
-        const safeName = file.name.replace(/[^a-z0-9._-]/gi, '-');
-        const snap = await storage.ref().child(`reviews/${productId || 'general'}/${Date.now()}-${safeName}`).put(file, { contentType: file.type, cacheControl: 'public,max-age=31536000' });
-        return await snap.ref.getDownloadURL();
-      } catch (_) {}
-    }
     const compressed = await compress(file);
     const uploadRes = await fetch(emilApiUrl('/api/upload'), {
       method: 'POST',
@@ -17181,7 +17339,6 @@ window.addEventListener('load', () => setTimeout(() => {
       const existingIdx=orders.findIndex(o=>o.id===order.id);
       if(existingIdx>=0)orders[existingIdx]=order; else orders.unshift(order);
       DB.set('orders',orders); lastOrderData=order; window.currentOrder=order;
-      if(typeof writeSharedData==='function'){ writeSharedData({ orders }).catch(()=>{}); }
 
       if(!NOTCHPAY_CONFIG.createPaymentEndpoint){
         if(!NOTCHPAY_CONFIG.publicKey) throw new Error('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey pour ouvrir le paiement client-side.');
@@ -17254,7 +17411,6 @@ window.addEventListener('load', () => setTimeout(() => {
         if(typeof orders!=='undefined') orders=rows;
         window.orders=rows;
         DB.set('orders',rows); window.currentOrder=savedOrder; lastOrderData=savedOrder;
-        if(typeof writeSharedData==='function'){ writeSharedData({ orders: rows }).catch(()=>{}); }
         window.__emilOrderSubmitted=true; window.__emilActiveReservation=null;
         if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
         if(typeof clearEngravings==='function') clearEngravings();
@@ -17335,7 +17491,6 @@ window.addEventListener('load', () => setTimeout(() => {
       const existingIdx=orders.findIndex(o=>o.id===savedOrder.id);
       if(existingIdx>=0)orders[existingIdx]=savedOrder; else orders.unshift(savedOrder);
       DB.set('orders',orders); lastOrderData=savedOrder; window.currentOrder=savedOrder;
-      if(typeof writeSharedData==='function'){ writeSharedData({ orders }).catch(()=>{}); }
       if(typeof awardLoyaltyPoints==='function') awardLoyaltyPoints(phone,total);
 
       const lines=[`Bonjour L'Empreinte d'Emil, je souhaite passer une commande (#${savedOrder.id}) :`,'',`📋 INFORMATIONS CLIENT :`,'',`- Nom : ${name}`,`- Téléphone : ${phone}`,`- Adresse de livraison : ${address}${locationLabel?', '+locationLabel:''}`,'',`🛍️ PRODUITS SÉLECTIONNÉS :`,''];
@@ -17440,7 +17595,7 @@ window.enableSmartPush=enableSmartPush;
   function monitoringMethod(o){ if(o.method==='mtn_momo') return 'MTN Mobile Money'; if(o.method==='orange_money') return 'Orange Money'; if(o.method==='card') return 'Carte bancaire'+(o.cardLast4?' •••• '+String(o.cardLast4).slice(-4):''); return o.method||'—'; }
   function refreshMonitoringTables(){ const rows=monitoringOrders(); const host=q('#emil-admin-details'); if(host){const body=host.querySelector('tbody'); if(body) body.innerHTML=rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id||o.reference)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'En attente')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleString('fr-FR')+'</td></tr>').join('');} }
   window.renderLiveAdminOps=renderLiveAdminOps;
-  window.clearTransactionHistory=function(){ const confirmation=prompt('Tapez EFFACER pour vider le cache local/Firebase d’affichage des transactions (les enregistrements serveur restent conservés) :'); if(String(confirmation||'').trim().toUpperCase()!=='EFFACER') return toast('Action annulée.','ℹ️'); if(typeof orders!=='undefined') orders=[]; window.orders=[]; lastOrderData=null; window.currentOrder=null; DB.set('orders',[]); if(typeof writeSharedData==='function') writeSharedData({ orders: [] }).catch(()=>{}); renderLiveAdminOps(); refreshMonitoringTables(); if(typeof renderAdminOrders==='function') renderAdminOrders(); if(typeof renderAdminDashboard==='function') renderAdminDashboard(); toast('Cache local des transactions vidé.','✅'); };
+  window.clearTransactionHistory=function(){ const confirmation=prompt('Tapez EFFACER pour vider le cache local d’affichage des transactions (les enregistrements serveur restent conservés) :'); if(String(confirmation||'').trim().toUpperCase()!=='EFFACER') return toast('Action annulée.','ℹ️'); if(typeof orders!=='undefined') orders=[]; window.orders=[]; lastOrderData=null; window.currentOrder=null; DB.set('orders',[]); renderLiveAdminOps(); refreshMonitoringTables(); if(typeof renderAdminOrders==='function') renderAdminOrders(); if(typeof renderAdminDashboard==='function') renderAdminDashboard(); toast('Cache local des transactions vidé.','✅'); };
   function renderLiveAdminOps(){ const dash=q('#admin-dashboard'); if(!dash)return; const existing=q('#emil-live-ops'); const rows=monitoringOrders(); if(existing){ const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); refreshMonitoringTables(); return; } const box=document.createElement('div'); box.id='emil-live-ops'; box.className='emil-live-ops'; box.innerHTML='<div style="font-family:var(--font-display);font-size:20px;color:var(--gold)">Suivi temps réel</div><div class="emil-live-ops-grid"><div class="emil-live-chip"><b id="emil-pay-count">0</b><span>Paiements / commandes</span></div><div class="emil-live-chip"><b id="emil-transfer-total">0</b><span>Montants reçus</span></div><div class="emil-live-chip"><b id="emil-review-count">0</b><span>Avis à modérer</span></div><div class="emil-live-chip"><b id="emil-push-state">Actif</b><span>Push navigateur</span></div></div><div class="emil-live-ops-actions"><button type="button" onclick="enableSmartPush()">Activer / tester les notifications</button><button type="button" onclick="(window.syncAdminOrdersFromServer?syncAdminOrdersFromServer():renderLiveAdminOps())">Actualiser</button><button type="button" onclick="clearTransactionHistory()" style="color:#E57373;border-color:rgba(229,115,115,.45)">Vider le cache local</button></div>'; const stats=q('#stats-grid'); stats?.after(box); const a=q('#emil-pay-count'),b=q('#emil-transfer-total'),c=q('#emil-review-count'); if(a)a.textContent=rows.length; if(b)b.textContent=rows.reduce((sum,o)=>sum+Number(o.total||0),0).toLocaleString('fr-FR')+' F'; if(c)c.textContent=(Array.isArray(window.pendingReviews)?window.pendingReviews.length:0); q('#emil-push-state').textContent='Actif'; q('#emil-push-state').title=('Notification' in window?'Permission navigateur : '+Notification.permission:'Notifications non supportées'); }
   window.renderLiveAdminOps=renderLiveAdminOps;
   function renderAdminDetails(){const host=q('#emil-live-ops');if(!host||q('#emil-admin-details'))return;const rows=monitoringOrders();const storedTexts=typeof DB!=='undefined'?DB.get('adminNotifTexts',null):null;const messages=storedTexts||JSON.parse(localStorage.getItem('emil-notif-messages')||JSON.stringify(notifTexts));if(storedTexts&&typeof storedTexts==='object')Object.assign(notifTexts,storedTexts);const panel=document.createElement('div');panel.id='emil-admin-details';panel.style.marginTop='16px';panel.innerHTML='<div style="font-family:var(--font-display);font-size:18px;color:var(--gold);margin-bottom:10px">Opérations & notifications</div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Référence</th><th>Client</th><th>Méthode</th><th>Statut</th><th>Total</th><th>Date</th></tr></thead><tbody>'+rows.slice(0,12).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.name)+'</td><td>'+esc(monitoringMethod(o))+'</td><td><span class="badge badge-success">'+esc(o.status||'reçu')+'</span></td><td>'+Number(o.total||0).toLocaleString('fr-FR')+' F</td><td>'+new Date(o.date||Date.now()).toLocaleDateString('fr-FR')+'</td></tr>').join('')+'</tbody></table></div><div style="margin-top:14px"><label class="admin-label">Messages push personnalisables (JSON)</label><textarea class="admin-textarea" id="emil-notif-editor" rows="5">'+esc(JSON.stringify(messages,null,2))+'</textarea><button class="admin-btn" style="margin-top:8px" type="button" id="emil-save-notif">Enregistrer les messages</button></div>';host.appendChild(panel);q('#emil-save-notif').onclick=async ()=>{let value;try{value=JSON.parse(q('#emil-notif-editor').value);}catch(e){toast('JSON invalide','❌');return;}try{await persistAdminStoreKey('adminNotifTexts',value);localStorage.setItem('emil-notif-messages',JSON.stringify(value));Object.assign(notifTexts,value);toast('Messages push enregistrés et synchronisés','✅');}catch(err){toast(err?.message||'Messages push non enregistrés','❌');}};}
@@ -17603,36 +17758,18 @@ window.enableSmartPush=enableSmartPush;
 
   async function persist(list){
     const clean=normalise(list);
-    let saved=false;
-    if(window.__emilAdminToken) {
-      const res = await fetch(emilApiUrl('/api/admin/reviews'), {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: 'Bearer ' + window.__emilAdminToken
-        },
-        body: JSON.stringify({ reviews: clean })
-      });
-      const payload = await res.json().catch(() => ({}));
-      if(!res.ok || !payload.ok) throw new Error(payload?.error || 'Synchronisation avis refusée (' + res.status + ').');
-      saved=true;
-    }
-    if(window.supabaseClient) {
-      try {
-        const existing = await window.supabaseClient.from('reviews').select('id');
-        if(existing.error) throw existing.error;
-        const keep = new Set(clean.map(review=>String(review.id)));
-        const removed = (existing.data || []).filter(row=>!keep.has(String(row.id)));
-        await Promise.all(removed.map(row=>window.supabaseClient.from('reviews').delete().eq('id', row.id)));
-        await Promise.all(clean.map(review=>window.saveReviewToSupabase(review)));
-        saved=true;
-      } catch(err) { console.warn('[Reviews] Supabase persist warning:', err); }
-    }
-    if(typeof firebaseDb!=='undefined'&&firebaseDb) {
-      try { await firebaseDb.ref('storedData/reviews').set(clean); saved=true; } catch (_) {}
-    }
-    if(!saved) throw new Error('Aucun backend disponible.');
+    if(!window.__emilAdminToken) throw new Error('Session administrateur requise.');
+    const res = await fetch(emilApiUrl('/api/admin/reviews'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ reviews: clean })
+    });
+    const payload = await res.json().catch(() => ({}));
+    if(!res.ok || !payload.ok) throw new Error(payload?.error || 'Synchronisation avis refusée (' + res.status + ').');
     window.reviews=clean;
     window.pendingReviews=clean.filter(isPending);
     if(typeof reviews!=='undefined')reviews=clean;
@@ -17645,14 +17782,6 @@ window.enableSmartPush=enableSmartPush;
   async function uploadImage(file,productId){
     if(!file)return '';
     if(typeof window.__emilUploadReviewPhoto==='function') return await window.__emilUploadReviewPhoto(file, productId);
-    if(!/^image\/(jpeg|png|webp|gif)$/i.test(file.type)||file.size>8*1024*1024)throw new Error('La photo doit être une image JPG, PNG, WEBP ou GIF de 8 Mo maximum.');
-    if(window.supabaseClient) return window.uploadSupabaseMedia(file,'review-images',productId||'general');
-    if(typeof firebaseStorage!=='undefined'&&firebaseStorage){
-      const safe=file.name.replace(/[^a-z0-9._-]/gi,'-');
-      const ref=firebaseStorage.ref().child(`reviews/${productId||'general'}/${Date.now()}-${safe}`);
-      const snapshot=await ref.put(file,{contentType:file.type,cacheControl:'public,max-age=31536000'});
-      return snapshot.ref.getDownloadURL();
-    }
     throw new Error('Upload photo indisponible.');
   }
   async function submitReview(){
@@ -17981,66 +18110,6 @@ window.enableSmartPush=enableSmartPush;
 (function () {
   'use strict';
   const sb = () => window.supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
-  const list = value => Array.isArray(value) ? value : (value && typeof value === 'object' ? Object.values(value) : []);
-  const productRow = p => {
-    const titleFR = p.title_fr || p.title || p.nameFR || p.name_fr || p.name || '';
-    const titleEN = p.title_en || p.nameEN || p.name_en || '';
-    const descriptionFR = p.description_fr || p.description || p.descFR || p.desc_fr || '';
-    const descriptionEN = p.description_en || p.descEN || p.desc_en || '';
-    return {
-    id: String(p.id),
-    title: titleFR || 'Sans titre', title_fr: titleFR, title_en: titleEN,
-    description: descriptionFR, description_fr: descriptionFR, description_en: descriptionEN,
-    name_fr: titleFR, name_en: titleEN,
-    price: Number(p.price || 0),
-    stock: Number(p.stock || 0), category_id: p.catId || 'uncategorized',
-    product_type: p.type === 'bundle' ? 'bundle' : 'single', type: p.type || 'single', is_bundle: p.is_bundle === true || p.is_bundle === 'true' || p.type === 'bundle' || list(p.bundle_items || p.bundleItems).length > 0, volume: p.volume || null,
-    volumes: list(p.volumes), variants: list(p.variants || p.volumes), options: list(p.options || p.variants || p.volumes), sizes: list(p.sizes), colors: list(p.colors), bundle_items: list(p.bundle_items || p.bundleItems),
-    images: list(p.imgs || p.images), videos: list(p.videos || p.videoUrls),
-    engraving: p.engraving || {}, is_essential: !!p.isEssential, active: p.active !== false,
-    source: 'supabase', legacy_data: p
-    };
-  };
-  window.uploadSupabaseMedia = async function (file, bucket, folder) {
-    if (!sb() || !file) return null;
-    const safe = String(file.name || 'media').replace(/[^a-z0-9._-]/gi, '-');
-    const path = `${folder || 'uploads'}/${Date.now()}-${crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)}-${safe}`;
-    const { error } = await sb().storage.from(bucket).upload(path, file, { upsert: false, contentType: file.type, cacheControl: '31536000' });
-    if (error) throw error;
-    return sb().storage.from(bucket).getPublicUrl(path).data.publicUrl;
-  };
-  window.saveProductToSupabase = async function (product) {
-    if (!sb() || !product || !product.id) return false;
-    const { error } = await sb().from('products').upsert(productRow(product), { onConflict: 'id' });
-    if (error) throw error;
-    return true;
-  };
-  window.deleteProductFromSupabase = async function (id) {
-    if (!sb() || !id) return false;
-    const { error } = await sb().from('products').delete().eq('id', String(id));
-    if (error) throw error;
-    return true;
-  };
-  window.saveLookbookToSupabase = async function (entry) {
-    if (!sb() || !entry) return false;
-    const row = { id:String(entry.id), title_fr:entry.titleFR || '', title_en:entry.titleEN || '', description_fr:entry.descFR || '', description_en:entry.descEN || '', video_url:entry.videoUrl || null, video_type:entry.videoType || 'direct', media_url:entry.mediaUrl || null, thumbnail_url:entry.thumbnailUrl || null, storage_path:entry.storagePath || null, active:entry.active !== false, legacy_data:entry };
-    const { error } = await sb().from('lookbook').upsert(row, { onConflict:'id' });
-    if (error) throw error;
-    return true;
-  };
-  window.deleteLookbookFromSupabase = async function (id) {
-    if (!sb()) return false;
-    const { error } = await sb().from('lookbook').delete().eq('id', String(id));
-    if (error) throw error;
-    return true;
-  };
-  window.saveReviewToSupabase = async function (review) {
-    if (!sb() || !review) return false;
-    const row = { id:String(review.id || 'rv' + Date.now()), product_id:(review.productId && review.productId !== 'general') ? review.productId : 'general', author_name:review.authorName || review.name || 'Client', rating:Number(review.rating || review.stars || 0), comment:review.comment || review.textFR || '', image_url:review.imageUrl || null, status:review.status || (review.approved ? 'approved' : 'pending'), created_at:review.created_at || review.date || new Date().toISOString() };
-    const { error } = await sb().from('reviews').upsert(row, { onConflict:'id' });
-    if (error) throw error;
-    return true;
-  };
   window.loadSupabaseLookbook = async function () {
     if (!sb()) return [];
     const { data, error } = await sb().from('lookbook').select('*').order('created_at', { ascending:false });
@@ -18130,23 +18199,6 @@ window.enableSmartPush=enableSmartPush;
   };
   const toast = (message, icon) => { if (typeof window.showToast === 'function') window.showToast(message, icon); };
 
-  async function saveRow(review) {
-    if (!window.supabaseClient) throw new Error('Supabase indisponible.');
-    const r = normalise(review);
-    const product = r.productId && typeof getProd === 'function' ? getProd(r.productId) : null;
-    const row = {
-      id: r.id, author_name: r.authorName,
-      rating: r.rating, comment: r.comment,
-      product_id:(r.productId && r.productId !== 'general') ? r.productId : 'general',
-      image_url: r.imageUrl || null, status: r.status || 'pending',
-      created_at: r.created_at || new Date().toISOString()
-    };
-    const result = await window.supabaseClient.from('reviews').upsert(row, { onConflict: 'id' });
-    if (result.error) throw result.error;
-    return row;
-  }
-  window.saveReviewToSupabase = saveRow;
-
   function resetPublicForm(prefix) {
     ['name','text'].forEach(key => { const el = q('#' + prefix + '-' + key); if (el) el.value = ''; });
     const stars = q('#' + prefix + '-stars'); if (stars) stars.value = '0';
@@ -18183,34 +18235,23 @@ window.enableSmartPush=enableSmartPush;
       if (file) {
         if (typeof window.__emilUploadReviewPhoto === 'function') {
           imageUrl = await window.__emilUploadReviewPhoto(file, productId);
-        } else if (window.uploadSupabaseMedia && window.supabaseClient) {
-          imageUrl = await window.uploadSupabaseMedia(file, 'review-images', productId);
+        } else {
+          throw new Error('Upload photo indisponible.');
         }
       }
       const product = productId !== 'general' && typeof getProd === 'function' ? getProd(productId) : null;
       const review = normalise({ id:'rv_' + Date.now() + '_' + Math.random().toString(36).slice(2,7), name, authorName:name, productId, productTitle:product?.nameFR || 'Boutique en général', rating, comment, imageUrl, status:'pending', approved:false, pending:true, created_at:new Date().toISOString(), verified:false });
-      let savedRemote = false;
-      let savedReview = review;
       const apiRes = await fetch(emilApiUrl('/api/reviews'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(review)
       });
       const apiJson = await apiRes.json().catch(() => ({}));
-      if (apiRes.ok && apiJson.ok && apiJson.review) {
-        savedReview = normalise(apiJson.review);
-        savedRemote = true;
-      } else if (!apiRes.ok) {
+      if (!apiRes.ok || !apiJson.ok || !apiJson.review) {
         throw new Error(apiJson?.error || 'Erreur serveur lors de la soumission.');
       }
-      if (window.supabaseClient) {
-        try { await saveRow(savedReview); savedRemote = true; } catch (_) {}
-      }
+      const savedReview = normalise(apiJson.review);
       const nextList = [savedReview, ...all().filter(item => item.id !== savedReview.id)];
-      if (typeof firebaseDb !== 'undefined' && firebaseDb) {
-        try { await firebaseDb.ref('storedData/reviews').set(nextList); savedRemote = true; } catch (_) {}
-      }
-      if (!savedRemote) throw new Error('Aucun backend disponible pour enregistrer cet avis.');
       if (typeof window.reconcileReviews === 'function') {
         window.reconcileReviews('backend', nextList);
       } else {
@@ -18256,27 +18297,21 @@ window.enableSmartPush=enableSmartPush;
   };
   async function moderate(id, nextStatus) {
     const list = all(); const index = list.findIndex(r => String(r.id) === String(id)); if (index < 0) return false;
+    if (!window.__emilAdminToken) { toast('Session administrateur requise.', '⚠️'); return false; }
     const updatedReview = {...list[index], status:nextStatus, approved:nextStatus === 'approved', pending:nextStatus === 'pending'};
     list[index] = updatedReview;
     try {
-      let ok = false;
-      if (window.__emilAdminToken) {
-        const res = await fetch(emilApiUrl('/api/admin/reviews'), {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: 'Bearer ' + window.__emilAdminToken
-          },
-          body: JSON.stringify({ review: updatedReview })
-        });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Modération refusée.');
-        ok = true;
-      }
-      if (window.supabaseClient) { try { await saveRow(updatedReview); ok = true; } catch (_) {} }
-      if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(list); ok = true; } catch (_) {} }
-      if (!ok) throw new Error('Aucun backend disponible.');
+      const res = await fetch(emilApiUrl('/api/admin/reviews'), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({ review: updatedReview })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Modération refusée.');
       setState(list); window.renderAdminReviews(); window.renderHomeReviews();
       toast(nextStatus === 'approved' ? 'Avis approuvé et publié.' : 'Avis mis en attente.', '✅');
       return true;
@@ -18301,21 +18336,15 @@ window.enableSmartPush=enableSmartPush;
 
   window.deleteReview = async id => {
     if (!confirm('Supprimer cet avis ?')) return false;
+    if (!window.__emilAdminToken) { toast('Session administrateur requise.', '⚠️'); return false; }
     try {
-      let ok = false;
       const next = all().filter(r => String(r.id) !== String(id));
-      if (window.__emilAdminToken) {
-        const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
-          method: 'DELETE',
-          headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
-        });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
-        ok = true;
-      }
-      if (window.supabaseClient) { try { const result = await window.supabaseClient.from('reviews').delete().eq('id', String(id)); if (!result.error) ok = true; } catch (_) {} }
-      if (typeof firebaseDb !== 'undefined' && firebaseDb) { try { await firebaseDb.ref('storedData/reviews').set(next); ok = true; } catch (_) {} }
-      if (!ok) throw new Error('Aucun backend disponible.');
+      const res = await fetch(emilApiUrl('/api/admin/reviews/' + encodeURIComponent(id)), {
+        method: 'DELETE',
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken }
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.ok) throw new Error(payload?.error || 'Suppression refusée.');
       setState(next); window.renderAdminReviews(); window.renderHomeReviews();
       toast('Avis supprimé.', '🗑'); return true;
     } catch (e) { toast(e?.message || 'Suppression refusée : erreur de synchronisation.', '❌'); return false; }
