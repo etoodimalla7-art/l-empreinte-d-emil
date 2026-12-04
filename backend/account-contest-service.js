@@ -496,6 +496,12 @@ export function createAccountContestService({
             qty,
             unitPrice,
             lineTotal: unitPrice * qty,
+            size: cleanStr(it?.size || '', 60, '') || null,
+            color: cleanStr(it?.color || '', 60, '') || null,
+            volume: cleanStr(it?.volume || '', 60, '') || null,
+            pointure: cleanStr(it?.pointure || '', 60, '') || null,
+            engravingText: cleanStr(it?.engravingText || '', 120, '') || null,
+            engravingPrice: Number(it?.engravingPrice || 0) || 0,
             img
           };
         });
@@ -505,10 +511,14 @@ export function createAccountContestService({
         const deliveryFee = Number(o.deliveryFee ?? o.delivery ?? 0) || 0;
         const normalDeliveryFee = Number(o.normalDeliveryFee ?? deliveryFee) || 0;
         const promoDiscount = Number(o.promoDiscount ?? o.promoSavings ?? 0) || 0;
+        const essentialsSavings = Number(o.essentialsSavings ?? 0) || 0;
+        const engravingsTotal = Number(o.engravingsTotal ?? 0) || 0;
         const giftFee = Number(o.giftFee ?? o.giftPrice ?? 0) || 0;
         const rawTotal = Number(o.total);
         const computedTotal = Math.max(0, subtotal - promoDiscount + giftFee + deliveryFee);
         const total = (Number.isFinite(rawTotal) && rawTotal > 0) ? rawTotal : computedTotal;
+        const deliverySavings = (Boolean(o.promoFreeDelivery) || (deliveryFee === 0 && normalDeliveryFee > 0)) ? normalDeliveryFee : 0;
+        const totalSavings = Number(o.totalSavings ?? (essentialsSavings + promoDiscount + deliverySavings)) || 0;
         const statusInfo = resolveOrderStatus(o.status, o.paymentStatus, orderStatuses[o.id]);
         const dateIso = cleanStr(o.date || o.createdAt || o.updatedAt, 48, new Date().toISOString());
 
@@ -525,9 +535,21 @@ export function createAccountContestService({
           subtotal,
           deliveryFee,
           normalDeliveryFee,
+          deliverySavings,
+          essentialsSavings,
+          engravingsTotal,
+          engravingsBreakdown: Array.isArray(o.engravingsBreakdown) ? o.engravingsBreakdown : [],
+          engravings: o.engravings || null,
           promoFreeDelivery: Boolean(o.promoFreeDelivery) || (deliveryFee === 0 && normalDeliveryFee > 0),
+          promoCode: cleanStr(o.promoCode || '', 40, '') || null,
+          promoPercent: Number(o.promoPercent || 0) || 0,
           promoDiscount,
+          totalSavings,
+          giftSelected: Boolean(o.giftSelected || giftFee > 0 || o.giftMessage),
           giftFee,
+          giftMessage: cleanStr(o.giftMessage || '', 300, '') || null,
+          loyaltyAwarded: Boolean(o.loyaltyAwarded),
+          loyaltyPointsAwarded: Number(o.loyaltyPointsAwarded || 0) || 0,
           total,
           paymentMethod: cleanStr(o.method || o.paymentProvider || 'whatsapp', 60, 'whatsapp'),
           paymentProvider: cleanStr(o.paymentProvider || o.method || 'whatsapp', 60, 'whatsapp'),
@@ -717,13 +739,24 @@ export function createAccountContestService({
           ? sanitizeImageUrl(p.imgs[0], '')
           : sanitizeImageUrl(p.image || '', '');
         const stock = Number(p.stock ?? 0);
+        const active = p.active !== false;
+        const requiresSelection = Boolean(
+          (Array.isArray(p.sizes) && p.sizes.length) ||
+          (Array.isArray(p.pointures) && p.pointures.length) ||
+          (Array.isArray(p.colors) && p.colors.length) ||
+          (Array.isArray(p.volumes) && p.volumes.length) ||
+          (p.variants && typeof p.variants === 'object' && Object.keys(p.variants).length) ||
+          p.engraving?.enabled
+        );
         return {
           id: String(p.id),
           nameFR: cleanStr(p.nameFR || p.name || p.title, 160, 'Création'),
           nameEN: cleanStr(p.nameEN || p.nameFR || p.name || p.title, 160, 'Creation'),
           price: Number(p.price || 0) || 0,
           stock,
-          inStock: stock > 0,
+          active,
+          inStock: active && stock > 0,
+          requiresSelection,
           img,
           catId: cleanStr(p.catId, 64, '')
         };
@@ -743,6 +776,10 @@ export function createAccountContestService({
       })
       .map(r => {
         const prod = r.productId ? productMap.get(String(r.productId)) : null;
+        const rawSt = String(r.status || '').toLowerCase();
+        const revStatus = (rawSt === 'rejected' || rawSt === 'refused')
+          ? 'rejected'
+          : ((r.pending || rawSt === 'pending' || r.approved === false) ? 'pending' : 'approved');
         return {
           id: cleanStr(r.id, 64, ''),
           productId: cleanStr(r.productId, 64, ''),
@@ -750,7 +787,8 @@ export function createAccountContestService({
           productNameEN: prod ? cleanStr(prod.nameEN || prod.nameFR || prod.name, 160, '') : '',
           stars: Math.min(5, Math.max(1, Number(r.stars || r.rating || 5))),
           text: cleanStr(r.textFR || r.comment || r.text, 500, ''),
-          status: (r.pending || String(r.status || '').toLowerCase() === 'pending') ? 'pending' : 'approved',
+          status: revStatus,
+          verified: Boolean(r.verified && r.verifiedOrderId),
           imageUrl: sanitizeImageUrl(r.imageUrl, ''),
           date: cleanStr(r.date || r.createdAt, 48, '')
         };

@@ -118,15 +118,104 @@ export function resolveNormalDeliveryFee({
     : 2000;
 }
 
+export function resolveDeliveryZone({
+  city = 'Douala',
+  quartier = '',
+  customQuartiers = null
+} = {}) {
+  const normCity = normalizeLabel(city);
+  if (!normCity || normCity === 'douala' || normCity.startsWith('douala ·') || normCity.startsWith('douala (')) {
+    const quartiersList = Array.isArray(customQuartiers) && customQuartiers.length
+      ? customQuartiers
+      : DEFAULT_QUARTIERS;
+    let extractedQuartier = normalizeLabel(quartier);
+    if (!extractedQuartier && normCity.includes('·')) {
+      extractedQuartier = normalizeLabel(city.split('·')[1]?.split('(')[0] || '');
+    }
+    if (extractedQuartier) {
+      const qMatch = quartiersList.find(q => normalizeLabel(q.name) === extractedQuartier);
+      if (qMatch && qMatch.zone) {
+        return String(qMatch.zone).trim().toUpperCase();
+      }
+    }
+    return 'A';
+  }
+  return '';
+}
+
+export function normalizeStringList(rawList, { uppercase = false } = {}) {
+  const arr = Array.isArray(rawList)
+    ? rawList
+    : String(rawList || '')
+        .split(',')
+        .map(v => v.trim());
+  const cleaned = arr
+    .map(v => String(v || '').trim())
+    .filter(Boolean)
+    .map(v => (uppercase ? v.toUpperCase() : v));
+  return [...new Set(cleaned)];
+}
+
+export function evaluateCampaignEligibility({
+  campaign = {},
+  subtotal = 0,
+  city = 'Douala',
+  quartier = '',
+  zone = '',
+  customQuartiers = null,
+  nowMs = Date.now()
+} = {}) {
+  if (campaign.enabled === false) {
+    return { eligible: false, reason: 'disabled', resolvedZone: '' };
+  }
+  if (campaign.startAt) {
+    const startMs = new Date(campaign.startAt).getTime();
+    if (Number.isFinite(startMs) && nowMs < startMs) {
+      return { eligible: false, reason: 'not_started', resolvedZone: '' };
+    }
+  }
+  if (campaign.deadlineAt) {
+    const deadlineMs = new Date(campaign.deadlineAt).getTime();
+    if (Number.isFinite(deadlineMs) && nowMs > deadlineMs) {
+      return { eligible: false, reason: 'expired', resolvedZone: '' };
+    }
+  }
+  const minOrderAmount = Math.max(0, Math.round(Number(campaign.minOrderAmount || 0)));
+  if (minOrderAmount > 0 && Number(subtotal || 0) < minOrderAmount) {
+    return { eligible: false, reason: 'below_min_amount', resolvedZone: '' };
+  }
+  const rawCityName = String(city || 'Douala').split('·')[0].split('(')[0].trim() || 'Douala';
+  const eligibleCities = normalizeStringList(campaign.eligibleCities);
+  if (eligibleCities.length > 0) {
+    const cityNorm = normalizeLabel(rawCityName);
+    const allowed = eligibleCities.some(c => normalizeLabel(c) === cityNorm);
+    if (!allowed) {
+      return { eligible: false, reason: 'city_not_eligible', resolvedZone: '' };
+    }
+  }
+  const resolvedZone = String(zone || resolveDeliveryZone({ city, quartier, customQuartiers }) || '').trim().toUpperCase();
+  const eligibleZones = normalizeStringList(campaign.eligibleZones, { uppercase: true });
+  if (eligibleZones.length > 0) {
+    if (!resolvedZone || !eligibleZones.includes(resolvedZone)) {
+      return { eligible: false, reason: 'zone_not_eligible', resolvedZone };
+    }
+  }
+  return { eligible: true, reason: 'eligible', resolvedZone };
+}
+
 function defaultState() {
   return {
     campaign: {
       id: CAMPAIGN_ID,
       slug: CAMPAIGN_ID,
-      name: 'Livraison offerte — 10 premières commandes',
+      name: 'Livraison offerte',
       enabled: true,
       maxSlots: DEFAULT_MAX_SLOTS,
+      startAt: null,
       deadlineAt: DEFAULT_DEADLINE_ISO,
+      minOrderAmount: 0,
+      eligibleCities: [],
+      eligibleZones: [],
       timezone: CAMPAIGN_TIMEZONE,
       updatedAt: new Date().toISOString(),
       updatedBy: 'system'
@@ -303,6 +392,8 @@ export function createPromoEngine({
   function computeStatusLocked() {
     const nowMs = getNow();
     const c = state.campaign;
+    const startMs = c.startAt ? new Date(c.startAt).getTime() : NaN;
+    const isNotStarted = Number.isFinite(startMs) ? nowMs < startMs : false;
     const deadlineMs = new Date(c.deadlineAt).getTime();
     const isExpired = Number.isFinite(deadlineMs) ? nowMs > deadlineMs : false;
 
@@ -329,11 +420,15 @@ export function createPromoEngine({
 
     let status = 'active';
     if (!c.enabled) status = 'disabled';
+    else if (isNotStarted) status = 'not_started';
     else if (isExpired) status = 'expired';
     else if (confirmedCount >= maxSlots) status = 'sold_out';
     else if (remainingSlots === 0) status = 'held_full';
 
-    const eligibleNow = Boolean(c.enabled && !isExpired && remainingSlots > 0);
+    const eligibleNow = Boolean(c.enabled && !isNotStarted && !isExpired && remainingSlots > 0);
+    const minOrderAmount = Math.max(0, Math.round(Number(c.minOrderAmount || 0)));
+    const eligibleCities = normalizeStringList(c.eligibleCities);
+    const eligibleZones = normalizeStringList(c.eligibleZones, { uppercase: true });
 
     return {
       campaignId: c.id,
@@ -349,7 +444,11 @@ export function createPromoEngine({
       manualReleasedCount,
       remainingSlots,
       confirmedRemaining,
+      startAt: c.startAt || null,
       deadlineAt: c.deadlineAt,
+      minOrderAmount,
+      eligibleCities,
+      eligibleZones,
       timezone: c.timezone || CAMPAIGN_TIMEZONE,
       serverNow: new Date(nowMs).toISOString()
     };
@@ -413,12 +512,17 @@ export function createPromoEngine({
           releasedCount += 1;
         }
       });
-      const maxSlots = Math.max(0, Number(camp.max_slots ?? DEFAULT_MAX_SLOTS));
-      const deadlineMs = new Date(camp.deadline_at).getTime();
+      const maxSlots = Math.max(0, Number(camp.max_slots ?? state?.campaign?.maxSlots ?? DEFAULT_MAX_SLOTS));
+      const startAt = state?.campaign?.startAt || null;
+      const startMs = startAt ? new Date(startAt).getTime() : NaN;
+      const isNotStarted = Number.isFinite(startMs) ? nowMs < startMs : false;
+      const deadlineAt = camp.deadline_at || state?.campaign?.deadlineAt || DEFAULT_DEADLINE_ISO;
+      const deadlineMs = new Date(deadlineAt).getTime();
       const isExpired = Number.isFinite(deadlineMs) ? nowMs > deadlineMs : false;
       const remainingSlots = Math.max(0, maxSlots - confirmedCount - reservedCount);
       let status = 'active';
       if (!camp.enabled) status = 'disabled';
+      else if (isNotStarted) status = 'not_started';
       else if (isExpired) status = 'expired';
       else if (confirmedCount >= maxSlots) status = 'sold_out';
       else if (remainingSlots === 0) status = 'held_full';
@@ -427,7 +531,7 @@ export function createPromoEngine({
         name: camp.name,
         enabled: Boolean(camp.enabled),
         status,
-        eligibleNow: Boolean(camp.enabled && !isExpired && remainingSlots > 0),
+        eligibleNow: Boolean(camp.enabled && !isNotStarted && !isExpired && remainingSlots > 0),
         maxSlots,
         confirmedCount,
         reservedCount,
@@ -436,7 +540,11 @@ export function createPromoEngine({
         manualReleasedCount,
         remainingSlots,
         confirmedRemaining: Math.max(0, maxSlots - confirmedCount),
-        deadlineAt: camp.deadline_at,
+        startAt,
+        deadlineAt,
+        minOrderAmount: Math.max(0, Math.round(Number(state?.campaign?.minOrderAmount || 0))),
+        eligibleCities: normalizeStringList(state?.campaign?.eligibleCities),
+        eligibleZones: normalizeStringList(state?.campaign?.eligibleZones, { uppercase: true }),
         timezone: camp.timezone || CAMPAIGN_TIMEZONE,
         serverNow: new Date(nowMs).toISOString(),
         _supabaseReservations: list
@@ -677,6 +785,117 @@ export function createPromoEngine({
       });
     },
 
+    async updateCampaignConfig(patch = {}, actor = 'admin') {
+      return withLock(async () => {
+        await ensureLoaded();
+        const nowIso = new Date(getNow()).toISOString();
+        const c = state.campaign;
+        if (patch.enabled !== undefined) c.enabled = Boolean(patch.enabled);
+        if (patch.name !== undefined && String(patch.name).trim()) {
+          c.name = String(patch.name).trim().slice(0, 120);
+        }
+        if (patch.maxSlots !== undefined) {
+          const parsedMax = Math.round(Number(patch.maxSlots));
+          if (!Number.isFinite(parsedMax) || parsedMax < 0 || parsedMax > 100000) {
+            const err = new Error('maxSlots invalide.');
+            err.status = 400;
+            throw err;
+          }
+          c.maxSlots = parsedMax;
+        }
+        if (patch.minOrderAmount !== undefined) {
+          const parsedMin = Math.round(Number(patch.minOrderAmount));
+          if (!Number.isFinite(parsedMin) || parsedMin < 0) {
+            const err = new Error('Montant minimum invalide.');
+            err.status = 400;
+            throw err;
+          }
+          c.minOrderAmount = parsedMin;
+        }
+        if (patch.startAt !== undefined) {
+          if (!patch.startAt) {
+            c.startAt = null;
+          } else {
+            const d = new Date(patch.startAt);
+            if (Number.isNaN(d.getTime())) {
+              const err = new Error('Date de début invalide.');
+              err.status = 400;
+              throw err;
+            }
+            c.startAt = d.toISOString();
+          }
+        }
+        if (patch.deadlineAt !== undefined && String(patch.deadlineAt).trim()) {
+          const d = new Date(patch.deadlineAt);
+          if (Number.isNaN(d.getTime())) {
+            const err = new Error('Date de fin invalide.');
+            err.status = 400;
+            throw err;
+          }
+          c.deadlineAt = d.toISOString();
+        }
+        if (patch.eligibleCities !== undefined) {
+          c.eligibleCities = normalizeStringList(patch.eligibleCities);
+        }
+        if (patch.eligibleZones !== undefined) {
+          c.eligibleZones = normalizeStringList(patch.eligibleZones, { uppercase: true });
+        }
+        c.updatedAt = nowIso;
+        c.updatedBy = actor;
+        appendAudit('campaign_config_updated', actor, {
+          enabled: c.enabled,
+          maxSlots: c.maxSlots,
+          startAt: c.startAt,
+          deadlineAt: c.deadlineAt,
+          minOrderAmount: c.minOrderAmount,
+          eligibleCities: c.eligibleCities,
+          eligibleZones: c.eligibleZones
+        });
+        await persistState();
+
+        const client = getSupabaseClient?.();
+        if (await ensureSupabaseSchema(client)) {
+          await client
+            .from('promo_campaigns')
+            .update({
+              enabled: c.enabled,
+              max_slots: c.maxSlots,
+              deadline_at: c.deadlineAt,
+              updated_at: nowIso,
+              updated_by: actor
+            })
+            .eq('id', CAMPAIGN_ID)
+            .catch(() => {});
+        }
+        return computeStatusLocked();
+      });
+    },
+
+    async evaluateEligibility(params = {}) {
+      return withLock(async () => {
+        await ensureLoaded();
+        if (sweepExpiredLocked()) {
+          await persistState();
+        }
+        const status = computeStatusLocked();
+        const ruleCheck = evaluateCampaignEligibility({
+          campaign: state.campaign,
+          subtotal: Number(params.subtotal || 0),
+          city: params.city || 'Douala',
+          quartier: params.quartier || '',
+          zone: params.zone || '',
+          customQuartiers: params.customQuartiers || null,
+          nowMs: params.nowMs ?? getNow()
+        });
+        return {
+          ...ruleCheck,
+          eligible: Boolean(status.eligibleNow && ruleCheck.eligible),
+          reason: !status.eligibleNow ? status.status : ruleCheck.reason,
+          campaign: status
+        };
+      });
+    },
+
     async reserveSlot(input = {}) {
       const overrides = typeof getPricingOverrides === 'function' ? await getPricingOverrides().catch(() => null) : null;
       return withLock(async () => {
@@ -698,6 +917,44 @@ export function createPromoEngine({
         const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount || 0)));
         const nowMs = getNow();
         const nowIso = new Date(nowMs).toISOString();
+
+        const ruleCheck = evaluateCampaignEligibility({
+          campaign: state.campaign,
+          subtotal,
+          city,
+          quartier,
+          zone: input.zone || '',
+          customQuartiers: input.customQuartiers || overrides?.quartiers,
+          nowMs
+        });
+        if (!ruleCheck.eligible) {
+          const standardTotal = Math.max(0, subtotal - promoDiscount + giftFee + normalDeliveryFee);
+          const current = computeStatusLocked();
+          const clientRequestedFree = input.deliveryFee !== undefined && Number(input.deliveryFee) === 0;
+          if (clientRequestedFree && normalDeliveryFee > 0) {
+            appendAudit('client_delivery_tamper_rejected', 'checkout-api', {
+              orderId,
+              reason: ruleCheck.reason,
+              clientDeliveryFee: Number(input.deliveryFee),
+              enforcedDeliveryFee: normalDeliveryFee
+            });
+            await persistState();
+          } else if (swept) {
+            await persistState();
+          }
+          return {
+            eligible: false,
+            freeDelivery: false,
+            reason: ruleCheck.reason,
+            orderId,
+            deliveryFee: normalDeliveryFee,
+            appliedDeliveryFee: normalDeliveryFee,
+            normalDeliveryFee,
+            total: standardTotal,
+            standardTotal,
+            campaign: current
+          };
+        }
 
         const client = getSupabaseClient?.();
         if (await ensureSupabaseSchema(client)) {
@@ -913,13 +1170,23 @@ export function createPromoEngine({
         const subtotal = Math.max(0, Math.round(Number(input.subtotal ?? existingOrder?.subtotal ?? reservation?.subtotal ?? 0)));
         const giftFee = Math.max(0, Math.round(Number(input.giftFee ?? input.giftPrice ?? existingOrder?.giftFee ?? reservation?.giftFee ?? 0)));
         const promoDiscount = Math.max(0, Math.round(Number(input.promoDiscount ?? input.promoSavings ?? existingOrder?.promoDiscount ?? reservation?.promoDiscount ?? 0)));
-        // CRITICAL SECURITY: never allow unverified public checkout clients to mark orders paid/confirmed!
         const markConfirmed = Boolean(input.trustedVerification) && input.confirmPayment !== false;
-        const nowIso = new Date(getNow()).toISOString();
+        const nowMs = getNow();
+        const nowIso = new Date(nowMs).toISOString();
         const pendingTtlMinutes = Math.max(1, Math.round(effectivePendingTtlMs / 60_000));
 
+        const ruleCheck = evaluateCampaignEligibility({
+          campaign: state.campaign,
+          subtotal,
+          city,
+          quartier,
+          zone: input.zone || '',
+          customQuartiers: input.customQuartiers || overrides?.quartiers,
+          nowMs
+        });
+
         const client = getSupabaseClient?.();
-        const sbReady = await ensureSupabaseSchema(client);
+        const sbReady = ruleCheck.eligible ? await ensureSupabaseSchema(client) : false;
         if (sbReady && client) {
           let sbHandled = false;
           let sbFree = false;
@@ -1070,7 +1337,16 @@ export function createPromoEngine({
         let idempotent = false;
         let tamperCorrected = false;
 
-        if (reservation && reservation.status === 'confirmed') {
+        if (!ruleCheck.eligible) {
+          promoFreeDelivery = false;
+          appliedDeliveryFee = normalDeliveryFee;
+          promoReason = ruleCheck.reason;
+          if (reservation && reservation.status === 'reserved') {
+            reservation.status = 'released';
+            reservation.releasedAt = nowIso;
+            reservation.releaseReason = ruleCheck.reason;
+          }
+        } else if (reservation && reservation.status === 'confirmed') {
           promoFreeDelivery = true;
           appliedDeliveryFee = 0;
           promoReason = 'confirmed';
@@ -1226,6 +1502,7 @@ export function createPromoEngine({
           address: String(input.address || existingOrder?.address || '').trim(),
           notes: String(input.notes || existingOrder?.notes || '').trim(),
           items: Array.isArray(input.items) && input.items.length ? input.items : (existingOrder?.items || []),
+          itemsSubtotal: Number(input.itemsSubtotal ?? existingOrder?.itemsSubtotal ?? Math.max(0, subtotal - Number(input.engravingsTotal ?? existingOrder?.engravingsTotal ?? 0))),
           subtotal,
           normalDeliveryFee,
           delivery: appliedDeliveryFee,
@@ -1237,14 +1514,28 @@ export function createPromoEngine({
           giftFee,
           giftMessage: input.giftMessage !== undefined ? input.giftMessage : (existingOrder?.giftMessage || null),
           engravings: input.engravings !== undefined ? input.engravings : (existingOrder?.engravings || null),
+          engravingsBreakdown: input.engravingsBreakdown !== undefined ? input.engravingsBreakdown : (existingOrder?.engravingsBreakdown || []),
+          engravingsTotal: Number(input.engravingsTotal ?? existingOrder?.engravingsTotal ?? 0),
+          essentialsSavings: Number(input.essentialsSavings ?? existingOrder?.essentialsSavings ?? 0),
+          totalSavings: Number(
+            input.totalSavings ??
+            existingOrder?.totalSavings ??
+            (Number(input.essentialsSavings ?? existingOrder?.essentialsSavings ?? 0) + promoDiscount + (promoFreeDelivery ? normalDeliveryFee : 0))
+          ),
+          promoCode: input.promoCode !== undefined ? input.promoCode : (existingOrder?.promoCode || null),
+          promoPercent: Number(input.promoPercent ?? existingOrder?.promoPercent ?? 0),
           promoSavings: promoDiscount,
           promoDiscount,
+          giftSelected: input.giftSelected !== undefined ? Boolean(input.giftSelected) : (giftFee > 0 || Boolean(existingOrder?.giftSelected)),
           total: finalTotal,
           method: String(input.method || existingOrder?.method || '').trim(),
           paymentProvider: String(input.paymentProvider || existingOrder?.paymentProvider || '').trim(),
           paymentRef: resolvedPaymentRef,
           paymentStatus: markConfirmed ? 'complete' : (existingOrder?.paymentStatus === 'complete' ? 'complete' : 'pending'),
           status: markConfirmed ? 'Validé' : (existingOrder?.status === 'Validé' ? 'Validé' : 'En attente'),
+          loyaltyAwarded: existingOrder?.loyaltyAwarded === true || input.loyaltyAwarded === true,
+          loyaltyPointsAwarded: Number(existingOrder?.loyaltyPointsAwarded || input.loyaltyPointsAwarded || 0),
+          isTest: Boolean(input.isTest || existingOrder?.isTest),
           date: existingOrder?.date || nowIso,
           updatedAt: nowIso
         };
@@ -1516,6 +1807,21 @@ export function createPromoEngine({
           return { ok: true, updated: true, orderId: order.id, status: nextStatus };
         }
         return { ok: true, updated: false, orderId: targetId, status: nextStatus };
+      });
+    },
+
+    async markOrderLoyaltyAwarded(orderId, pointsAwarded = 0) {
+      const targetId = String(orderId || '').trim();
+      if (!targetId) return { ok: false };
+      return withLock(async () => {
+        await ensureLoaded();
+        const order = state.orders.find(o => o.id === targetId || o.reference === targetId);
+        if (!order) return { ok: false, notFound: true };
+        order.loyaltyAwarded = true;
+        order.loyaltyPointsAwarded = Math.max(0, Math.round(Number(pointsAwarded || 0)));
+        order.updatedAt = new Date(getNow()).toISOString();
+        await persistState();
+        return { ok: true, orderId: order.id, pointsAwarded: order.loyaltyPointsAwarded };
       });
     }
   };

@@ -343,8 +343,8 @@ const I18N = {
     no_favs: 'Aucun favori pour l\'instant', no_favs_sub: 'Ajoutez des créations en favoris depuis la boutique.',
     explore_shop: 'Explorer la boutique', no_orders: 'Aucune commande trouvée',
     order_now: 'Commander maintenant', no_reviews: 'Aucun avis pour l\'instant',
-    see_products: 'Voir les produits', view_detail: 'Détails', add_cart: 'Panier',
-    view_prod: 'Voir', pending_review: 'En attente', published_review: 'Publié',
+    see_products: 'Voir les produits', view_detail: 'Détails', add_cart: 'Panier', choose_opt: 'Choisir', out_stock: 'Épuisé',
+    view_prod: 'Voir', pending_review: 'En attente', published_review: 'Publié', rejected_review: 'Rejeté',
     pts_avail: 'Points disponibles', no_ref_hist: 'Vous n\'avez pas encore invité d\'ami.'
   },
   en: {
@@ -362,8 +362,8 @@ const I18N = {
     no_favs: 'No favorites yet', no_favs_sub: 'Save your favorite pieces directly from the boutique.',
     explore_shop: 'Explore boutique', no_orders: 'No orders found yet',
     order_now: 'Shop now', no_reviews: 'No reviews submitted yet',
-    see_products: 'Browse products', view_detail: 'Details', add_cart: 'Add to Bag',
-    view_prod: 'View', pending_review: 'Pending', published_review: 'Published',
+    see_products: 'Browse products', view_detail: 'Details', add_cart: 'Add to Bag', choose_opt: 'Select', out_stock: 'Sold out',
+    view_prod: 'View', pending_review: 'Pending', published_review: 'Published', rejected_review: 'Rejected',
     pts_avail: 'Available points', no_ref_hist: 'You have not invited any friends yet.'
   }
 };
@@ -593,9 +593,15 @@ function renderFavorites(items) {
   }
   el.innerHTML = `<div class="fav-grid">${items.map(p => {
     const name = lang === 'en' ? (p.nameEN || p.nameFR) : p.nameFR;
+    const available = p.active !== false && p.inStock !== false && Number(p.stock ?? 0) > 0;
+    const addBtn = !available
+      ? `<button type="button" class="fav-add" disabled style="opacity:.45;cursor:not-allowed">${esc(t('out_stock'))}</button>`
+      : (p.requiresSelection
+        ? `<a class="fav-add" style="text-align:center;text-decoration:none" href="index.html?product=${esc(p.id)}">${esc(t('choose_opt'))}</a>`
+        : `<button type="button" class="fav-add" onclick="addToCart('${esc(p.id)}')">${esc(t('add_cart'))}</button>`);
     return `<div class="fav-card">
       <div class="fav-img">${p.img ? `<img src="${esc(p.img)}" alt="${esc(name)}" loading="lazy" onerror="this.style.display='none'">` : '<div class="fav-img-placeholder">✦</div>'}<button type="button" class="fav-heart" onclick="removeFav('${esc(p.id)}')" aria-label="Remove favorite">♥</button></div>
-      <div class="fav-info"><div class="fav-name">${esc(name)}</div><div class="fav-price">${fmt(p.price)}</div><div class="fav-actions"><button type="button" class="fav-add" onclick="addToCart('${esc(p.id)}')">${esc(t('add_cart'))}</button><a class="fav-view" href="index.html?product=${esc(p.id)}">${esc(t('view_prod'))}</a></div></div>
+      <div class="fav-info"><div class="fav-name">${esc(name)}</div><div class="fav-price">${fmt(p.price)}</div><div class="fav-actions">${addBtn}<a class="fav-view" href="index.html?product=${esc(p.id)}">${esc(t('view_prod'))}</a></div></div>
     </div>`;
   }).join('')}</div>`;
 }
@@ -612,13 +618,63 @@ async function removeFav(id) {
   }
 }
 
+function getKnownProductForAccount(id) {
+  const favMatch = Array.isArray(dashboardData?.favoriteItems)
+    ? dashboardData.favoriteItems.find(p => String(p.id) === String(id))
+    : null;
+  if (favMatch) return favMatch;
+  const cachedProds = getCache('products', []);
+  return Array.isArray(cachedProds) ? cachedProds.find(p => String(p.id) === String(id)) : null;
+}
+
+function accountProductRequiresSelection(p) {
+  if (!p) return true;
+  if (p.requiresSelection) return true;
+  return Boolean(
+    (Array.isArray(p.sizes) && p.sizes.length) ||
+    (Array.isArray(p.pointures) && p.pointures.length) ||
+    (Array.isArray(p.colors) && p.colors.length) ||
+    (Array.isArray(p.volumes) && p.volumes.length) ||
+    (p.variants && typeof p.variants === 'object' && Object.keys(p.variants).length) ||
+    p.engraving?.enabled
+  );
+}
+
 function addToCart(id) {
+  const prod = getKnownProductForAccount(id);
+  if (!prod || prod.active === false || prod.inStock === false || Number(prod.stock ?? 0) <= 0) {
+    toast(lang === 'en' ? 'This item is currently unavailable' : 'Cet article est actuellement indisponible', '⚠️');
+    return;
+  }
+  if (accountProductRequiresSelection(prod)) {
+    window.location.href = 'index.html?product=' + encodeURIComponent(id);
+    return;
+  }
   const cart = getCache('cart', []);
-  const existing = cart.find(i => String(i.id) === String(id));
-  if (existing) existing.qty = (existing.qty || 1) + 1;
-  else cart.push({ id, qty: 1 });
+  const existing = cart.find(i => String(i.id) === String(id) && !i.size && !i.pointure && !i.color && !i.volume && !i.engravingText);
+  const currentQty = cart.filter(i => String(i.id) === String(id)).reduce((s, i) => s + Number(i.qty || 1), 0);
+  const maxStock = Number(prod.stock ?? 0);
+  if (currentQty + 1 > maxStock) {
+    toast(lang === 'en' ? `Maximum available stock (${maxStock}) reached` : `Stock maximum disponible (${maxStock}) atteint`, '⚠️');
+    return;
+  }
+  if (existing) existing.qty = Number(existing.qty || 1) + 1;
+  else cart.push({ id: String(id), qty: 1, lineKey: String(id) });
   localStorage.setItem('lemil_cart', JSON.stringify(cart));
   toast(lang === 'en' ? 'Added to bag!' : 'Ajouté au panier !', '✦');
+}
+
+function formatOrderItemLineHtml(i) {
+  const itemName = lang === 'en' ? (i.nameEN || i.nameFR || i.name || 'Creation') : (i.nameFR || i.name || 'Création');
+  const vars = [i.size ? `${lang === 'en' ? 'Size' : 'Taille'}: ${i.size}` : '', i.pointure ? `${lang === 'en' ? 'Shoe size' : 'Pointure'}: ${i.pointure}` : '', i.color ? `${lang === 'en' ? 'Color' : 'Couleur'}: ${i.color}` : '', i.volume ? `${lang === 'en' ? 'Volume' : 'Contenance'}: ${i.volume}` : ''].filter(Boolean);
+  const eng = i.engravingText ? `<div style="font-size:11px;color:var(--gold)">💍 « ${esc(i.engravingText)} »${Number(i.engravingPrice || 0) > 0 ? ` (+${fmt(i.engravingPrice)})` : ''}</div>` : '';
+  const unit = Number(i.unitPrice ?? i.price ?? 0);
+  const qty = Math.max(1, Number(i.qty || 1));
+  return `<div class="order-item">
+    <span class="order-item-name">${esc(itemName)}${vars.length ? `<div style="font-size:11px;color:var(--muted)">${esc(vars.join(' · '))}</div>` : ''}${eng}</span>
+    <span class="order-item-qty">× ${qty}</span>
+    <span class="order-item-price">${fmt(Number(i.lineTotal ?? (unit * qty)))}</span>
+  </div>`;
 }
 
 function renderOrders(orders) {
@@ -635,7 +691,7 @@ function renderOrders(orders) {
         <div><div class="order-id">Commande<strong>#${esc(o.id)}</strong></div><div class="order-date">${esc(dateStr)}</div></div>
         <div style="text-align:right"><span class="order-status ${esc(o.statusKey || 'pending')}">${esc(label)}</span><div class="order-total">${fmt(o.total)}</div></div>
       </div>
-      <div class="order-items">${(o.items || []).map(i => `<div class="order-item"><span class="order-item-name">${esc(i.name || 'Création')}</span><span class="order-item-qty">× ${Number(i.qty || 1)}</span><span class="order-item-price">${fmt((i.price || 0) * (i.qty || 1))}</span></div>`).join('')}</div>
+      <div class="order-items">${(o.items || []).map(formatOrderItemLineHtml).join('')}</div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <span style="font-size:11px;color:var(--muted)">${esc(o.city || 'Douala')} ${o.quartier ? '· ' + esc(o.quartier) : ''}</span>
         <button type="button" class="btn btn-outline" style="padding:6px 12px;font-size:10px" onclick="openOrderDetail('${esc(o.id)}')">${esc(t('view_detail'))}</button>
@@ -652,13 +708,24 @@ async function openOrderDetail(orderId) {
     const o = res.order;
     if (!o) return;
     const label = lang === 'en' ? (o.statusLabelEN || o.statusLabelFR) : o.statusLabelFR;
+    const isFree = Boolean(o.promoFreeDelivery || (Number(o.deliveryFee || 0) === 0 && Number(o.normalDeliveryFee || 0) > 0));
+    const deliveryDisplay = isFree
+      ? `<span style="color:#4ADE80;font-weight:600">${lang === 'en' ? 'FREE (0 FCFA)' : 'GRATUIT (0 FCFA)'}</span>${Number(o.normalDeliveryFee || 0) > 0 ? ` <span style="text-decoration:line-through;color:var(--muted)">${fmt(o.normalDeliveryFee)}</span>` : ''}`
+      : fmt(o.deliveryFee || 0);
     document.getElementById('order-modal-body').innerHTML = `
       <h3 id="order-modal-title" style="font-family:var(--font-display);font-size:24px;color:var(--gold);margin-bottom:6px">#${esc(o.id)}</h3>
       <p style="font-size:12px;color:var(--muted);margin-bottom:14px">${esc(label)} · ${new Date(o.date).toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR')}</p>
-      <div class="order-items">${(o.items || []).map(i => `<div class="order-item"><span class="order-item-name">${esc(i.name || 'Article')}</span><span class="order-item-qty">× ${Number(i.qty || 1)}</span><span class="order-item-price">${fmt((i.price || 0) * (i.qty || 1))}</span></div>`).join('')}</div>
+      <div class="order-items">${(o.items || []).map(formatOrderItemLineHtml).join('')}</div>
       <div style="font-size:12px;margin-top:12px;line-height:1.8">
         <div><strong>${lang === 'en' ? 'Delivery' : 'Livraison'}:</strong> ${esc(o.city || 'Douala')} ${o.quartier ? '· ' + esc(o.quartier) : ''} (${esc(o.address || '—')})</div>
-        <div><strong>${lang === 'en' ? 'Delivery fee' : 'Frais de livraison'}:</strong> ${fmt(o.deliveryFee || 0)}</div>
+        <div><strong>${lang === 'en' ? 'Subtotal' : 'Sous-total'}:</strong> ${fmt(o.subtotal || 0)}</div>
+        ${Number(o.engravingsTotal || 0) > 0 ? `<div><strong>${lang === 'en' ? 'Engravings' : 'Frais de gravure'}:</strong> ${fmt(o.engravingsTotal)}</div>` : ''}
+        ${(Number(o.giftFee || 0) > 0 || o.giftMessage) ? `<div><strong>${lang === 'en' ? 'Gift option' : 'Option cadeau'}:</strong> ${fmt(o.giftFee || 0)}${o.giftMessage ? ` (« ${esc(o.giftMessage)} »)` : ''}</div>` : ''}
+        ${Number(o.essentialsSavings || 0) > 0 ? `<div style="color:#4ADE80"><strong>Pack 3 pour 1000 FCFA:</strong> -${fmt(o.essentialsSavings)}</div>` : ''}
+        ${Number(o.promoDiscount || 0) > 0 ? `<div style="color:#4ADE80"><strong>${lang === 'en' ? 'Promo code' : 'Code promo'} (${esc(o.promoCode || '')}):</strong> -${fmt(o.promoDiscount)}</div>` : ''}
+        <div><strong>${lang === 'en' ? 'Delivery fee' : 'Frais de livraison'}:</strong> ${deliveryDisplay}</div>
+        ${Number(o.totalSavings || 0) > 0 ? `<div style="color:#4ADE80"><strong>${lang === 'en' ? 'Total saved' : 'Montant économisé'}:</strong> ${fmt(o.totalSavings)}</div>` : ''}
+        ${Number(o.loyaltyPointsAwarded || 0) > 0 ? `<div style="color:var(--gold)"><strong>${lang === 'en' ? 'Loyalty points earned' : 'Points fidélité gagnés'}:</strong> +${Number(o.loyaltyPointsAwarded)} pts</div>` : ''}
         <div style="font-size:16px;color:var(--gold);margin-top:6px"><strong>Total:</strong> ${fmt(o.total || 0)}</div>
       </div>`;
     document.getElementById('order-modal').classList.add('open');
@@ -697,8 +764,8 @@ function renderReviews(reviews) {
   el.innerHTML = `<div class="reviews-list">${reviews.map(r => `
     <div class="review-card">
       <div class="review-head">
-        <div style="color:var(--gold)">${'★'.repeat(Math.max(1, Math.min(5, r.stars || 5)))}</div>
-        <span class="order-status ${r.status === 'pending' ? '' : 'delivered'}">${esc(r.status === 'pending' ? t('pending_review') : t('published_review'))}</span>
+        <div style="color:var(--gold)">${'★'.repeat(Math.max(1, Math.min(5, r.stars || 5)))}${r.verified ? ` <span style="font-size:10px;color:#4ADE80;margin-left:6px">✔ ${lang === 'en' ? 'Verified' : 'Achat vérifié'}</span>` : ''}</div>
+        <span class="order-status ${r.status === 'pending' ? '' : (r.status === 'rejected' ? 'cancelled' : 'delivered')}">${esc(r.status === 'pending' ? t('pending_review') : (r.status === 'rejected' ? t('rejected_review') : t('published_review')))}</span>
       </div>
       <div style="font-size:12px;color:var(--gold);margin-bottom:4px">${esc((lang === 'en' ? r.productNameEN : r.productNameFR) || 'L\'Empreinte D\'Emil')}</div>
       <div style="font-size:13px">"${esc(r.text || '')}"</div>
@@ -770,7 +837,7 @@ function initAccountRealtime() {
   if (window.__emilAccountRealtimeStarted) return;
   window.__emilAccountRealtimeStarted = true;
   const handleEventType = async (type) => {
-    if (type === 'account_update' || type === 'store_update') {
+    if (type === 'account_update' || type === 'store_update' || type === 'products_update' || type === 'reviews_update' || type === 'promo_update' || type === 'insights_update') {
       try {
         const cfgRes = await apiJson('/api/account/public-config');
         publicConfig = cfgRes.config || null;

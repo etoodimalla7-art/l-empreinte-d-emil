@@ -96,9 +96,17 @@ export function normalizeOptionList(rawList, basePrice = 0, fallbackToBasePrice 
 export function normalizeProductVariants(product) {
   if (!product || typeof product !== 'object') return [];
   const basePrice = Math.max(0, Math.round(Number(product.price || 0)));
-  const raw = toArrayList(product.variants).length
-    ? product.variants
-    : (toArrayList(product.volumes).length ? product.volumes : product.options);
+  const hasScopedVariantMap = product.variants && typeof product.variants === 'object' && !Array.isArray(product.variants) && (
+    product.variants.pointures !== undefined ||
+    product.variants.sizes !== undefined ||
+    product.variants.colors !== undefined ||
+    product.variants.volumes !== undefined
+  );
+  const raw = hasScopedVariantMap
+    ? (toArrayList(product.variants.volumes).length ? product.variants.volumes : (toArrayList(product.volumes).length ? product.volumes : product.options))
+    : (toArrayList(product.variants).length
+      ? product.variants
+      : (toArrayList(product.volumes).length ? product.volumes : product.options));
   return normalizeOptionList(raw, basePrice, true);
 }
 
@@ -133,9 +141,30 @@ export function resolveProductItemSelection(product, rawItem = {}) {
   }
 
   const basePrice = Math.max(0, Math.round(Number(product.price || 0)));
+  const scopedVariants = product.variants && typeof product.variants === 'object' && !Array.isArray(product.variants)
+    ? product.variants
+    : null;
+  const mergeOptionLists = (primaryRaw, overrideRaw) => {
+    const baseOpts = normalizeOptionList(primaryRaw, basePrice, false);
+    const overOpts = normalizeOptionList(overrideRaw, basePrice, false);
+    if (!overOpts.length) return baseOpts;
+    if (!baseOpts.length) return overOpts;
+    const byKey = new Map(baseOpts.map(opt => [opt.key, { ...opt }]));
+    for (const ov of overOpts) {
+      const existing = byKey.get(ov.key);
+      if (existing) {
+        if (ov.price !== null) existing.price = ov.price;
+        if (ov.stock !== null) existing.stock = ov.stock;
+      } else {
+        byKey.set(ov.key, { ...ov });
+      }
+    }
+    return [...byKey.values()];
+  };
   const variantList = normalizeProductVariants(product);
-  const sizeList = normalizeOptionList(product.sizes, basePrice, false);
-  const colorList = normalizeOptionList(product.colors, basePrice, false);
+  const sizeList = mergeOptionLists(product.sizes, scopedVariants?.sizes);
+  const colorList = mergeOptionLists(product.colors, scopedVariants?.colors);
+  const pointureList = mergeOptionLists(product.pointures ?? product.shoeSizes, scopedVariants?.pointures);
 
   const nestedVariants = rawItem.variants && typeof rawItem.variants === 'object' ? rawItem.variants : {};
   const requestedVolume = cleanText(
@@ -144,6 +173,10 @@ export function resolveProductItemSelection(product, rawItem = {}) {
   );
   const requestedSize = cleanText(rawItem.size ?? nestedVariants.size ?? nestedVariants.taille, '');
   const requestedColor = cleanText(rawItem.color ?? nestedVariants.color ?? nestedVariants.couleur, '');
+  const requestedPointure = cleanText(
+    rawItem.pointure ?? rawItem.shoeSize ?? rawItem.shoe_size ?? nestedVariants.pointure ?? nestedVariants.shoeSize,
+    ''
+  );
 
   let matchedVariant = null;
   if (requestedVolume) {
@@ -192,6 +225,20 @@ export function resolveProductItemSelection(product, rawItem = {}) {
     }
   }
 
+  let matchedPointure = null;
+  if (requestedPointure) {
+    const pointureKey = normalizeMatchKey(requestedPointure);
+    if (pointureList.length > 0) {
+      matchedPointure = pointureList.find(p => p.key === pointureKey) || null;
+      if (!matchedPointure) {
+        const err = new Error(`Pointure "${requestedPointure}" introuvable pour "${productName}".`);
+        err.status = 400;
+        err.code = 'invalid_variant';
+        throw err;
+      }
+    }
+  }
+
   let unitPrice = basePrice;
   if (matchedVariant && Number.isFinite(matchedVariant.price) && matchedVariant.price > 0) {
     unitPrice = matchedVariant.price;
@@ -199,6 +246,8 @@ export function resolveProductItemSelection(product, rawItem = {}) {
     unitPrice = matchedSize.price;
   } else if (matchedColor && Number.isFinite(matchedColor.price) && matchedColor.price > 0) {
     unitPrice = matchedColor.price;
+  } else if (matchedPointure && Number.isFinite(matchedPointure.price) && matchedPointure.price > 0) {
+    unitPrice = matchedPointure.price;
   }
 
   const productHasStock = product.stock !== undefined && product.stock !== null && product.stock !== '' && Number.isFinite(Number(product.stock));
@@ -208,7 +257,10 @@ export function resolveProductItemSelection(product, rawItem = {}) {
   const resolvedSize = matchedSize ? matchedSize.name : (requestedSize || null);
   const resolvedColor = matchedColor ? matchedColor.name : (requestedColor || null);
   const resolvedVolume = matchedVariant ? matchedVariant.name : (requestedVolume || null);
-  const lineKey = [productId, resolvedSize || '', resolvedColor || '', resolvedVolume || ''].join('|');
+  const resolvedPointure = matchedPointure ? matchedPointure.name : (requestedPointure || null);
+  const lineKeyParts = [productId, resolvedSize || '', resolvedColor || '', resolvedVolume || ''];
+  if (resolvedPointure) lineKeyParts.push(resolvedPointure);
+  const lineKey = lineKeyParts.join('|');
 
   const clientSubmittedPrice = rawItem.price !== undefined && rawItem.price !== null && rawItem.price !== ''
     ? Math.round(Number(rawItem.price))
@@ -224,6 +276,7 @@ export function resolveProductItemSelection(product, rawItem = {}) {
     size: resolvedSize,
     color: resolvedColor,
     volume: resolvedVolume,
+    pointure: resolvedPointure,
     lineKey,
     isEssential: Boolean(product.isEssential ?? product.is_essential),
     productStock,
@@ -382,13 +435,19 @@ export function resolveEngravingsPricing({ resolvedLines = [], rawEngravings = n
 }
 
 export function resolveGiftPricing({ input = {}, giftSettings = null, ftMap = null, isCatalogMode = true } = {}) {
-  const gs = giftSettings && typeof giftSettings === 'object' && !Array.isArray(giftSettings) ? giftSettings : null;
+  const gsRaw = giftSettings && typeof giftSettings === 'object' && !Array.isArray(giftSettings) ? giftSettings : null;
+  const gsConfigured = gsRaw && (
+    gsRaw.enabled !== undefined ||
+    gsRaw.price !== undefined ||
+    gsRaw.labelFR !== undefined ||
+    gsRaw.titleFR !== undefined
+  ) ? gsRaw : null;
   const ft = ftMap && typeof ftMap === 'object' && !Array.isArray(ftMap) ? ftMap : null;
 
   const ftToggleRaw = ft ? (ft['ft_ft-gift-enabled'] ?? ft['ft-gift-enabled']) : undefined;
   const explicitGiftDisabled =
-    (ftToggleRaw === false && gs?.enabled !== true) ||
-    (gs && gs.enabled === false && ftToggleRaw !== true);
+    (ftToggleRaw === false && gsConfigured?.enabled !== true) ||
+    (gsConfigured && gsConfigured.enabled === false && ftToggleRaw !== true);
 
   const clientGiftFeeRaw = input.giftFee ?? input.giftPrice;
   const clientGiftFee = clientGiftFeeRaw !== undefined && clientGiftFeeRaw !== null && clientGiftFeeRaw !== ''
@@ -420,8 +479,8 @@ export function resolveGiftPricing({ input = {}, giftSettings = null, ftMap = nu
     };
   }
 
-  if (gs) {
-    const officialPrice = Math.max(0, Math.round(Number(gs.price || 0)));
+  if (gsConfigured) {
+    const officialPrice = Math.max(0, Math.round(Number(gsConfigured.price || 0)));
     const tampered = clientGiftFee !== null && clientGiftFee !== officialPrice;
     return {
       giftSelected: true,
@@ -465,6 +524,7 @@ export function normalizeProductRecord(raw) {
     volumes: raw.volumes ?? legacy.volumes,
     options: raw.options ?? legacy.options,
     sizes: raw.sizes ?? legacy.sizes,
+    pointures: raw.pointures ?? raw.shoeSizes ?? legacy.pointures ?? legacy.shoeSizes,
     colors: raw.colors ?? legacy.colors,
     engraving: (raw.engraving && typeof raw.engraving === 'object' && Object.keys(raw.engraving).length)
       ? raw.engraving
@@ -817,7 +877,7 @@ export function createPricingService({
   }
 
   async function calculateOrderQuote(input = {}, options = {}) {
-    const mutatePromoReservation = Boolean(options.reservePromoCode && input.promoCode);
+    const mutatePromoReservation = Boolean((options.reservePromoCode || input.mutatePromoReservation) && input.promoCode);
     const orderId = cleanText(input.orderId || input.id || input.reference, '');
     const city = cleanText(input.city || input.rawCity, 'Douala') || 'Douala';
     const quartier = cleanText(input.quartier, '');
@@ -921,6 +981,7 @@ export function createPricingService({
           size: line.size,
           color: line.color,
           volume: line.volume,
+          pointure: line.pointure || null,
           lineKey: line.lineKey,
           isEssential: line.isEssential,
           engravingText: lineEng?.text || null,
@@ -1057,8 +1118,23 @@ export function createPricingService({
       customDeliveryFees: pricingCfg?.deliveryFees
     });
 
-    const freeDeliveryEligible = Boolean(promoStatus?.eligibleNow);
+    let freeDeliveryEligible = Boolean(promoStatus?.eligibleNow);
+    let freeDeliveryReason = promoStatus?.status || 'unavailable';
+    if (promoEngine && typeof promoEngine.evaluateEligibility === 'function') {
+      const ruleEval = await promoEngine.evaluateEligibility({
+        subtotal,
+        city,
+        quartier,
+        customQuartiers: pricingCfg?.quartiers
+      }).catch(() => null);
+      if (ruleEval) {
+        freeDeliveryEligible = Boolean(ruleEval.eligible);
+        freeDeliveryReason = ruleEval.reason || freeDeliveryReason;
+      }
+    }
     const deliveryFee = freeDeliveryEligible ? 0 : normalDeliveryFee;
+    const deliverySavings = freeDeliveryEligible ? normalDeliveryFee : 0;
+    const totalSavings = essentialsSavings + promoDiscount + deliverySavings;
     const total = Math.max(0, subtotal - promoDiscount + giftResult.giftFee + deliveryFee);
 
     return {
@@ -1082,8 +1158,10 @@ export function createPricingService({
       promoDiscount,
       normalDeliveryFee,
       deliveryFee,
+      deliverySavings,
+      totalSavings,
       promoFreeDelivery: freeDeliveryEligible,
-      freeDeliveryStatus: promoStatus?.status || 'unavailable',
+      freeDeliveryStatus: freeDeliveryReason,
       remainingFreeSlots: Number(promoStatus?.remainingSlots ?? 0),
       total,
       validatedItems,

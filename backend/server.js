@@ -35,6 +35,17 @@ import {
   extractMediaInventoryFromStore,
   decodeAndValidateBase64Asset
 } from './media-migration.js';
+import {
+  createPricingService
+} from './pricing-service.js';
+import {
+  DEFAULT_INSIGHTS_CONFIG,
+  normalizeInsightsConfig,
+  normalizePhoneDigits,
+  validateReviewSubmission,
+  computeStoreInsights,
+  getComplementaryRecommendations
+} from './store-insights-service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2698,7 +2709,8 @@ const REALTIME_PUBLIC_EVENT_TYPES = new Set([
   'promo_update',
   'christmas_update',
   'account_update',
-  'concours_update'
+  'concours_update',
+  'insights_update'
 ]);
 
 const REALTIME_PUBLIC_STORE_KEYS = new Set([
@@ -2711,6 +2723,9 @@ const REALTIME_PUBLIC_STORE_KEYS = new Set([
   'quartiers',
   'promos',
   'promoCodes',
+  'bundleRelations',
+  'storeInsightsConfig',
+  'promoDeliveryConfig',
   PROMO_BANNER_STORE_KEY,
   'lookbook',
   'lookProducts',
@@ -2739,6 +2754,7 @@ const REALTIME_ALLOWED_ACTIONS = new Set([
   'toggle',
   'confirmed',
   'released',
+  'rejected',
   'order_reserved',
   'participate',
   'stock',
@@ -2773,8 +2789,11 @@ function startFirebaseRealtimeBridge(db, app) {
         app.broadcastRealtimeEvent({ type: 'christmas_update', action });
       } else if (key === 'reviews') {
         app.broadcastRealtimeEvent({ type: 'reviews_update', action });
-      } else if (key === 'promoBanner') {
+        app.broadcastRealtimeEvent({ type: 'insights_update', action });
+      } else if (key === 'promoBanner' || key === 'promoDeliveryConfig') {
         app.broadcastRealtimeEvent({ type: 'promo_update', action });
+      } else if (key === 'storeInsightsConfig' || key === 'bundleRelations') {
+        app.broadcastRealtimeEvent({ type: 'insights_update', action });
       } else if (key === 'accountConfig') {
         app.broadcastRealtimeEvent({ type: 'account_update', action });
       } else if (['concoursConfig', 'concoursLots', 'concoursQuiz', 'concoursWinners'].includes(key)) {
@@ -2994,6 +3013,109 @@ function createServer(options = {}) {
     reservationTtlMs: options.reservationTtlMs,
     pendingReservationTtlMs: options.pendingReservationTtlMs
   });
+
+  const pricingService = createPricingService({
+    readStoreValue,
+    writeStoreValue,
+    getSupabaseClient: getSupa,
+    getFirebaseAdminDb: getFbDb,
+    getPricingOverrides: resolvePricingConfig,
+    promoEngine
+  });
+
+  let orderMirrorQueue = Promise.resolve();
+  function withOrderMirrorLock(fn) {
+    const run = orderMirrorQueue.then(() => fn());
+    orderMirrorQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function mirrorOrderToStoreAndLoyalty(order, { awardLoyalty = false } = {}) {
+    if (!order || !order.id) return { mirrored: false, loyaltyPointsAwarded: 0 };
+    return withOrderMirrorLock(async () => {
+      const existingRaw = await readStoreValue('orders').catch(() => []);
+      const existingList = Array.isArray(existingRaw)
+        ? existingRaw.filter(Boolean)
+        : Object.values(existingRaw && typeof existingRaw === 'object' ? existingRaw : {}).filter(Boolean);
+
+      const targetId = String(order.id || order.reference || '').trim();
+      const idx = existingList.findIndex(o => String(o.id || o.reference || '').trim() === targetId);
+      const prevOrder = idx >= 0 ? existingList[idx] : {};
+      let nextOrder = { ...prevOrder, ...order, id: targetId };
+
+      let pointsAwardedNow = 0;
+      const alreadyAwarded = Boolean(prevOrder.loyaltyAwarded || nextOrder.loyaltyAwarded);
+      if (awardLoyalty && !alreadyAwarded && nextOrder.isTest !== true) {
+        try {
+          const [ftMapRaw, rulesRaw, custRaw] = await Promise.all([
+            readStoreValue('ft_').catch(() => ({})),
+            readStoreValue('loyaltyRules').catch(() => ({})),
+            readStoreValue('loyaltyCustomers').catch(() => ({}))
+          ]);
+          const ftMap = ftMapRaw && typeof ftMapRaw === 'object' ? ftMapRaw : {};
+          const loyaltyEnabled = ftMap['ft_ft-loyalty-enabled'] !== false && ftMap['ft-loyalty-enabled'] !== false;
+          const rawPhone = cleanText(nextOrder.phone || nextOrder.customerPhone, '');
+          const digits = normalizePhoneDigits(rawPhone);
+          if (loyaltyEnabled && digits) {
+            const rules = rulesRaw && typeof rulesRaw === 'object' ? rulesRaw : {};
+            const ptsPerOrder = Math.max(0, Number(rules.ptsPerOrder ?? 10));
+            const ptsPer1000 = Math.max(0, Number(rules.ptsPer1000 ?? 1));
+            pointsAwardedNow = Math.max(0, Math.round(ptsPerOrder + Math.floor(Number(nextOrder.total || 0) / 1000) * ptsPer1000));
+            const customersMap = custRaw && typeof custRaw === 'object' && !Array.isArray(custRaw) ? { ...custRaw } : {};
+            let matchedKey = Object.keys(customersMap).find(k => normalizePhoneDigits(k) === digits) || rawPhone;
+            const prevCust = customersMap[matchedKey] && typeof customersMap[matchedKey] === 'object' ? customersMap[matchedKey] : {};
+            const prevOrders = Array.isArray(prevCust.awardedOrderIds) ? prevCust.awardedOrderIds : [];
+            if (!prevOrders.includes(targetId)) {
+              customersMap[matchedKey] = {
+                ...prevCust,
+                name: nextOrder.name || prevCust.name || 'Client',
+                phone: rawPhone || prevCust.phone || matchedKey,
+                points: Math.max(0, Number(prevCust.points || 0) + pointsAwardedNow),
+                spent: Math.max(0, Number(prevCust.spent || 0) + Number(nextOrder.total || 0)),
+                awardedOrderIds: [...prevOrders, targetId].slice(-100),
+                updatedAt: new Date().toISOString()
+              };
+              await writeStoreValue('loyaltyCustomers', customersMap, 'set').catch(() => {});
+            }
+            nextOrder.loyaltyAwarded = true;
+            nextOrder.loyaltyPointsAwarded = pointsAwardedNow;
+            if (typeof promoEngine.markOrderLoyaltyAwarded === 'function') {
+              await promoEngine.markOrderLoyaltyAwarded(targetId, pointsAwardedNow).catch(() => {});
+            }
+          }
+        } catch (loyErr) {
+          console.warn('[Loyalty] attribution serveur ignorée:', loyErr?.message || loyErr);
+        }
+      }
+
+      const nextList = idx >= 0
+        ? existingList.map((item, i) => (i === idx ? nextOrder : item))
+        : [nextOrder, ...existingList].slice(0, 500);
+      await writeStoreValue('orders', nextList, 'set').catch(() => {});
+      return { mirrored: true, loyaltyPointsAwarded: pointsAwardedNow, order: nextOrder };
+    });
+  }
+
+  async function loadMergedOrdersForStats() {
+    const [promoOrders, storedOrdersRaw, statusesRaw] = await Promise.all([
+      promoEngine.listOrders().catch(() => []),
+      readStoreValue('orders').catch(() => []),
+      readStoreValue('orderStatuses').catch(() => ({}))
+    ]);
+    const storedArr = Array.isArray(storedOrdersRaw)
+      ? storedOrdersRaw
+      : (storedOrdersRaw && typeof storedOrdersRaw === 'object' ? Object.values(storedOrdersRaw) : []);
+    const statusMap = statusesRaw && typeof statusesRaw === 'object' && !Array.isArray(statusesRaw) ? statusesRaw : {};
+    return {
+      orders: [...storedArr, ...(Array.isArray(promoOrders) ? promoOrders : [])].filter(Boolean),
+      orderStatuses: statusMap
+    };
+  }
+
+  async function getInsightsConfig() {
+    const raw = await readStoreValue('storeInsightsConfig').catch(() => null);
+    return normalizeInsightsConfig(raw || DEFAULT_INSIGHTS_CONFIG);
+  }
 
   app.disable('x-powered-by');
 
@@ -3649,6 +3771,54 @@ function createServer(options = {}) {
     }
   });
 
+  app.post('/api/pricing/quote', rateLimit('pricing-quote', { windowMs: 60_000, max: 180 }), async (request, response) => {
+    try {
+      const body = request.body || {};
+      const quote = await pricingService.calculateOrderQuote({
+        ...body,
+        mutatePromoReservation: false
+      });
+      return response.json(quote);
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Calcul tarifaire impossible.'
+      });
+    }
+  });
+
+  app.post('/api/promo-codes/validate', rateLimit('promo-code-validate', { windowMs: 60_000, max: 60 }), async (request, response) => {
+    try {
+      const code = cleanText(request.body?.code, '');
+      const discountBase = Math.max(0, Math.round(Number(request.body?.subtotal ?? request.body?.discountBase ?? 0)));
+      const result = await pricingService.evaluatePromoCodeReadOnly({
+        code,
+        discountBase,
+        orderId: cleanText(request.body?.orderId, '')
+      });
+      if (!result.valid) {
+        return response.status(400).json({
+          ok: false,
+          valid: false,
+          discount: 0,
+          discountAmount: 0,
+          reason: result.reason,
+          error: 'Code promo invalide ou déjà utilisé.'
+        });
+      }
+      return response.json({
+        ok: true,
+        valid: true,
+        code: result.code,
+        discount: result.discountPercent,
+        discountPercent: result.discountPercent,
+        discountAmount: result.discountAmount
+      });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Vérification code promo impossible.' });
+    }
+  });
+
   app.post('/api/promo/free-delivery/reserve', rateLimit('promo-reserve', { windowMs: 60_000, max: 120 }), async (request, response) => {
     try {
       const body = request.body || {};
@@ -3687,12 +3857,25 @@ function createServer(options = {}) {
       if (!orderId) {
         return response.status(400).json({ ok: false, error: 'orderId obligatoire.' });
       }
+      const existingList = await promoEngine.listOrders();
+      const existingOrder = existingList.find(o => o.id === orderId || o.reference === orderId);
       const result = await promoEngine.releaseSlot({
         orderId,
         reason: cleanText(body.reason, 'cancelled'),
         status: cleanText(body.status, 'released'),
         actor: 'checkout-client'
       });
+      await pricingService.releasePromoCodeReservation({
+        orderId,
+        promoCode: existingOrder?.promoCode || cleanText(body.promoCode, '')
+      }).catch(() => {});
+      if (result.released) {
+        const updatedList = await promoEngine.listOrders();
+        const updatedOrder = updatedList.find(o => o.id === orderId || o.reference === orderId);
+        if (updatedOrder) {
+          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+        }
+      }
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
@@ -3719,20 +3902,60 @@ function createServer(options = {}) {
       }
       const city = cleanText(body.city || body.rawCity, 'Douala');
       const quartier = cleanText(body.quartier, '');
-      // Security: public checkout creation MUST NEVER self-confirm payment or consume permanent promo slots.
-      // Orders start as pending ('En attente') with a held slot until verified via webhook, NotchPay API, or admin confirmation.
+      const orderId = cleanText(body.orderId || body.id || body.reference, `EMIL-${Date.now()}`);
+
+      // Step A: Authoritative server-side quote & stock + variant + promo reservation validation
+      const quote = await pricingService.calculateOrderQuote({
+        ...body,
+        orderId,
+        city,
+        quartier,
+        mutatePromoReservation: true
+      });
+
+      const preservedEngravings = quote.engravingsBreakdown.length > 0
+        ? (body.engravings ?? quote.engravingsBreakdown)
+        : (body.engravings !== undefined ? body.engravings : null);
+
+      // Security: public checkout creation MUST NEVER self-confirm payment or consume permanent promo/delivery slots.
+      // Orders start as pending ('En attente') with held reservations until verified via webhook, NotchPay API, or admin confirmation.
       const result = await promoEngine.confirmOrder({
         ...body,
-        orderId: cleanText(body.orderId || body.id || body.reference, `EMIL-${Date.now()}`),
+        orderId,
         name,
         phone,
         city,
         quartier,
         address,
+        items: quote.validatedItems.length ? quote.validatedItems : (Array.isArray(body.items) ? body.items : []),
+        engravings: preservedEngravings,
+        engravingsBreakdown: quote.engravingsBreakdown,
+        engravingsTotal: quote.engravingsTotal,
+        itemsSubtotal: quote.itemsSubtotal,
+        essentialsSavings: quote.essentialsSavings,
+        totalSavings: quote.totalSavings,
+        subtotal: quote.subtotal,
+        giftSelected: quote.giftSelected,
+        giftFee: quote.giftFee,
+        giftMessage: quote.giftMessage,
+        promoCode: quote.promoCode,
+        promoPercent: quote.promoPercent,
+        promoDiscount: quote.promoDiscount,
+        deliveryFee: body.deliveryFee !== undefined ? body.deliveryFee : quote.deliveryFee,
         confirmPayment: false,
         trustedVerification: false,
         actor: body.channel === 'whatsapp' ? 'whatsapp-checkout' : 'checkout-order-create'
       });
+
+      if (quote.tamperCorrected) {
+        result.tamperCorrected = true;
+        result.tamperFlags = quote.tamperFlags;
+      }
+
+      if (result.order) {
+        await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: false }).catch(() => {});
+      }
+
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
@@ -3916,10 +4139,19 @@ function createServer(options = {}) {
           trustedVerification: true,
           actor: 'notchpay-verify'
         });
+        if (result.order) {
+          await pricingService.finalizePromoCodeConsumption({
+            orderId: result.order.id,
+            promoCode: result.order.promoCode || existing?.promoCode
+          }).catch(() => {});
+          const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
+          if (loyaltySync?.order) result.order = loyaltySync.order;
+        }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
         broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'confirmed' });
         return response.json({ ok: true, verified: true, action: 'confirmed', ...result });
       }
       if (check.failed) {
@@ -3929,6 +4161,15 @@ function createServer(options = {}) {
           status: check.status?.includes('fail') || check.status?.includes('reject') ? 'failed' : 'cancelled',
           actor: 'notchpay-verify'
         });
+        await pricingService.releasePromoCodeReservation({
+          orderId: targetOrderId,
+          promoCode: existing?.promoCode
+        }).catch(() => {});
+        const updatedList = await promoEngine.listOrders();
+        const updatedOrder = updatedList.find(o => o.id === targetOrderId || o.reference === targetOrderId);
+        if (updatedOrder) {
+          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+        }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
@@ -4030,10 +4271,19 @@ function createServer(options = {}) {
           trustedVerification: true,
           actor: verifiedByApi ? 'payment-webhook-api-verified' : 'payment-webhook'
         });
+        if (result.order) {
+          await pricingService.finalizePromoCodeConsumption({
+            orderId: result.order.id,
+            promoCode: result.order.promoCode || existing?.promoCode
+          }).catch(() => {});
+          const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
+          if (loyaltySync?.order) result.order = loyaltySync.order;
+        }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
         broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'confirmed' });
         return response.json({ ok: true, action: 'confirmed', ...result });
       }
 
@@ -4044,6 +4294,15 @@ function createServer(options = {}) {
           status: rawStatus.includes('fail') || rawStatus.includes('reject') ? 'failed' : 'cancelled',
           actor: 'payment-webhook'
         });
+        await pricingService.releasePromoCodeReservation({
+          orderId,
+          promoCode: existing?.promoCode
+        }).catch(() => {});
+        const updatedList = await promoEngine.listOrders();
+        const updatedOrder = updatedList.find(o => o.id === orderId || o.reference === orderId);
+        if (updatedOrder) {
+          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+        }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
@@ -4149,6 +4408,34 @@ function createServer(options = {}) {
       return response.status(400).json({ ok: false, error: error?.message || 'Modification impossible.' });
     }
   });
+
+  const handleUpdateFreeDeliveryConfig = async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const status = await promoEngine.updateCampaignConfig(request.body || {}, cleanText(claims.sub, 'admin'));
+      await writeStoreValue('promoDeliveryConfig', {
+        enabled: status.enabled,
+        maxSlots: status.maxSlots,
+        startAt: status.startAt,
+        deadlineAt: status.deadlineAt,
+        minOrderAmount: status.minOrderAmount,
+        eligibleCities: status.eligibleCities,
+        eligibleZones: status.eligibleZones,
+        updatedAt: new Date().toISOString()
+      }, 'set').catch(() => {});
+      const campaign = await attachBannerToCampaign(status);
+      broadcastRealtimeEvent({ type: 'promo_update', action: 'config' });
+      return response.json({ ok: true, campaign });
+    } catch (error) {
+      return response.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'Mise à jour de la campagne impossible.'
+      });
+    }
+  };
+  app.put('/api/admin/promo/free-delivery/config', handleUpdateFreeDeliveryConfig);
+  app.post('/api/admin/promo/free-delivery/config', handleUpdateFreeDeliveryConfig);
 
   /*
   |--------------------------------------------------------------------------
@@ -4570,10 +4857,19 @@ function createServer(options = {}) {
         trustedVerification: true,
         actor: 'admin-confirm'
       });
+      if (result.order) {
+        await pricingService.finalizePromoCodeConsumption({
+          orderId: result.order.id,
+          promoCode: result.order.promoCode || existing?.promoCode
+        }).catch(() => {});
+        const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
+        if (loyaltySync?.order) result.order = loyaltySync.order;
+      }
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
       broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
+      broadcastRealtimeEvent({ type: 'insights_update', action: 'confirmed' });
       return response.json(result);
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Confirmation impossible.' });
@@ -4585,12 +4881,23 @@ function createServer(options = {}) {
     try {
       const orderId = cleanText(request.body?.orderId, '');
       if (!orderId) return response.status(400).json({ ok: false, error: 'orderId requis.' });
+      const existingList = await promoEngine.listOrders();
+      const existing = existingList.find(o => o.id === orderId || o.reference === orderId);
       const result = await promoEngine.releaseSlot({
         orderId,
         reason: cleanText(request.body?.reason, 'admin_cancelled'),
         status: 'cancelled',
         actor: 'admin-release'
       });
+      await pricingService.releasePromoCodeReservation({
+        orderId,
+        promoCode: existing?.promoCode
+      }).catch(() => {});
+      const updatedList = await promoEngine.listOrders();
+      const updatedOrder = updatedList.find(o => o.id === orderId || o.reference === orderId);
+      if (updatedOrder) {
+        await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+      }
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
@@ -4614,10 +4921,51 @@ function createServer(options = {}) {
   app.patch('/api/admin/orders/:id/status', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
+      const targetId = cleanText(request.params.id, '');
       const result = await accountContestService.updateAdminOrderFulfillmentStatus(
-        request.params.id,
+        targetId,
         request.body?.status
       );
+      const statusKey = result.statusKey;
+      const existingList = await promoEngine.listOrders();
+      const existing = existingList.find(o => o.id === targetId || o.reference === targetId);
+      if (['paid', 'processing', 'shipped', 'delivered'].includes(statusKey) && existing) {
+        await pricingService.finalizePromoCodeConsumption({
+          orderId: existing.id,
+          promoCode: existing.promoCode
+        }).catch(() => {});
+        const confirmedRes = await promoEngine.confirmOrder({
+          ...existing,
+          orderId: existing.id,
+          confirmPayment: true,
+          trustedVerification: true,
+          actor: 'admin-status-confirm'
+        }).catch(() => null);
+        const ordToMirror = confirmedRes?.order || { ...existing, status: result.statusLabelFR };
+        await mirrorOrderToStoreAndLoyalty(ordToMirror, { awardLoyalty: true }).catch(() => {});
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'confirmed' });
+      } else if (statusKey === 'cancelled') {
+        await promoEngine.releaseSlot({
+          orderId: targetId,
+          reason: 'admin_status_cancelled',
+          status: 'cancelled',
+          actor: 'admin-status'
+        }).catch(() => {});
+        await pricingService.releasePromoCodeReservation({
+          orderId: targetId,
+          promoCode: existing?.promoCode
+        }).catch(() => {});
+        const updatedList = await promoEngine.listOrders();
+        const updatedOrder = updatedList.find(o => o.id === targetId || o.reference === targetId);
+        if (updatedOrder) {
+          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+        }
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'released' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'released' });
+      } else if (existing) {
+        await mirrorOrderToStoreAndLoyalty({ ...existing, status: result.statusLabelFR }, { awardLoyalty: false }).catch(() => {});
+      }
       return response.json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -5235,9 +5583,102 @@ function createServer(options = {}) {
 
   /*
   |--------------------------------------------------------------------------
-  | STORE GLOBAL
+  | STORE GLOBAL & INSIGHTS
   |--------------------------------------------------------------------------
   */
+
+  app.get('/api/store/insights', async (_request, response) => {
+    try {
+      response.setHeader('Cache-Control', 'no-store');
+      const [products, mergedOrdersMeta, reviews, bundlesRaw, insightsCfg] = await Promise.all([
+        pricingService.loadOfficialProductsCatalog().catch(() => []),
+        loadMergedOrdersForStats(),
+        readAllServerReviews().catch(() => []),
+        readStoreValue('bundleRelations').catch(() => []),
+        getInsightsConfig()
+      ]);
+      const insights = computeStoreInsights({
+        products,
+        orders: mergedOrdersMeta.orders,
+        orderStatuses: mergedOrdersMeta.orderStatuses,
+        reviews,
+        bundleRelations: Array.isArray(bundlesRaw) ? bundlesRaw : Object.values(bundlesRaw || {}),
+        config: insightsCfg
+      });
+      return response.json({ ok: true, ...insights });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Calcul insights impossible.' });
+    }
+  });
+
+  app.get('/api/recommendations/:productId', async (request, response) => {
+    try {
+      response.setHeader('Cache-Control', 'no-store');
+      const productId = cleanText(request.params.productId, '');
+      const cartIds = cleanText(request.query.cartIds, '')
+        .split(',')
+        .map(v => v.trim())
+        .filter(Boolean);
+      const sourceIds = productId === 'cart'
+        ? cartIds
+        : [productId, ...cartIds].filter(Boolean);
+      const [products, mergedOrdersMeta, reviews, bundlesRaw, insightsCfg] = await Promise.all([
+        pricingService.loadOfficialProductsCatalog().catch(() => []),
+        loadMergedOrdersForStats(),
+        readAllServerReviews().catch(() => []),
+        readStoreValue('bundleRelations').catch(() => []),
+        getInsightsConfig()
+      ]);
+      const recommendations = getComplementaryRecommendations({
+        sourceProductIds: sourceIds,
+        cartProductIds: cartIds,
+        products,
+        orders: mergedOrdersMeta.orders,
+        orderStatuses: mergedOrdersMeta.orderStatuses,
+        reviews,
+        bundleRelations: Array.isArray(bundlesRaw) ? bundlesRaw : Object.values(bundlesRaw || {}),
+        config: insightsCfg
+      });
+      return response.json({
+        ok: true,
+        recommendations,
+        config: insightsCfg.recommendations
+      });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Calcul recommandations impossible.' });
+    }
+  });
+
+  app.get('/api/admin/insights/config', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const config = await getInsightsConfig();
+      return response.json({ ok: true, config });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Lecture config insights impossible.' });
+    }
+  });
+
+  app.put('/api/admin/insights/config', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const current = await getInsightsConfig();
+      const body = request.body && typeof request.body === 'object' ? (request.body.config || request.body) : {};
+      const next = normalizeInsightsConfig({
+        badges: { ...current.badges, ...(body.badges || {}) },
+        reviews: { ...current.reviews, ...(body.reviews || {}) },
+        recommendations: { ...current.recommendations, ...(body.recommendations || {}) },
+        updatedAt: new Date().toISOString(),
+        updatedBy: cleanText(claims.sub, 'admin')
+      });
+      await writeStoreValue('storeInsightsConfig', next, 'set');
+      broadcastRealtimeEvent({ type: 'insights_update', action: 'config' });
+      return response.json({ ok: true, config: next });
+    } catch (error) {
+      return response.status(400).json({ ok: false, error: error?.message || 'Mise à jour config insights impossible.' });
+    }
+  });
 
   app.get('/api/store', async (request, response) => {
     try {
@@ -5784,9 +6225,14 @@ function createServer(options = {}) {
   app.get('/api/reviews', async (request, response) => {
     try {
       const isAdmin = Boolean(await promoEngine.verifyAdminRequest(request));
-      const all = await readAllServerReviews();
-      const reviews = isAdmin ? all : all.filter(r => r.approved !== false && r.pending !== true && r.status !== 'pending' && r.status !== 'rejected');
-      return response.json({ ok: true, reviews });
+      const [all, insightsCfg] = await Promise.all([
+        readAllServerReviews(),
+        getInsightsConfig()
+      ]);
+      const reviews = isAdmin
+        ? all
+        : all.filter(r => r.approved !== false && r.pending !== true && r.status !== 'pending' && r.status !== 'rejected');
+      return response.json({ ok: true, reviews, reviewConfig: insightsCfg.reviews });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Lecture des avis impossible.' });
     }
@@ -5795,37 +6241,31 @@ function createServer(options = {}) {
   app.post('/api/reviews', rateLimit('public-reviews', { windowMs: 60_000, max: 20 }), async (request, response) => {
     try {
       const body = request.body || {};
-      const name = cleanText(body.name || body.authorName, '');
-      const comment = cleanText(body.comment || body.textFR || body.text, '');
-      const rating = Math.round(Number(body.rating ?? body.stars ?? 0));
-      if (!name || !comment || !Number.isFinite(rating) || rating < 1 || rating > 5) {
-        return response.status(400).json({ ok: false, error: 'Nom, note (1-5) et commentaire obligatoires.' });
+      const [currentReviews, mergedOrdersMeta, insightsCfg] = await Promise.all([
+        readAllServerReviews(),
+        loadMergedOrdersForStats(),
+        getInsightsConfig()
+      ]);
+      if (insightsCfg.reviews.enabled === false) {
+        return response.status(403).json({ ok: false, error: 'La soumission de nouveaux avis est temporairement désactivée.' });
       }
-      const review = normalizeServerReviewRecord({
-        id: cleanText(body.id, `rv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
-        name,
-        authorName: name,
-        productId: cleanText(body.productId, 'general'),
-        stars: rating,
-        rating,
-        textFR: cleanText(body.textFR || comment, comment),
-        textEN: cleanText(body.textEN || '', ''),
-        comment,
-        imageUrl: body.imageUrl || body.photoUrl || null,
-        photoUrl: body.imageUrl || body.photoUrl || null,
-        date: new Date().toISOString(),
-        created_at: new Date().toISOString(),
-        status: 'pending',
-        approved: false,
-        pending: true,
-        verified: false
+      const review = validateReviewSubmission({
+        input: body,
+        existingReviews: currentReviews,
+        orders: mergedOrdersMeta.orders,
+        orderStatuses: mergedOrdersMeta.orderStatuses,
+        config: insightsCfg,
+        nowMs: typeof options.getNow === 'function' ? options.getNow() : Date.now()
       });
 
-      const current = await readAllServerReviews();
-      const nextList = [review, ...current.filter(item => String(item.id) !== String(review.id))];
+      const nextList = [review, ...currentReviews.filter(item => String(item.id) !== String(review.id))];
       const savedStore = await writeStoreValue('reviews', nextList, 'set');
       const supaAdmin = options.supabaseClient || getSupabaseClient();
       const savedSupaTable = await syncReviewToSupaBestEffort(supaAdmin, review);
+      broadcastRealtimeEvent({ type: 'reviews_update', action: 'upsert' });
+      if (review.approved) {
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
+      }
       return response.status(201).json({
         ok: true,
         review,
@@ -5837,7 +6277,39 @@ function createServer(options = {}) {
         }
       });
     } catch (error) {
-      return response.status(500).json({ ok: false, error: error?.message || 'Enregistrement avis impossible.' });
+      return response.status(error?.status || 500).json({ ok: false, error: error?.message || 'Enregistrement avis impossible.' });
+    }
+  });
+
+  app.put('/api/admin/reviews/:id/status', async (request, response) => {
+    if (!(await requireAdmin(request, response))) return;
+    try {
+      const id = cleanText(request.params.id, '');
+      const statusInput = cleanText(request.body?.status, 'approved').toLowerCase();
+      if (!['approved', 'pending', 'rejected'].includes(statusInput)) {
+        return response.status(400).json({ ok: false, error: 'Statut invalide (approved, pending, rejected).' });
+      }
+      const current = await readAllServerReviews();
+      const idx = current.findIndex(item => String(item.id) === String(id));
+      if (idx < 0) {
+        return response.status(404).json({ ok: false, error: 'Avis introuvable.' });
+      }
+      const updated = normalizeServerReviewRecord({
+        ...current[idx],
+        status: statusInput,
+        approved: statusInput === 'approved',
+        pending: statusInput === 'pending',
+        verified: request.body?.verified !== undefined ? Boolean(request.body.verified) : current[idx].verified
+      });
+      const nextList = current.map((item, i) => (i === idx ? updated : item));
+      const savedStore = await writeStoreValue('reviews', nextList, 'set');
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      await syncReviewToSupaBestEffort(supaAdmin, updated);
+      broadcastRealtimeEvent({ type: 'reviews_update', action: statusInput === 'rejected' ? 'rejected' : 'upsert' });
+      broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
+      return response.json({ ok: true, review: updated, reviews: nextList, savedStore });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Modération avis impossible.' });
     }
   });
 
@@ -5850,6 +6322,8 @@ function createServer(options = {}) {
         const cleanList = body.reviews.map((r, i) => normalizeServerReviewRecord(r, i));
         const savedStore = await writeStoreValue('reviews', cleanList, 'set');
         await Promise.all(cleanList.slice(0, 50).map(r => syncReviewToSupaBestEffort(supaAdmin, r)));
+        broadcastRealtimeEvent({ type: 'reviews_update', action: 'upsert' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
         return response.json({ ok: true, reviews: cleanList, savedStore });
       }
       if (body.review && typeof body.review === 'object') {
@@ -5861,6 +6335,8 @@ function createServer(options = {}) {
           : [cleanRev, ...current];
         const savedStore = await writeStoreValue('reviews', nextList, 'set');
         await syncReviewToSupaBestEffort(supaAdmin, cleanRev);
+        broadcastRealtimeEvent({ type: 'reviews_update', action: 'upsert' });
+        broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
         return response.json({ ok: true, review: cleanRev, reviews: nextList, savedStore });
       }
       return response.status(400).json({ ok: false, error: 'Objet review ou tableau reviews attendu.' });
@@ -5894,6 +6370,8 @@ function createServer(options = {}) {
             }
           : null
       }).catch(() => null);
+      broadcastRealtimeEvent({ type: 'reviews_update', action: 'delete' });
+      broadcastRealtimeEvent({ type: 'insights_update', action: 'delete' });
       return response.json({ ok: true, id, reviews: nextList, tombstone: delRes?.tombstone || null });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Suppression avis impossible.' });
@@ -5904,17 +6382,17 @@ function createServer(options = {}) {
     try {
       const code = cleanText(request.body?.code, '').toUpperCase().replace(/\s+/g, '');
       if (!code) return response.json({ ok: true, discount: 0 });
-      const stored = await readStoreValue('promoCodes').catch(() => []);
-      const list = (Array.isArray(stored) ? stored : Object.values(stored || {})).filter(Boolean);
-      const idx = list.findIndex(c => String(c.code || '').trim().toUpperCase().replace(/\s+/g, '') === code);
-      if (idx < 0 || list[idx].used) {
-        return response.status(400).json({ ok: false, discount: 0, error: 'Code promo invalide ou déjà utilisé.' });
+      const res = await pricingService.consumePromoCodeLegacy(code);
+      if (!res.ok) {
+        return response.status(400).json(res);
       }
-      const nextList = list.map((c, i) => (i === idx ? { ...c, used: true, usedAt: new Date().toISOString() } : c));
-      await writeStoreValue('promoCodes', nextList, 'set');
-      return response.json({ ok: true, discount: Number(list[idx].discount || 10), code });
+      return response.json(res);
     } catch (error) {
-      return response.status(500).json({ ok: false, error: error?.message || 'Validation code promo impossible.' });
+      return response.status(error?.status || 500).json({
+        ok: false,
+        discount: 0,
+        error: error?.message || 'Validation code promo impossible.'
+      });
     }
   });
 
