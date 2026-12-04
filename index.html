@@ -2395,6 +2395,255 @@ img,svg,video,iframe{max-width:100%}
     }
   });
 </script>
+<style id="emil-christmas-styles">
+:root{
+  --xmas-accent:#C9A84C;
+  --xmas-gold-light:#E8C97A;
+  --xmas-glow:#D4AF37;
+  --xmas-badge-bg:#14110B;
+  --xmas-badge-text:#E8C97A;
+  --xmas-pine:#1E3326;
+  --xmas-crimson:#6B1D26;
+  --xmas-hero-overlay:0.62;
+}
+
+/* AMBIENT DECORATION LAYER (Zero click blocking, GPU transform/opacity only) */
+#xmas-ambient-layer{
+  position:fixed;inset:0;pointer-events:none;z-index:950;overflow:hidden;
+}
+.xmas-amb-star{
+  position:fixed;display:flex;align-items:center;justify-content:center;
+  color:var(--xmas-gold-light);font-size:11px;line-height:1;opacity:.35;
+  text-shadow:0 0 10px rgba(212,175,55,.45);
+  animation:xmasStarTwinkle 4.5s ease-in-out infinite;
+  will-change:transform,opacity;
+}
+.xmas-amb-particle{
+  position:fixed;border-radius:50%;
+  background:radial-gradient(circle,var(--xmas-gold-light) 0%,var(--xmas-accent) 55%,transparent 75%);
+  opacity:.35;
+  animation:xmasFloatGlow 8s ease-in-out infinite;
+  will-change:transform,opacity;
+}
+.xmas-amb-snow{
+  position:fixed;top:-16px;border-radius:50%;
+  background:radial-gradient(circle,rgba(245,240,232,.78) 0%,rgba(232,201,122,.28) 70%,transparent 100%);
+  opacity:.42;
+  animation:xmasSnowDrift 12s linear infinite;
+  will-change:transform,opacity;
+}
+@keyframes xmasStarTwinkle{
+  0%,100%{opacity:.18;transform:scale(.85) rotate(0deg)}
+  50%{opacity:.78;transform:scale(1.18) rotate(12deg)}
+}
+@keyframes xmasFloatGlow{
+  0%,100%{opacity:.16;transform:translate3d(0,0,0) scale(.9)}
+  50%{opacity:.55;transform:translate3d(6px,-18px,0) scale(1.15)}
+}
+@keyframes xmasSnowDrift{
+  0%{transform:translate3d(0,-10px,0);opacity:0}
+  12%{opacity:.45}
+  88%{opacity:.35}
+  100%{transform:translate3d(18px,102vh,0);opacity:0}
+}
+@keyframes xmasBulbPulse{
+  0%,100%{opacity:.42}
+  50%{opacity:1}
+}
+body.emil-xmas-no-anim .xmas-amb-star,
+body.emil-xmas-no-anim .xmas-amb-particle,
+body.emil-xmas-no-anim .xmas-amb-snow,
+body.emil-xmas-no-anim .xmas-bulb{
+  animation:none!important;
+}
+body.emil-xmas-no-anim .xmas-amb-snow{display:none!important}
+@media(prefers-reduced-motion:reduce){
+  .xmas-amb-star,.xmas-amb-particle,.xmas-amb-snow,.xmas-bulb{animation:none!important}
+  .xmas-amb-snow{display:none!important}
+}
+
+/* HEADER CHRISTMAS GARLAND & CHIP (Zero height inflation) */
+#xmas-nav-garland{
+  position:absolute;top:0;left:0;right:0;height:14px;pointer-events:none;overflow:hidden;z-index:2;
+}
+#xmas-nav-garland svg{width:100%;height:14px;display:block}
+.xmas-bulb{animation:xmasBulbPulse 3.4s ease-in-out infinite}
+.xmas-bulb-b{animation-delay:1.7s}
+.xmas-header-chip{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:3px 9px;margin-left:6px;flex-shrink:0;
+  font-family:var(--font-body);font-size:9.5px;font-weight:600;
+  letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;
+  color:var(--xmas-gold-light);
+  border:1px solid rgba(201,168,76,.38);border-radius:2px;
+  background:linear-gradient(135deg,rgba(20,17,11,.9),rgba(30,51,38,.28));
+}
+.xmas-chip-star{color:var(--xmas-accent);font-size:9px}
+@media(max-width:600px){
+  .xmas-header-chip{display:none!important}
+}
+
+/* HERO LUXURY CHRISTMAS COMPOSITION */
+.xmas-hero-backdrop{
+  position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;
+}
+.xmas-hero-bg-img{
+  width:100%;height:100%;object-fit:cover;object-position:right center;
+  opacity:.82;filter:contrast(1.04) saturate(.95);
+}
+.xmas-hero-vignette{
+  position:absolute;inset:0;
+  background:
+    linear-gradient(90deg,rgba(10,10,10,.96) 0%,rgba(10,10,10,var(--xmas-hero-overlay,.62)) 48%,rgba(10,10,10,.45) 100%),
+    linear-gradient(180deg,rgba(10,10,10,.4) 0%,transparent 30%,rgba(10,10,10,.9) 100%);
+}
+.xmas-hero-pine{
+  position:absolute;pointer-events:none;z-index:2;opacity:.48;color:var(--xmas-pine);
+}
+.xmas-hero-pine.pine-tl{top:0;left:0;width:210px;height:120px}
+.xmas-hero-pine.pine-tr{top:0;right:0;width:210px;height:120px;transform:scaleX(-1)}
+
+body.emil-xmas-active.xmas-el-heroBanner #hero .hero-content.hero-xmas-layout{
+  max-width:1360px;
+  display:grid;
+  grid-template-columns:minmax(0,1.15fr) minmax(290px,430px);
+  align-items:center;
+  gap:32px 44px;
+}
+.hero-primary-col{min-width:0;max-width:680px}
+.xmas-hero-edition-card{
+  position:relative;z-index:3;
+  background:linear-gradient(155deg,rgba(15,13,10,.95) 0%,rgba(24,20,13,.93) 65%,rgba(12,11,9,.97) 100%);
+  border:1px solid rgba(201,168,76,.42);
+  border-radius:6px;padding:18px;
+  box-shadow:0 24px 54px rgba(0,0,0,.68),inset 0 1px 0 rgba(232,201,122,.2);
+  backdrop-filter:blur(10px);
+}
+.xmas-hero-edition-card::before{
+  content:'';position:absolute;top:0;left:22px;right:22px;height:1px;
+  background:linear-gradient(90deg,transparent,var(--xmas-gold-light),transparent);
+  pointer-events:none;
+}
+.xmas-card-media-wrap{
+  position:relative;aspect-ratio:16/10;border-radius:4px;overflow:hidden;
+  margin-bottom:16px;border:1px solid rgba(201,168,76,.22);background:#0d0c0a;
+}
+.xmas-card-media-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.xmas-card-badge{
+  position:absolute;top:10px;left:10px;
+  background:rgba(10,10,10,.86);border:1px solid rgba(201,168,76,.55);
+  color:var(--xmas-gold-light);padding:4px 10px;border-radius:2px;
+  font-size:9.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;
+}
+.xmas-card-kicker{
+  font-size:10px;font-weight:600;letter-spacing:.24em;text-transform:uppercase;
+  color:var(--xmas-accent);margin-bottom:6px;
+}
+.xmas-card-title{
+  font-family:var(--font-display);font-size:clamp(24px,2.5vw,32px);
+  font-weight:400;line-height:1.1;color:var(--ivory,#F5F0E8);margin-bottom:8px;
+}
+.xmas-card-subtitle{
+  font-size:12.5px;color:rgba(245,240,232,.78);line-height:1.58;margin-bottom:14px;
+}
+.xmas-card-actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.xmas-card-actions .btn-primary{padding:11px 16px;font-size:11px;flex:1;min-width:150px}
+.xmas-card-actions .btn-outline{padding:11px 14px;font-size:11px;border-color:rgba(201,168,76,.42);color:var(--xmas-gold-light)}
+.xmas-card-footnote{
+  font-family:var(--font-display);font-style:italic;font-size:13px;
+  color:rgba(232,201,122,.82);border-top:1px solid rgba(201,168,76,.14);padding-top:10px;
+}
+@media(max-width:960px){
+  body.emil-xmas-active.xmas-el-heroBanner #hero .hero-content.hero-xmas-layout{
+    grid-template-columns:1fr;gap:24px;
+  }
+  .xmas-hero-pine{width:140px;height:80px;opacity:.35}
+}
+
+/* PRODUCT BADGES & FESTIVE CARD ACCENTS */
+.xmas-product-badge{
+  position:absolute;top:10px;right:10px;z-index:3;pointer-events:none;
+  display:inline-flex;align-items:center;gap:4px;
+  padding:4px 8px;border-radius:2px;
+  background:var(--xmas-badge-bg,#14110B);
+  color:var(--xmas-badge-text,#E8C97A);
+  border:1px solid rgba(201,168,76,.52);
+  box-shadow:0 6px 16px rgba(0,0,0,.45);
+  font-family:var(--font-body);font-size:9.5px;font-weight:600;
+  letter-spacing:.08em;text-transform:uppercase;max-width:calc(100% - 20px);
+}
+.xmas-badge-icon{color:var(--xmas-accent);font-size:10px;line-height:1}
+body.emil-xmas-active.xmas-el-productBadges .product-card:hover{
+  border-color:rgba(201,168,76,.5);
+  box-shadow:0 12px 30px rgba(0,0,0,.45),0 0 22px rgba(201,168,76,.12);
+}
+
+/* PROMO & CONCOURS HOLIDAY FRAMING */
+.xmas-promo-corner-star{
+  position:absolute;top:10px;right:12px;font-size:11px;color:var(--xmas-gold-light);
+  opacity:.72;pointer-events:none;z-index:2;
+}
+.promo-banner.xmas-promo-framed{
+  position:relative;border-color:rgba(201,168,76,.42);
+  box-shadow:0 16px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(232,201,122,.16);
+}
+.xmas-promo-tag{
+  display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;
+  font-size:10px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;
+  color:var(--xmas-gold-light);
+}
+.xmas-promo-subnote{font-size:12px;color:rgba(232,201,122,.82);margin-top:6px;font-style:italic}
+
+.xmas-concours-section{
+  background:radial-gradient(circle at 80% 30%,rgba(201,168,76,.08),transparent 60%),var(--dark-2);
+  border-top:1px solid rgba(201,168,76,.16);
+  border-bottom:1px solid rgba(201,168,76,.16);
+  padding:46px 0;
+}
+.xmas-concours-card{
+  display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;
+  background:linear-gradient(135deg,rgba(14,13,10,.96),rgba(24,20,12,.92));
+  border:1px solid rgba(201,168,76,.34);border-radius:8px;padding:28px 30px;
+}
+.xmas-concours-badge{
+  display:inline-block;padding:3px 10px;margin-bottom:8px;
+  font-size:10px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;
+  color:var(--xmas-gold-light);border:1px solid rgba(201,168,76,.45);border-radius:2px;
+}
+.xmas-concours-title{font-family:var(--font-display);font-size:clamp(24px,3.5vw,34px);font-weight:300;margin-bottom:6px}
+.xmas-concours-title em{color:var(--xmas-accent);font-style:italic}
+.xmas-concours-note{font-size:13px;color:var(--muted)}
+
+/* FOOTER ORNAMENT */
+.xmas-footer-ornament{
+  display:flex;align-items:center;gap:14px;margin-bottom:28px;
+}
+.xmas-footer-line{flex:1;height:1px;background:linear-gradient(90deg,transparent,rgba(201,168,76,.4),transparent)}
+.xmas-footer-emblem{
+  font-family:var(--font-display);font-style:italic;font-size:14px;
+  color:var(--xmas-gold-light);letter-spacing:.08em;text-align:center;
+}
+footer.xmas-footer-active{border-top-color:rgba(201,168,76,.32)}
+
+/* ADMIN CHRISTMAS THEME MANAGER */
+.xmas-adm-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  background:var(--dark-2);border:1px solid rgba(201,168,76,.26);border-radius:8px;
+  padding:16px 18px;margin-bottom:18px;
+}
+.xmas-adm-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.xmas-adm-grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.xmas-adm-toggles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.xmas-adm-toggle-card{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:var(--dark-3);border:1px solid rgba(201,168,76,.14);border-radius:6px;padding:10px 12px;
+}
+.xmas-color-row{display:flex;align-items:center;gap:8px;background:var(--dark-3);border:1px solid rgba(201,168,76,.15);border-radius:6px;padding:8px 10px}
+.xmas-color-row input[type=color]{width:34px;height:28px;border:none;background:none;cursor:pointer;padding:0}
+@media(max-width:860px){
+  .xmas-adm-grid-2,.xmas-adm-grid-3{grid-template-columns:1fr}
+}
+</style>
 </head>
 <body>
 <!-- LUXE SPLASH SCREEN -->
@@ -2976,6 +3225,7 @@ img,svg,video,iframe{max-width:100%}
       <div class="admin-nav-item" data-section="delivery-admin" onclick="adminNav(this)"><span class="icon">🚚</span> Livraison</div>
       <div class="admin-nav-item" data-section="promo-delivery" onclick="adminNav(this)"><span class="icon">🏷️</span> Offre Livraison</div>
       <div class="admin-nav-item" data-section="promo-banner" onclick="adminNav(this)"><span class="icon">✨</span> Bannière Promo FR/EN</div>
+      <div class="admin-nav-item" data-section="christmas-manager" onclick="adminNav(this)"><span class="icon">🎄</span> CHRISTMAS THEME MANAGER</div>
       <div class="admin-nav-item" data-section="design" onclick="adminNav(this)"><span class="icon">🎨</span> Design</div>
       <div class="admin-nav-item" data-section="about-content" onclick="adminNav(this)"><span class="icon">📝</span> Page À Propos</div>
       <div class="admin-nav-item" data-section="reviews-admin" onclick="adminNav(this)"><span class="icon">⭐</span> Avis Clients</div>
@@ -4444,6 +4694,231 @@ Action: Immediate restocking required.</textarea></div>
         </div>
       </div>
 
+      <!-- CHRISTMAS THEME MANAGER -->
+      <div class="admin-section" id="admin-christmas-manager">
+        <div class="admin-section-title">🎄 CHRISTMAS THEME MANAGER — Édition Spéciale de Noël</div>
+
+        <div class="xmas-adm-bar">
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span id="xmas-adm-live-badge"><span class="promo-status-tag">Chargement...</span></span>
+              <span id="xmas-adm-sync-badge"><span class="promo-status-tag">—</span></span>
+            </div>
+            <div id="xmas-adm-meta-info" style="font-size:11px;color:var(--muted)">Chargement de la configuration serveur...</div>
+            <div id="xmas-adm-busy-note" style="font-size:11px;color:var(--gold)"></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="xmas-btn-reload" onclick="loadChristmasAdminSection(true)">↻ Recharger</button>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="xmas-btn-discard" onclick="discardChristmasDraft()">↩ Annuler brouillon</button>
+            <button type="button" class="admin-btn admin-btn-sm" id="xmas-btn-save-draft" onclick="saveChristmasDraft()">💾 Enregistrer le brouillon</button>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="openChristmasPreviewModal()">👁 Prévisualiser</button>
+            <button type="button" class="admin-btn admin-btn-sm" id="xmas-btn-publish" onclick="publishChristmasTheme()">✨ Publier les modifications</button>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="xmas-btn-restore-normal" onclick="restoreNormalTheme()">🕊 Restaurer le thème normal</button>
+          </div>
+        </div>
+
+        <div class="pb-feedback" id="xmas-adm-feedback" role="status" aria-live="polite" style="margin-bottom:16px"></div>
+
+        <!-- 1. MASTER SWITCHES -->
+        <div class="pb-admin-card" style="margin-bottom:16px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light);margin-bottom:12px">1. Activation Générale &amp; Ambiance</div>
+          <div class="xmas-adm-toggles">
+            <label class="xmas-adm-toggle-card">
+              <span style="font-size:12.5px">Activer l'édition spéciale de Noël</span>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-enabled"><span class="toggle-slider"></span></span>
+            </label>
+            <label class="xmas-adm-toggle-card">
+              <span style="font-size:12.5px">Activer les animations décoratives</span>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-animations" checked><span class="toggle-slider"></span></span>
+            </label>
+            <label class="xmas-adm-toggle-card">
+              <span style="font-size:12.5px">Badges auto sur packs &amp; sélections phares</span>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-highlight-top" checked><span class="toggle-slider"></span></span>
+            </label>
+            <div class="xmas-adm-toggle-card">
+              <label for="xmas-intensity" style="font-size:12px;color:var(--muted)">Intensité visuelle</label>
+              <select class="admin-select" id="xmas-intensity" style="width:auto;padding:5px 10px;font-size:11.5px">
+                <option value="subtle">Discrète (Minimal)</option>
+                <option value="luxe">Haute Parfumerie (Luxe)</option>
+                <option value="festive">Féerie Dorée (Festive)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. PER-ELEMENT TOGGLES -->
+        <div class="pb-admin-card" style="margin-bottom:16px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light);margin-bottom:12px">2. Décorations &amp; Zones Modifiables (Activer / Masquer)</div>
+          <div class="xmas-adm-toggles">
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Guirlandes lumineuses dorées</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-garlands" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Étoiles dorées</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-goldStars" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Particules lumineuses</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-particles" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Flocons de neige subtils</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-snowflakes" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Branches de sapin</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-pineBranches" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Décoration Header</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-headerDecor" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Décoration Footer</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-footerDecor" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Badges festifs sur produits</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-productBadges" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Bannière &amp; Visuels Hero Noël</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-heroBanner" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Décoration Promotions</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-promoDecor" checked><span class="toggle-slider"></span></span></label>
+            <label class="xmas-adm-toggle-card"><span style="font-size:12px">Décoration Jeu Concours</span><span class="toggle-switch"><input type="checkbox" id="xmas-el-concoursDecor" checked><span class="toggle-slider"></span></span></label>
+          </div>
+        </div>
+
+        <!-- 3. SCHEDULING -->
+        <div class="pb-admin-card" style="margin-bottom:16px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light);margin-bottom:12px">3. Planification Automatique (Optionnelle)</div>
+          <div class="xmas-adm-grid-2" style="margin-bottom:12px">
+            <label class="xmas-adm-toggle-card">
+              <div><div style="font-size:12.5px">Activation automatique à la date de début</div><div style="font-size:10.5px;color:var(--muted)">Active automatiquement le thème dès l'heure prévue</div></div>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-sch-auto-act"><span class="toggle-slider"></span></span>
+            </label>
+            <label class="xmas-adm-toggle-card">
+              <div><div style="font-size:12.5px">Désactivation automatique à la date de fin</div><div style="font-size:10.5px;color:var(--muted)">Restaure automatiquement le thème normal à échéance</div></div>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-sch-auto-deact"><span class="toggle-slider"></span></span>
+            </label>
+          </div>
+          <div class="xmas-adm-grid-3">
+            <div><label class="admin-label" for="xmas-sch-start">Début de l'édition Noël</label><input class="admin-input" id="xmas-sch-start" type="datetime-local"></div>
+            <div><label class="admin-label" for="xmas-sch-end">Fin de l'édition Noël</label><input class="admin-input" id="xmas-sch-end" type="datetime-local"></div>
+            <div>
+              <label class="admin-label" for="xmas-sch-tz">Fuseau horaire de référence</label>
+              <select class="admin-select" id="xmas-sch-tz">
+                <option value="Africa/Douala">Africa/Douala (UTC+1 · Cameroun)</option>
+                <option value="UTC">UTC</option>
+                <option value="Europe/Paris">Europe/Paris</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="America/Montreal">America/Montreal</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. HERO VISUALS & DECORATIVE COLORS -->
+        <div class="pb-admin-card" style="margin-bottom:16px">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light);margin-bottom:12px">4. Visuels Hero &amp; Palette Décorative Noir &amp; Or</div>
+          <div class="xmas-adm-grid-2" style="margin-bottom:14px">
+            <div>
+              <label class="admin-label" for="xmas-hero-img">Image d'arrière-plan Hero Noël</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input class="admin-input" id="xmas-hero-img" placeholder="/assets/christmas/hero-noel.jpg">
+                <label class="admin-btn admin-btn-ghost admin-btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadChristmasAdminImage(this,'xmas-hero-img')"></label>
+                <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="setChristmasPresetImage('xmas-hero-img','/assets/christmas/hero-noel.jpg')">Luxe</button>
+              </div>
+            </div>
+            <div>
+              <label class="admin-label" for="xmas-hero-card-img">Image Coffret / Carte Édition Noël</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input class="admin-input" id="xmas-hero-card-img" placeholder="/assets/christmas/coffret-noel.jpg">
+                <label class="admin-btn admin-btn-ghost admin-btn-sm" style="cursor:pointer;white-space:nowrap">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadChristmasAdminImage(this,'xmas-hero-card-img')"></label>
+                <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="setChristmasPresetImage('xmas-hero-card-img','/assets/christmas/coffret-noel.jpg')">Coffret</button>
+              </div>
+            </div>
+          </div>
+          <div class="xmas-adm-grid-2" style="margin-bottom:14px">
+            <label class="xmas-adm-toggle-card">
+              <span style="font-size:12px">Afficher la carte &amp; composition visuelle Hero</span>
+              <span class="toggle-switch"><input type="checkbox" id="xmas-hero-visible" checked><span class="toggle-slider"></span></span>
+            </label>
+            <div class="xmas-adm-toggle-card">
+              <label for="xmas-hero-opacity" style="font-size:12px">Voile sombre Hero (<span id="xmas-hero-opacity-val">62%</span>)</label>
+              <input type="range" id="xmas-hero-opacity" min="0.2" max="0.9" step="0.02" value="0.62" style="width:140px;accent-color:var(--gold)">
+            </div>
+          </div>
+          <div class="xmas-adm-grid-3">
+            <div class="xmas-color-row"><input type="color" id="xmas-col-accentColor" value="#C9A84C"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Or principal</div><input class="admin-input" id="xmas-hex-accentColor" value="#C9A84C" style="padding:4px 6px;font-size:11px"></div></div>
+            <div class="xmas-color-row"><input type="color" id="xmas-col-lightGoldColor" value="#E8C97A"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Or clair / lumières</div><input class="admin-input" id="xmas-hex-lightGoldColor" value="#E8C97A" style="padding:4px 6px;font-size:11px"></div></div>
+            <div class="xmas-color-row"><input type="color" id="xmas-col-glowColor" value="#D4AF37"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Halo lumineux</div><input class="admin-input" id="xmas-hex-glowColor" value="#D4AF37" style="padding:4px 6px;font-size:11px"></div></div>
+            <div class="xmas-color-row"><input type="color" id="xmas-col-badgeBgColor" value="#14110B"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Fond badge produit</div><input class="admin-input" id="xmas-hex-badgeBgColor" value="#14110B" style="padding:4px 6px;font-size:11px"></div></div>
+            <div class="xmas-color-row"><input type="color" id="xmas-col-badgeTextColor" value="#E8C97A"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Texte badge produit</div><input class="admin-input" id="xmas-hex-badgeTextColor" value="#E8C97A" style="padding:4px 6px;font-size:11px"></div></div>
+            <div class="xmas-color-row"><input type="color" id="xmas-col-pineTintColor" value="#1E3326"><div style="flex:1"><div style="font-size:10.5px;color:var(--muted)">Accent sapin discret</div><input class="admin-input" id="xmas-hex-pineTintColor" value="#1E3326" style="padding:4px 6px;font-size:11px"></div></div>
+          </div>
+        </div>
+
+        <!-- 5. BILINGUAL TEXTS FR / EN -->
+        <div class="pb-locales-grid" style="margin-bottom:16px">
+          <div class="pb-locale-col">
+            <div class="pb-locale-head"><div class="pb-locale-title">Textes Français</div><span class="pb-locale-badge">FR</span></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-kicker">Hero — Petit titre</label><input class="admin-input" id="xmas-hero-fr-kicker" maxlength="90"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-title">Hero — Titre principal</label><input class="admin-input" id="xmas-hero-fr-title" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-subtitle">Hero — Sous-titre</label><textarea class="admin-textarea" id="xmas-hero-fr-subtitle" maxlength="320" style="min-height:60px"></textarea></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-badge">Hero — Badge visuel coffret</label><input class="admin-input" id="xmas-hero-fr-badge" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-cta">Hero — Bouton principal</label><input class="admin-input" id="xmas-hero-fr-cta" maxlength="80"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-cta2">Hero — Bouton Jeu Concours</label><input class="admin-input" id="xmas-hero-fr-cta2" maxlength="80"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-fr-footnote">Hero — Note bas de carte</label><input class="admin-input" id="xmas-hero-fr-footnote" maxlength="220"></div>
+            <div class="pb-field-divider">Header · Promos · Concours · Footer</div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hdr-fr">Header — Mention festive</label><input class="admin-input" id="xmas-hdr-fr" maxlength="48"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-prm-tag-fr">Promotions — Sur-titre</label><input class="admin-input" id="xmas-prm-tag-fr" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-prm-note-fr">Promotions — Note festive</label><input class="admin-input" id="xmas-prm-note-fr" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-cnc-badge-fr">Concours — Badge</label><input class="admin-input" id="xmas-cnc-badge-fr" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-cnc-note-fr">Concours — Message</label><input class="admin-input" id="xmas-cnc-note-fr" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-ftr-fr">Footer — Signature festive</label><input class="admin-input" id="xmas-ftr-fr" maxlength="140"></div>
+          </div>
+
+          <div class="pb-locale-col">
+            <div class="pb-locale-head"><div class="pb-locale-title">English Texts</div><span class="pb-locale-badge">EN</span></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-kicker">Hero — Kicker</label><input class="admin-input" id="xmas-hero-en-kicker" maxlength="90"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-title">Hero — Main Title</label><input class="admin-input" id="xmas-hero-en-title" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-subtitle">Hero — Subtitle</label><textarea class="admin-textarea" id="xmas-hero-en-subtitle" maxlength="320" style="min-height:60px"></textarea></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-badge">Hero — Visual Badge</label><input class="admin-input" id="xmas-hero-en-badge" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-cta">Hero — Primary Button</label><input class="admin-input" id="xmas-hero-en-cta" maxlength="80"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-cta2">Hero — Contest Button</label><input class="admin-input" id="xmas-hero-en-cta2" maxlength="80"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hero-en-footnote">Hero — Card Footnote</label><input class="admin-input" id="xmas-hero-en-footnote" maxlength="220"></div>
+            <div class="pb-field-divider">Header · Promos · Contest · Footer</div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-hdr-en">Header — Holiday Tag</label><input class="admin-input" id="xmas-hdr-en" maxlength="48"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-prm-tag-en">Promotions — Eyebrow</label><input class="admin-input" id="xmas-prm-tag-en" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-prm-note-en">Promotions — Holiday Note</label><input class="admin-input" id="xmas-prm-note-en" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-cnc-badge-en">Contest — Badge</label><input class="admin-input" id="xmas-cnc-badge-en" maxlength="60"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-cnc-note-en">Contest — Note</label><input class="admin-input" id="xmas-cnc-note-en" maxlength="140"></div>
+            <div class="pb-field-group"><label class="admin-label" for="xmas-ftr-en">Footer — Holiday Signature</label><input class="admin-input" id="xmas-ftr-en" maxlength="140"></div>
+          </div>
+        </div>
+
+        <!-- 6. BADGE LABELS & PRODUCT ASSIGNMENTS -->
+        <div class="pb-admin-card">
+          <div style="font-family:var(--font-display);font-size:18px;color:var(--gold-light);margin-bottom:12px">6. Badges Festifs &amp; Attribution par Produit</div>
+          <div class="xmas-adm-grid-2" style="margin-bottom:16px">
+            <div class="xmas-adm-toggle-card" style="gap:6px"><input class="admin-input" id="xmas-bdg-christmas_selection-icon" style="width:46px;text-align:center" maxlength="6"><input class="admin-input" id="xmas-bdg-christmas_selection-fr" placeholder="Sélection de Noël"><input class="admin-input" id="xmas-bdg-christmas_selection-en" placeholder="Christmas Selection"></div>
+            <div class="xmas-adm-toggle-card" style="gap:6px"><input class="admin-input" id="xmas-bdg-gift_idea-icon" style="width:46px;text-align:center" maxlength="6"><input class="admin-input" id="xmas-bdg-gift_idea-fr" placeholder="Idée cadeau"><input class="admin-input" id="xmas-bdg-gift_idea-en" placeholder="Gift Idea"></div>
+            <div class="xmas-adm-toggle-card" style="gap:6px"><input class="admin-input" id="xmas-bdg-ideal_gift-icon" style="width:46px;text-align:center" maxlength="6"><input class="admin-input" id="xmas-bdg-ideal_gift-fr" placeholder="Cadeau idéal"><input class="admin-input" id="xmas-bdg-ideal_gift-en" placeholder="Ideal Gift"></div>
+            <div class="xmas-adm-toggle-card" style="gap:6px"><input class="admin-input" id="xmas-bdg-holiday_edition-icon" style="width:46px;text-align:center" maxlength="6"><input class="admin-input" id="xmas-bdg-holiday_edition-fr" placeholder="Édition des fêtes"><input class="admin-input" id="xmas-bdg-holiday_edition-en" placeholder="Holiday Edition"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+            <div style="font-size:12px;color:var(--muted)">Attribuer un badge festif spécifique à chaque produit du catalogue :</div>
+            <input class="admin-input" id="xmas-prod-search" placeholder="Filtrer un produit..." style="max-width:260px" oninput="renderAdminChristmasProductsTable()">
+          </div>
+          <div class="admin-table-wrap" style="max-height:360px;overflow-y:auto">
+            <table class="admin-table">
+              <thead><tr><th>Produit</th><th>Badge de Noël</th><th>Texte perso FR</th><th>Custom EN</th></tr></thead>
+              <tbody id="xmas-products-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- CHRISTMAS DRAFT PREVIEW MODAL -->
+      <div id="xmas-preview-modal" style="display:none;position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.88);padding:16px;align-items:center;justify-content:center">
+        <div style="width:100%;max-width:1240px;height:90vh;background:var(--dark);border:1px solid rgba(201,168,76,.45);border-radius:10px;display:flex;flex-direction:column;overflow:hidden">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(201,168,76,.22);flex-wrap:wrap">
+            <div>
+              <strong style="color:var(--gold)">Aperçu isolé du brouillon Noël</strong>
+              <span style="font-size:11px;color:var(--muted);margin-left:8px">(Le site public n'est pas encore modifié)</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button type="button" class="admin-btn admin-btn-sm" id="xmas-prev-lang-fr" onclick="setChristmasPreviewLang('fr')">🇫🇷 FR</button>
+              <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="xmas-prev-lang-en" onclick="setChristmasPreviewLang('en')">🇬🇧 EN</button>
+              <button type="button" class="admin-btn admin-btn-sm" id="xmas-prev-vp-desk" onclick="setChristmasPreviewViewport('desktop')">🖥 Desktop</button>
+              <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="xmas-prev-vp-mob" onclick="setChristmasPreviewViewport('mobile')">📱 Mobile</button>
+              <button type="button" class="admin-btn admin-btn-sm" onclick="publishChristmasTheme().then(ok=>{if(ok)closeChristmasPreviewModal();})">✨ Publier maintenant</button>
+              <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" onclick="closeChristmasPreviewModal()">✕ Fermer</button>
+            </div>
+          </div>
+          <div style="flex:1;display:flex;justify-content:center;background:#050505;overflow:hidden">
+            <iframe id="xmas-preview-frame" title="Aperçu brouillon Noël" style="width:100%;height:100%;border:none;background:#0A0A0A;transition:width .25s ease"></iframe>
+          </div>
+        </div>
+      </div>
+
       <!-- SETTINGS -->
       <div class="admin-section" id="admin-settings">
         <div class="admin-section-title">Paramètres</div>
@@ -4482,8 +4957,23 @@ Action: Immediate restocking required.</textarea></div>
   <div class="page active" id="page-home">
     <section id="hero">
       <video id="hero-video-bg" autoplay muted loop playsinline preload="none" style="display:none"></video>
+      <div id="xmas-hero-backdrop" class="xmas-hero-backdrop" style="display:none" aria-hidden="true">
+        <img id="xmas-hero-bg-img" class="xmas-hero-bg-img" src="/assets/christmas/hero-noel.jpg" alt="" loading="eager" decoding="async">
+        <div class="xmas-hero-vignette"></div>
+      </div>
+      <svg class="xmas-hero-pine pine-tl" style="display:none" viewBox="0 0 220 120" aria-hidden="true" focusable="false">
+        <path d="M0 0 C55 18 110 26 175 18 M20 4 C40 28 52 46 66 64 M56 12 C74 34 84 52 96 72 M95 16 C110 38 120 50 132 62" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="68" cy="64" r="3" fill="var(--xmas-gold-light,#E8C97A)"/>
+        <circle cx="132" cy="62" r="2.5" fill="var(--xmas-accent,#C9A84C)"/>
+      </svg>
+      <svg class="xmas-hero-pine pine-tr" style="display:none" viewBox="0 0 220 120" aria-hidden="true" focusable="false">
+        <path d="M0 0 C55 18 110 26 175 18 M20 4 C40 28 52 46 66 64 M56 12 C74 34 84 52 96 72 M95 16 C110 38 120 50 132 62" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="68" cy="64" r="3" fill="var(--xmas-gold-light,#E8C97A)"/>
+        <circle cx="132" cy="62" r="2.5" fill="var(--xmas-accent,#C9A84C)"/>
+      </svg>
       <div class="hero-bg"></div><div class="hero-grid"></div>
-      <div class="container hero-content">
+      <div class="container hero-content hero-xmas-layout">
+        <div class="hero-primary-col">
         <div id="hero-promo-card" class="hero-promo-card is-active" role="region" aria-label="Offre spéciale livraison gratuite">
           <div class="hero-promo-main">
             <div class="hero-promo-kicker" id="hero-promo-kicker">OFFRE SPÉCIALE</div>
@@ -4757,6 +5247,21 @@ Action: Immediate restocking required.</textarea></div>
           <button class="btn-primary" onclick="navigate('shop')" data-i18n="discover">Découvrir la boutique</button>
           <button class="btn-outline" onclick="navigate('delivery')" data-i18n="delivery_info">Infos livraison</button>
         </div>
+        </div>
+        <aside id="xmas-hero-edition-card" class="xmas-hero-edition-card" style="display:none" aria-label="Édition Spéciale de Noël">
+          <div class="xmas-card-media-wrap">
+            <img id="xmas-hero-card-img" src="/assets/christmas/coffret-noel.jpg" alt="Coffret Édition Noël L'Empreinte D'Emil" loading="eager" decoding="async" onerror="this.style.display='none'">
+            <span class="xmas-card-badge" id="xmas-hero-badge">SÉLECTION FESTIVE</span>
+          </div>
+          <div class="xmas-card-kicker" id="xmas-hero-kicker">ÉDITION DES FÊTES · NOËL D'OR</div>
+          <h2 class="xmas-card-title" id="xmas-hero-title">L'Art d'Offrir l'Exception</h2>
+          <p class="xmas-card-subtitle" id="xmas-hero-subtitle">Coffrets de parfumerie rare, pièces iconiques et rubans dorés pour sublimer vos célébrations de fin d'année.</p>
+          <div class="xmas-card-actions">
+            <button type="button" class="btn-primary" id="xmas-hero-cta-primary" onclick="navigate('shop')">Découvrir les idées cadeaux</button>
+            <button type="button" class="btn-outline" id="xmas-hero-cta-secondary" onclick="window.location.href='concours.html'">Jeu Concours des Fêtes</button>
+          </div>
+          <div class="xmas-card-footnote" id="xmas-hero-footnote">Écrin signature noir &amp; or offert sur nos sélections festives.</div>
+        </aside>
       </div>
     </section>
     <section class="section">
@@ -4815,6 +5320,19 @@ Action: Immediate restocking required.</textarea></div>
             <p data-i18n="look_cta_sub">Associez parfum, sac et chaussures pour une allure inoubliable. Chaque pièce est choisie pour créer une harmonie parfaite.</p>
             <button class="btn-primary" onclick="addLookToCart()" data-i18n="look_add_all">Ajouter tout au panier</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section xmas-concours-section" id="xmas-concours-highlight" style="display:none">
+      <div class="container">
+        <div class="xmas-concours-card">
+          <div>
+            <span class="xmas-concours-badge" id="xmas-concours-badge">SPÉCIAL FÊTES</span>
+            <h2 class="xmas-concours-title" id="xmas-concours-title">Grand <em>Jeu Concours des Fêtes</em></h2>
+            <p class="xmas-concours-note" id="xmas-concours-note">Édition festive du Jeu Concours · Tentez votre chance.</p>
+          </div>
+          <a href="concours.html" class="btn-primary" id="xmas-concours-cta" style="text-decoration:none">Participer au Concours →</a>
         </div>
       </div>
     </section>
@@ -6000,6 +6518,13 @@ function shouldApplyTimestampedUpdate(currentVal, incomingVal) {
 
 // Global update handler for split streams
 function handleKeyUpdate(key, value, source = 'firebase') {
+  if (key === 'christmasThemePublished') {
+    if (value && typeof value === 'object' && typeof window.applyChristmasTheme === 'function' && !window.__emilChristmasState?.isPreviewMode) {
+      window.applyChristmasTheme(value, { rerenderCatalog: true });
+    }
+    setSyncStatus('ok');
+    return;
+  }
   if (key === 'promoBanner') {
     if (!value || typeof value !== 'object' || (!value.fr && !value.en)) return;
     const currentBanner = window.__emilFreeDeliveryPromo?.banner;
@@ -6863,6 +7388,7 @@ function renderProductCard(p, cardIndex = 99) {
   return `
     <div class="product-card" onclick="openProduct('${esc(p.id)}')">
       ${p.type==='bundle'?`<div class="product-badge bundle">${t('bundle_badge')}</div>`:isNew?`<div class="product-badge">${t('new_badge')}</div>`:''}
+      ${typeof window.renderChristmasProductBadge === 'function' ? window.renderChristmasProductBadge(p, cardIndex) : ''}
       <div class="product-img">
         <img src="${esc(firstImg)}" data-orig-src="${esc(firstImg)}" alt="${esc(prodName(p))}" class="product-card-img prod-img-tag" loading="${isPriority?'eager':'lazy'}" fetchpriority="${isPriority?'high':'auto'}" referrerpolicy="no-referrer" decoding="async" onerror="emilHandleImgError(this)">
       </div>
@@ -8310,6 +8836,7 @@ function showAdminPanel() {
   if (typeof syncAdminOrdersFromServer === 'function') syncAdminOrdersFromServer();
   if (typeof loadAdminPromoDelivery === 'function') loadAdminPromoDelivery();
   if (typeof loadAdminPromoBanner === 'function') loadAdminPromoBanner(true);
+  if (typeof loadChristmasAdminSection === 'function') loadChristmasAdminSection(true);
 }
 
 function closeAdmin() {
@@ -8333,6 +8860,7 @@ function adminNav(el) {
   if (section === 'push-notif-admin') setTimeout(loadPushNotificationMessages, 0);
   if (section === 'promo-delivery' && typeof loadAdminPromoDelivery === 'function') setTimeout(loadAdminPromoDelivery, 0);
   if (section === 'promo-banner' && typeof loadAdminPromoBanner === 'function') setTimeout(() => loadAdminPromoBanner(!window.__emilPromoBannerDirty), 0);
+  if (section === 'christmas-manager' && typeof loadChristmasAdminSection === 'function') setTimeout(() => loadChristmasAdminSection(!window.__emilChristmasAdminState?.dirtyLocal), 0);
   if (section === 'account-admin' && typeof loadAdminAccountSection === 'function') setTimeout(loadAdminAccountSection, 0);
   if (section === 'concours-admin' && typeof loadAdminConcoursSection === 'function') setTimeout(loadAdminConcoursSection, 0);
   // Close sidebar on mobile after nav
@@ -16298,7 +16826,7 @@ function init() {
       'lookProducts','bundleRelations','deliveryRules','pillars',
       'whyItems','aboutTagline','promos','quizQuestions',
       'showcasePhotos','countdowns','giftSettings','orderStatuses',
-      'statusLabels','colors','promoBanner'
+      'statusLabels','colors','promoBanner','christmasThemePublished'
     ];
     await Promise.allSettled(publicKeys.map(async (key) => {
       try {
@@ -17825,5 +18353,6 @@ window.enableSmartPush=enableSmartPush;
 </script>
 <script src="admin-account-concours.js"></script>
 <script src="emil-patch.js"></script>
+<script src="christmas-theme.js"></script>
 </body>
 </html>

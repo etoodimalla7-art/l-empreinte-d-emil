@@ -16,6 +16,14 @@ import {
   createAccountContestService,
   CUSTOMER_SESSION_COOKIE
 } from './account-contest-service.js';
+import {
+  CHRISTMAS_DRAFT_STORE_KEY,
+  CHRISTMAS_PUBLISHED_STORE_KEY,
+  DEFAULT_CHRISTMAS_THEME,
+  normalizeChristmasTheme,
+  computeChristmasEffectiveState,
+  hasUnpublishedChristmasChanges
+} from './christmas-theme-service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -416,13 +424,36 @@ function initFirebaseAdmin() {
 |--------------------------------------------------------------------------
 */
 
+function stripEnvQuotes(raw) {
+  let v = String(raw || '').trim();
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+function formatSupabaseError(error) {
+  if (!error) return 'Erreur Supabase inconnue';
+  const msg = String(error.message || error.details || error || 'Erreur Supabase');
+  const causeCode = String(error.code || error?.cause?.code || '').trim();
+  const causeMsg = String(error?.cause?.message || '').trim();
+  if (causeCode && !msg.includes(causeCode)) {
+    return `${msg} (${causeCode})`;
+  }
+  if (causeMsg && !msg.includes(causeMsg) && !/https?:\/\//i.test(causeMsg)) {
+    return `${msg} (${causeMsg})`;
+  }
+  return msg;
+}
+
 let __supaInvalidUrlWarned = false;
 function getSupabaseClient() {
-  const url = String(process.env.SUPABASE_URL || '').trim();
-  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  let url = stripEnvQuotes(process.env.SUPABASE_URL);
+  const key = stripEnvQuotes(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!url || !key) {
     return null;
   }
+  url = url.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -431,7 +462,7 @@ function getSupabaseClient() {
   } catch (err) {
     if (!__supaInvalidUrlWarned) {
       __supaInvalidUrlWarned = true;
-      console.warn('[Supabase] SUPABASE_URL invalide, client désactivé:', err?.message || url);
+      console.warn('[Supabase] SUPABASE_URL invalide, client désactivé:', err?.message || 'URL invalide');
     }
     return null;
   }
@@ -2552,7 +2583,8 @@ function createServer(options = {}) {
     'emilConvs',
     'clientProfiles',
     'concoursState',
-    'referralsData'
+    'referralsData',
+    CHRISTMAS_DRAFT_STORE_KEY
   ]);
 
   /*
@@ -2615,51 +2647,91 @@ function createServer(options = {}) {
 
   app.get(
     '/health',
-    (
+    async (
       _request,
       response
     ) => {
+      const supaClient = options.supabaseClient || getSupabaseClient();
+      const fbDb = options.firebaseAdminDb || getFirebaseAdminDbSafe();
+
+      const withProbeTimeout = (promise, ms = 2500) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error(`Timeout (${ms}ms)`)), ms))
+        ]);
+
+      const supabaseProbe = {
+        configured: Boolean(supaClient),
+        reachable: false,
+        table: SUPABASE_TABLE,
+        error: null
+      };
+      if (supaClient) {
+        try {
+          const { error } = await withProbeTimeout(
+            supaClient.from(SUPABASE_TABLE).select('key').limit(1)
+          );
+          if (error) throw error;
+          supabaseProbe.reachable = true;
+        } catch (err) {
+          supabaseProbe.error = formatSupabaseError(err);
+        }
+      }
+
+      const firebaseProbe = {
+        configured: Boolean(fbDb),
+        reachable: false,
+        error: null
+      };
+      if (fbDb) {
+        try {
+          await withProbeTimeout(fbDb.ref('storedData/promoBanner').once('value'));
+          firebaseProbe.reachable = true;
+        } catch (err) {
+          firebaseProbe.error = String(err?.message || err || 'Erreur Firebase Admin');
+        }
+      }
+
+      const adminAuth = await promoEngine.getAuthStatus().catch(() => ({
+        configured: false,
+        source: 'unknown',
+        needsSetup: true
+      }));
+
+      const dataProvider = supabaseProbe.reachable
+        ? 'supabase'
+        : (firebaseProbe.reachable
+            ? 'firebase-fallback'
+            : (supaClient ? 'degraded-local-fallback' : 'local-fallback'));
+
+      response.setHeader('Cache-Control', 'no-store');
       response
         .status(200)
         .json({
-          ok:
-            true,
-
-          service:
-            'emil-supabase-push-worker',
-
-          dataProvider:
-            getSupabaseClient()
-              ? 'supabase'
-              : 'not-configured',
-
-          legacyFirebasePushPath:
-            EVENTS_PATH,
-
-          oneSignal: {
-            configured:
-              Boolean(
-                ONESIGNAL_APP_ID &&
-                ONESIGNAL_REST_API_KEY
-              ),
-
-            app_id_configured:
-              Boolean(
-                ONESIGNAL_APP_ID
-              ),
-
-            api:
-              ONESIGNAL_URL,
-
-            test_subscription_configured:
-              Boolean(
-                ONESIGNAL_TEST_SUBSCRIPTION_ID
-              )
+          ok: true,
+          service: 'emil-supabase-push-worker',
+          dataProvider,
+          supabase: supabaseProbe,
+          firebaseAdmin: firebaseProbe,
+          firebaseClientConfig: {
+            apiKeyConfigured: Boolean(String(process.env.FIREBASE_API_KEY || '').trim())
           },
-
-          timestamp:
-            new Date()
-              .toISOString()
+          adminAuth,
+          uploadStorage: {
+            supabaseConfigured: Boolean(supaClient),
+            imgbbConfigured: Boolean(String(process.env.IMGBB_API_KEY || '').trim())
+          },
+          christmasTheme: {
+            routesEnabled: true
+          },
+          legacyFirebasePushPath: EVENTS_PATH,
+          oneSignal: {
+            configured: Boolean(ONESIGNAL_APP_ID && ONESIGNAL_REST_API_KEY),
+            app_id_configured: Boolean(ONESIGNAL_APP_ID),
+            api: ONESIGNAL_URL,
+            test_subscription_configured: Boolean(ONESIGNAL_TEST_SUBSCRIPTION_ID)
+          },
+          timestamp: new Date().toISOString()
         });
     }
   );
@@ -3408,6 +3480,408 @@ function createServer(options = {}) {
     }
   });
 
+  /*
+  |--------------------------------------------------------------------------
+  | CHRISTMAS THEME MANAGER (Draft / Publish / Scheduling / Concurrency)
+  |--------------------------------------------------------------------------
+  */
+
+  function getServerNowMs() {
+    return typeof options.getNow === 'function' ? Number(options.getNow()) : Date.now();
+  }
+
+  async function inspectChristmasCloudKey(key) {
+    const client = getSupa();
+    const fbAdminDb = getFbDb();
+    const result = {
+      supabaseConfigured: Boolean(client),
+      firebaseConfigured: Boolean(fbAdminDb),
+      supabaseOk: false,
+      firebaseOk: false,
+      supabaseValue: null,
+      firebaseValue: null,
+      supabaseError: null,
+      firebaseError: null
+    };
+
+    if (client) {
+      try {
+        const { data, error } = await client
+          .from(SUPABASE_TABLE)
+          .select('value')
+          .eq('key', key)
+          .maybeSingle();
+        if (error) throw error;
+        result.supabaseOk = true;
+        result.supabaseValue = data?.value ?? null;
+      } catch (err) {
+        result.supabaseError = err?.message || String(err);
+      }
+    }
+
+    if (fbAdminDb) {
+      try {
+        const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+        result.firebaseOk = true;
+        result.firebaseValue = snap.val() ?? null;
+      } catch (err) {
+        result.firebaseError = err?.message || String(err);
+      }
+    }
+
+    return result;
+  }
+
+  async function readChristmasThemeState(opts = {}) {
+    let [rawPublished, rawDraft] = await Promise.all([
+      readStoreValue(CHRISTMAS_PUBLISHED_STORE_KEY).catch(() => null),
+      readStoreValue(CHRISTMAS_DRAFT_STORE_KEY).catch(() => null)
+    ]);
+
+    let storageHealth = null;
+    if (opts.verifyCoherence) {
+      const diag = await inspectChristmasCloudKey(CHRISTMAS_PUBLISHED_STORE_KEY);
+      const supaVer = Number(diag.supabaseValue?.publishedVersion || 0);
+      const fbVer = Number(diag.firebaseValue?.publishedVersion || 0);
+      const coherent = (!diag.supabaseValue && !diag.firebaseValue)
+        ? true
+        : (diag.supabaseOk && diag.firebaseOk
+            ? JSON.stringify(diag.supabaseValue || null) === JSON.stringify(diag.firebaseValue || null)
+            : false);
+
+      // If one cloud backend missed an update while temporarily down, prefer the newer publishedVersion
+      if (diag.firebaseValue && fbVer > supaVer) {
+        rawPublished = diag.firebaseValue;
+      } else if (diag.supabaseValue && supaVer > fbVer) {
+        rawPublished = diag.supabaseValue;
+      }
+
+      storageHealth = {
+        supabaseConfigured: diag.supabaseConfigured,
+        supabaseOk: diag.supabaseOk,
+        supabaseError: diag.supabaseError,
+        firebaseConfigured: diag.firebaseConfigured,
+        firebaseOk: diag.firebaseOk,
+        firebaseError: diag.firebaseError,
+        coherent,
+        supabasePublishedVersion: supaVer,
+        firebasePublishedVersion: fbVer,
+        usingLocalFallbackOnly: !diag.supabaseOk && !diag.firebaseOk
+      };
+    }
+
+    const hasPublished = Boolean(rawPublished && typeof rawPublished === 'object' && Object.keys(rawPublished).length > 0);
+    const hasDraft = Boolean(rawDraft && typeof rawDraft === 'object' && Object.keys(rawDraft).length > 0);
+    const published = normalizeChristmasTheme(hasPublished ? rawPublished : DEFAULT_CHRISTMAS_THEME, DEFAULT_CHRISTMAS_THEME);
+    const draft = normalizeChristmasTheme(hasDraft ? rawDraft : published, published);
+    const nowMs = getServerNowMs();
+    const effective = computeChristmasEffectiveState(published, nowMs);
+    return {
+      draft,
+      published,
+      effective,
+      hasUnpublishedChanges: hasUnpublishedChristmasChanges(draft, published),
+      serverNow: new Date(nowMs).toISOString(),
+      ...(storageHealth ? { storageHealth } : {})
+    };
+  }
+
+  app.get('/api/christmas-theme', async (_request, response) => {
+    try {
+      const state = await readChristmasThemeState();
+      response.setHeader('Cache-Control', 'no-store');
+      return response.json({
+        ok: true,
+        ...state.effective
+      });
+    } catch (error) {
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Impossible de charger le thème de Noël.'
+      });
+    }
+  });
+
+  app.get('/api/admin/christmas-theme', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const state = await readChristmasThemeState({ verifyCoherence: true });
+      response.setHeader('Cache-Control', 'no-store');
+      return response.json({
+        ok: true,
+        ...state
+      });
+    } catch (error) {
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Impossible de charger la configuration Noël admin.'
+      });
+    }
+  });
+
+  app.put('/api/admin/christmas-theme/draft', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const body = request.body || {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return response.status(400).json({ ok: false, error: 'Objet de configuration attendu.' });
+      }
+      const state = await readChristmasThemeState();
+      if (
+        body.expectedVersion !== undefined &&
+        body.expectedVersion !== null &&
+        Number(body.expectedVersion) !== Number(state.draft.version)
+      ) {
+        return response.status(409).json({
+          ok: false,
+          code: 'VERSION_CONFLICT',
+          error: 'Le brouillon a été modifié par un autre administrateur. Rechargez la version actuelle avant d\'enregistrer.',
+          ...state
+        });
+      }
+
+      const payload = body.draft && typeof body.draft === 'object' ? body.draft : body;
+      const nowMs = getServerNowMs();
+      const nowIso = new Date(nowMs).toISOString();
+      const actor = cleanText(claims.sub, 'admin');
+
+      let normalizedDraft;
+      try {
+        normalizedDraft = normalizeChristmasTheme(payload, state.draft);
+      } catch (valErr) {
+        return response.status(400).json({
+          ok: false,
+          error: valErr?.message || 'Paramètres du thème de Noël invalides.'
+        });
+      }
+
+      normalizedDraft.version = Number(state.draft.version || 1) + 1;
+      normalizedDraft.publishedVersion = Number(state.published.publishedVersion || 1);
+      normalizedDraft.updatedAt = nowIso;
+      normalizedDraft.updatedBy = actor;
+      normalizedDraft.publishedAt = state.published.publishedAt || null;
+
+      const savedRecord = await writeStoreValue(CHRISTMAS_DRAFT_STORE_KEY, normalizedDraft, 'set');
+      const hasUnpublishedChanges = hasUnpublishedChristmasChanges(normalizedDraft, state.published);
+
+      return response.json({
+        ok: true,
+        draft: normalizedDraft,
+        published: state.published,
+        effective: state.effective,
+        hasUnpublishedChanges,
+        serverNow: nowIso,
+        persistence: {
+          supabase: Boolean(savedRecord?.savedToSupabase),
+          firebase: Boolean(savedRecord?.savedToFirebase),
+          localStore: Boolean(savedRecord?.savedToLocalStore),
+          updatedAt: nowIso
+        }
+      });
+    } catch (error) {
+      console.error('[ChristmasTheme] Échec sauvegarde brouillon:', error);
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || "Impossible d'enregistrer le brouillon."
+      });
+    }
+  });
+
+  app.post('/api/admin/christmas-theme/publish', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const body = request.body || {};
+      const state = await readChristmasThemeState();
+      if (
+        body.expectedVersion !== undefined &&
+        body.expectedVersion !== null &&
+        Number(body.expectedVersion) !== Number(state.draft.version)
+      ) {
+        return response.status(409).json({
+          ok: false,
+          code: 'VERSION_CONFLICT',
+          error: 'Le brouillon a changé entre-temps. Rechargez avant de publier.',
+          ...state
+        });
+      }
+
+      const rawSource = body.draft && typeof body.draft === 'object' ? body.draft : state.draft;
+      const nowMs = getServerNowMs();
+      const nowIso = new Date(nowMs).toISOString();
+      const actor = cleanText(claims.sub, 'admin');
+
+      let validated;
+      try {
+        validated = normalizeChristmasTheme(rawSource, state.draft);
+      } catch (valErr) {
+        return response.status(400).json({
+          ok: false,
+          error: valErr?.message || 'Configuration invalide pour publication.'
+        });
+      }
+
+      const nextDraftVersion = Number(state.draft.version || 1) + 1;
+      const nextPublishedVersion = Number(state.published.publishedVersion || 0) + 1;
+
+      const publishedRecord = {
+        ...validated,
+        version: nextDraftVersion,
+        publishedVersion: nextPublishedVersion,
+        updatedAt: nowIso,
+        publishedAt: nowIso,
+        updatedBy: actor
+      };
+
+      const [savedDraft, savedPublished] = await Promise.all([
+        writeStoreValue(CHRISTMAS_DRAFT_STORE_KEY, publishedRecord, 'set'),
+        writeStoreValue(CHRISTMAS_PUBLISHED_STORE_KEY, publishedRecord, 'set')
+      ]);
+
+      await promoEngine.recordAudit('christmas_theme_published', actor, {
+        enabled: publishedRecord.enabled,
+        publishedVersion: nextPublishedVersion
+      }).catch(() => {});
+
+      const effective = computeChristmasEffectiveState(publishedRecord, nowMs);
+      return response.json({
+        ok: true,
+        draft: publishedRecord,
+        published: publishedRecord,
+        effective,
+        hasUnpublishedChanges: false,
+        serverNow: nowIso,
+        persistence: {
+          supabase: Boolean(savedPublished?.savedToSupabase && savedDraft?.savedToSupabase),
+          firebase: Boolean(savedPublished?.savedToFirebase),
+          localStore: Boolean(savedPublished?.savedToLocalStore),
+          publishedAt: nowIso
+        }
+      });
+    } catch (error) {
+      console.error('[ChristmasTheme] Échec publication:', error);
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Impossible de publier le thème de Noël.'
+      });
+    }
+  });
+
+  app.post('/api/admin/christmas-theme/restore-normal', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const body = request.body || {};
+      const state = await readChristmasThemeState();
+      if (
+        body.expectedVersion !== undefined &&
+        body.expectedVersion !== null &&
+        Number(body.expectedVersion) !== Number(state.draft.version)
+      ) {
+        return response.status(409).json({
+          ok: false,
+          code: 'VERSION_CONFLICT',
+          error: 'Le brouillon a changé entre-temps. Rechargez avant de restaurer le thème normal.',
+          ...state
+        });
+      }
+
+      const nowMs = getServerNowMs();
+      const nowIso = new Date(nowMs).toISOString();
+      const actor = cleanText(claims.sub, 'admin');
+      const nextDraftVersion = Number(state.draft.version || 1) + 1;
+      const nextPublishedVersion = Number(state.published.publishedVersion || 0) + 1;
+
+      const restored = normalizeChristmasTheme(
+        {
+          ...state.draft,
+          enabled: false,
+          schedule: {
+            ...(state.draft.schedule || {}),
+            autoActivate: false
+          }
+        },
+        state.draft
+      );
+      restored.version = nextDraftVersion;
+      restored.publishedVersion = nextPublishedVersion;
+      restored.updatedAt = nowIso;
+      restored.publishedAt = nowIso;
+      restored.updatedBy = actor;
+
+      const [savedDraft, savedPublished] = await Promise.all([
+        writeStoreValue(CHRISTMAS_DRAFT_STORE_KEY, restored, 'set'),
+        writeStoreValue(CHRISTMAS_PUBLISHED_STORE_KEY, restored, 'set')
+      ]);
+
+      await promoEngine.recordAudit('christmas_theme_restored_normal', actor, {
+        publishedVersion: nextPublishedVersion
+      }).catch(() => {});
+
+      const effective = computeChristmasEffectiveState(restored, nowMs);
+      return response.json({
+        ok: true,
+        draft: restored,
+        published: restored,
+        effective,
+        hasUnpublishedChanges: false,
+        serverNow: nowIso,
+        persistence: {
+          supabase: Boolean(savedPublished?.savedToSupabase && savedDraft?.savedToSupabase),
+          firebase: Boolean(savedPublished?.savedToFirebase),
+          localStore: Boolean(savedPublished?.savedToLocalStore),
+          publishedAt: nowIso
+        }
+      });
+    } catch (error) {
+      console.error('[ChristmasTheme] Échec restauration normale:', error);
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || 'Impossible de restaurer le thème normal.'
+      });
+    }
+  });
+
+  app.post('/api/admin/christmas-theme/discard-draft', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const state = await readChristmasThemeState();
+      const nowMs = getServerNowMs();
+      const nowIso = new Date(nowMs).toISOString();
+      const actor = cleanText(claims.sub, 'admin');
+
+      const resetDraft = {
+        ...state.published,
+        version: Number(state.draft.version || 1) + 1,
+        updatedAt: nowIso,
+        updatedBy: actor
+      };
+
+      const savedDraft = await writeStoreValue(CHRISTMAS_DRAFT_STORE_KEY, resetDraft, 'set');
+      return response.json({
+        ok: true,
+        draft: resetDraft,
+        published: state.published,
+        effective: state.effective,
+        hasUnpublishedChanges: false,
+        serverNow: nowIso,
+        persistence: {
+          supabase: Boolean(savedDraft?.savedToSupabase),
+          firebase: Boolean(savedDraft?.savedToFirebase),
+          localStore: Boolean(savedDraft?.savedToLocalStore)
+        }
+      });
+    } catch (error) {
+      return response.status(500).json({
+        ok: false,
+        error: error?.message || "Impossible d'annuler le brouillon."
+      });
+    }
+  });
+
   app.post('/api/admin/promo/free-delivery/confirm', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
@@ -4023,6 +4497,7 @@ function createServer(options = {}) {
 
         return response.json({
           ok: true,
+          mode: 'supabase',
           data: { ...fallbackMap, ...supabaseMap }
         });
       } catch (supaError) {
@@ -4032,12 +4507,13 @@ function createServer(options = {}) {
         if (!isSupabaseFallbackableError(supaError)) {
           throw supaError;
         }
-        console.warn('[Supabase] Lecture globale dégradée -> fallback Firebase/local:', supaError?.message || supaError);
+        const safeErr = formatSupabaseError(supaError);
+        console.warn('[Supabase] Lecture globale dégradée -> fallback Firebase/local:', safeErr);
         const normalized = await buildFallbackStoreMap();
         return response.json({
           ok: true,
           mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
-          warning: supaError?.message || 'Supabase indisponible',
+          warning: safeErr,
           data: normalized
         });
       }
@@ -4257,7 +4733,8 @@ function createServer(options = {}) {
     'concours-hero',
     'concours-lots',
     'editorial',
-    'showcase'
+    'showcase',
+    'christmas'
   ]);
 
   app.post('/api/upload', rateLimit('upload', { windowMs: 60_000, max: 30 }), async (request, response) => {
