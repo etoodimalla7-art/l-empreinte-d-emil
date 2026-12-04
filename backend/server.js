@@ -2971,6 +2971,19 @@ function createServer(options = {}) {
     }
   });
 
+  syncService.registerCollectionHandler('firebase_mirror', {
+    async upsertFirebase(recordId, payload) {
+      const fbDb = getFbDb();
+      if (!fbDb) throw new Error('Firebase Admin non configuré.');
+      await fbDb.ref(String(recordId)).set(payload ?? null);
+    },
+    async deleteFirebase(recordId) {
+      const fbDb = getFbDb();
+      if (!fbDb) throw new Error('Firebase Admin non configuré.');
+      await fbDb.ref(String(recordId)).remove();
+    }
+  });
+
   async function resolvePricingConfig() {
     let customQuartiers = null;
     let customDeliveryFees = null;
@@ -3154,6 +3167,21 @@ function createServer(options = {}) {
     writeStoreValue,
     promoEngine,
     getFirebaseAdminDbSafe: () => options.firebaseAdminDb || getFirebaseAdminDbSafe(),
+    queueSyncMirror: async ({ operationType = 'set', fbPath, payload, error }) => {
+      if (!syncService || !fbPath) return;
+      await syncService.executeDualWrite({
+        collectionName: 'firebase_mirror',
+        recordId: String(fbPath),
+        operationType: operationType === 'delete' ? 'delete' : 'set',
+        payload: payload ?? null,
+        sourceSystem: 'account-contest-service',
+        actor: 'backend-mirror',
+        targetMode: 'firebase',
+        applyFirebase: async () => {
+          throw new Error(error || 'Firebase mirror indisponible');
+        }
+      }).catch(() => {});
+    },
     getNow: options.getNow
   });
 
@@ -4966,6 +4994,7 @@ function createServer(options = {}) {
       } else if (existing) {
         await mirrorOrderToStoreAndLoyalty({ ...existing, status: result.statusLabelFR }, { awardLoyalty: false }).catch(() => {});
       }
+      broadcastRealtimeEvent({ type: 'account_update', action: 'upsert' });
       return response.json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -5141,6 +5170,17 @@ function createServer(options = {}) {
     }
   });
 
+  const sendAdminMutationError = (response, error, fallbackMessage) => {
+    const status = error?.status || 400;
+    return response.status(status).json({
+      ok: false,
+      conflict: Boolean(error?.conflict || status === 409),
+      ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+      ...(error?.currentUpdatedAt !== undefined ? { currentUpdatedAt: error.currentUpdatedAt } : {}),
+      error: error?.message || fallbackMessage
+    });
+  };
+
   app.put('/api/admin/account/config', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
@@ -5148,7 +5188,7 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'account_update', action: 'config' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement configuration compte impossible.' });
+      return sendAdminMutationError(response, error, 'Enregistrement configuration compte impossible.');
     }
   });
 
@@ -5159,7 +5199,7 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'account_update', action: 'referrals_config' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement parrainage impossible.' });
+      return sendAdminMutationError(response, error, 'Enregistrement parrainage impossible.');
     }
   });
 
@@ -5181,7 +5221,7 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'concours_update', action: 'config' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement concours impossible.' });
+      return sendAdminMutationError(response, error, 'Enregistrement concours impossible.');
     }
   });
 
@@ -5190,11 +5230,14 @@ function createServer(options = {}) {
     if (!claims) return;
     try {
       const lots = Array.isArray(request.body) ? request.body : request.body?.lots;
-      const payload = await accountContestService.updateAdminConcoursLots(lots, claims.sub || 'admin');
+      const meta = Array.isArray(request.body)
+        ? {}
+        : { expectedVersion: request.body?.expectedVersion, expectedUpdatedAt: request.body?.expectedUpdatedAt };
+      const payload = await accountContestService.updateAdminConcoursLots(lots, claims.sub || 'admin', meta);
       broadcastRealtimeEvent({ type: 'concours_update', action: 'lots' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement lots impossible.' });
+      return sendAdminMutationError(response, error, 'Enregistrement lots impossible.');
     }
   });
 
@@ -5203,11 +5246,14 @@ function createServer(options = {}) {
     if (!claims) return;
     try {
       const quiz = Array.isArray(request.body) ? request.body : request.body?.quiz;
-      const payload = await accountContestService.updateAdminConcoursQuiz(quiz, claims.sub || 'admin');
+      const meta = Array.isArray(request.body)
+        ? {}
+        : { expectedVersion: request.body?.expectedVersion, expectedUpdatedAt: request.body?.expectedUpdatedAt };
+      const payload = await accountContestService.updateAdminConcoursQuiz(quiz, claims.sub || 'admin', meta);
       broadcastRealtimeEvent({ type: 'concours_update', action: 'quiz' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement quiz impossible.' });
+      return sendAdminMutationError(response, error, 'Enregistrement quiz impossible.');
     }
   });
 
@@ -5219,7 +5265,7 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'concours_update', action: 'winners' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Gestion des gagnants impossible.' });
+      return sendAdminMutationError(response, error, 'Gestion des gagnants impossible.');
     }
   });
 
@@ -5227,11 +5273,15 @@ function createServer(options = {}) {
     const claims = await requireAdmin(request, response);
     if (!claims) return;
     try {
-      const payload = await accountContestService.deleteAdminConcoursParticipant(request.params.id, claims.sub || 'admin');
+      const meta = {
+        expectedVersion: request.body?.expectedVersion ?? request.query?.expectedVersion,
+        expectedUpdatedAt: request.body?.expectedUpdatedAt ?? request.query?.expectedUpdatedAt
+      };
+      const payload = await accountContestService.deleteAdminConcoursParticipant(request.params.id, claims.sub || 'admin', meta);
       broadcastRealtimeEvent({ type: 'concours_update', action: 'participant_delete' });
       return response.json(payload);
     } catch (error) {
-      return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Suppression participant impossible.' });
+      return sendAdminMutationError(response, error, 'Suppression participant impossible.');
     }
   });
 

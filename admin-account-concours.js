@@ -1,12 +1,21 @@
 /**
  * L'EMPREINTE D'EMIL — Administration centralisée Mon Compte & Jeu Concours
  * Piloté exclusivement via les routes serveur authentifiées (/api/admin/*).
+ * Synchronisation temps réel bidirectionnelle (SSE + BroadcastChannel) & protection 409.
  */
 (function () {
   'use strict';
 
   let acctOverview = null;
   let concOverview = null;
+  let acctLoadSeq = 0;
+  let concLoadSeq = 0;
+  let loadedAcctVersion = null;
+  let loadedRefVersion = null;
+  let loadedConcVersion = null;
+  let realtimeBound = false;
+  let acctRefreshTimer = null;
+  let concRefreshTimer = null;
 
   function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -19,6 +28,19 @@
 
   function toastMsg(msg, icon = '✓') {
     if (typeof window.showToast === 'function') window.showToast(msg, icon);
+  }
+
+  function postRealtimeSync(type, action) {
+    if (typeof window.__emilPostRealtimeBroadcast === 'function') {
+      window.__emilPostRealtimeBroadcast(type, action);
+      return;
+    }
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        const ch = window.__emilRealtimeChannel || (window.__emilRealtimeChannel = new BroadcastChannel('emil_realtime_sync'));
+        ch.postMessage({ type, action, source: 'main_admin', ts: Date.now() });
+      } catch (_) {}
+    }
   }
 
   function adminHeaders(extra = {}) {
@@ -42,9 +64,149 @@
     const res = await fetch(apiUrl(path), opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `Erreur serveur (${res.status})`);
+      const err = new Error(data.error || `Erreur serveur (${res.status})`);
+      err.status = res.status;
+      err.conflict = Boolean(data.conflict || res.status === 409);
+      err.currentVersion = data.currentVersion;
+      err.currentUpdatedAt = data.currentUpdatedAt;
+      throw err;
     }
     return data;
+  }
+
+  function isEditingSection(sectionId) {
+    const active = document.activeElement;
+    const sec = document.getElementById(sectionId);
+    if (!active || !sec || !sec.contains(active)) return false;
+    const tag = String(active.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  function ensureNoticeBanner(sectionId, bannerId) {
+    const sec = document.getElementById(sectionId);
+    if (!sec) return null;
+    let banner = document.getElementById(bannerId);
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = bannerId;
+      banner.style.cssText = 'display:none;margin-bottom:14px;padding:12px 14px;border-radius:8px;border:1px solid rgba(201,168,76,.45);background:rgba(201,168,76,.1);font-size:12px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap';
+      const anchor = sec.querySelector('.stats-grid') || sec.firstElementChild;
+      if (anchor && anchor.parentNode === sec) {
+        sec.insertBefore(banner, anchor);
+      } else {
+        sec.prepend(banner);
+      }
+    }
+    return banner;
+  }
+
+  function clearNoticeBanner(bannerId) {
+    const el = document.getElementById(bannerId);
+    if (el) {
+      el.dataset.conflictError = '0';
+      el.style.display = 'none';
+      el.innerHTML = '';
+    }
+  }
+
+  function showConflictOrRemoteBanner(sectionId, bannerId, { title, message, reloadFn, forceFn }) {
+    const el = ensureNoticeBanner(sectionId, bannerId);
+    if (!el) return;
+    el.dataset.conflictError = forceFn ? '1' : '0';
+    el.style.display = 'flex';
+    el.style.borderColor = forceFn ? 'rgba(217,83,79,.6)' : 'rgba(201,168,76,.45)';
+    el.style.background = forceFn ? 'rgba(217,83,79,.12)' : 'rgba(201,168,76,.1)';
+    el.innerHTML = `
+      <div style="flex:1;min-width:220px">
+        <strong style="color:${forceFn ? '#F87171' : 'var(--gold)'}">${escHtml(title)}</strong>
+        <div style="color:var(--cream,#F5F0E8);opacity:.9;margin-top:2px">${escHtml(message)}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="admin-btn admin-btn-sm" data-banner-reload="1">↻ Actualiser les données</button>
+        ${forceFn ? '<button type="button" class="admin-btn admin-btn-danger admin-btn-sm" data-banner-force="1">Écraser avec ma version</button>' : ''}
+      </div>
+    `;
+    const rBtn = el.querySelector('[data-banner-reload]');
+    if (rBtn && reloadFn) {
+      rBtn.onclick = () => {
+        clearNoticeBanner(bannerId);
+        reloadFn();
+      };
+    }
+    const fBtn = el.querySelector('[data-banner-force]');
+    if (fBtn && forceFn) {
+      fBtn.onclick = () => {
+        clearNoticeBanner(bannerId);
+        forceFn();
+      };
+    }
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+  }
+
+  function bindRealtimeAdminSync() {
+    if (realtimeBound) return;
+    realtimeBound = true;
+
+    const handleEvent = (evt) => {
+      if (!evt || typeof evt !== 'object' || !window.__emilAdminToken) return;
+      if (evt.source === 'main_admin') return;
+      const type = String(evt.type || '');
+
+      if (type === 'account_update' || (type === 'store_update' && ['accountConfig', 'orderStatuses', 'orders'].includes(evt.key))) {
+        clearTimeout(acctRefreshTimer);
+        acctRefreshTimer = setTimeout(() => {
+          if (document.getElementById('adm-acct-conflict-banner')?.dataset?.conflictError === '1') return;
+          if (isEditingSection('admin-account-admin')) {
+            showConflictOrRemoteBanner('admin-account-admin', 'adm-acct-conflict-banner', {
+              title: 'Mise à jour distante détectée',
+              message: 'L’espace Mon Compte ou une commande vient d’être modifié(e) dans une autre session.',
+              reloadFn: () => loadAdminAccountSection()
+            });
+          } else {
+            loadAdminAccountSection().catch(() => {});
+          }
+        }, 120);
+      }
+
+      if (type === 'concours_update' || (type === 'store_update' && String(evt.key || '').startsWith('concours'))) {
+        clearTimeout(concRefreshTimer);
+        concRefreshTimer = setTimeout(() => {
+          if (document.getElementById('adm-conc-conflict-banner')?.dataset?.conflictError === '1') return;
+          if (isEditingSection('admin-concours-admin')) {
+            showConflictOrRemoteBanner('admin-concours-admin', 'adm-conc-conflict-banner', {
+              title: 'Mise à jour distante détectée',
+              message: 'Le Jeu Concours vient d’être modifié depuis une autre session ou un participant.',
+              reloadFn: () => loadAdminConcoursSection()
+            });
+          } else {
+            loadAdminConcoursSection().catch(() => {});
+          }
+        }, 120);
+      }
+    };
+
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        const ch = window.__emilRealtimeChannel || (window.__emilRealtimeChannel = new BroadcastChannel('emil_realtime_sync'));
+        ch.addEventListener('message', (e) => handleEvent(e?.data));
+      } catch (_) {}
+    }
+
+    if (typeof EventSource === 'function') {
+      const attachEs = () => {
+        const existingEs = window.__emilSseSource;
+        if (existingEs && existingEs.__emilAdminAcctHooked) return;
+        const es = existingEs || (window.__emilSseSource = new EventSource(apiUrl('/api/realtime/events')));
+        es.__emilAdminAcctHooked = true;
+        const parseAndHandle = (ev) => {
+          try { handleEvent(JSON.parse(ev.data || '{}')); } catch (_) {}
+        };
+        es.addEventListener('update', parseAndHandle);
+        es.addEventListener('account_update', parseAndHandle);
+        es.addEventListener('concours_update', parseAndHandle);
+      };
+      attachEs();
+    }
   }
 
   async function uploadAdminAsset(fileInput, targetInputId, folder) {
@@ -88,14 +250,22 @@
      ════════════════════════════════════════════════════════════════ */
 
   async function loadAdminAccountSection() {
+    bindRealtimeAdminSync();
     const kpiEl = document.getElementById('adm-acct-kpis');
     const custBody = document.getElementById('adm-acct-customers-tbody');
     if (!window.__emilAdminToken) {
       if (kpiEl) kpiEl.innerHTML = '<div style="color:var(--muted);font-size:12px">Connexion admin requise.</div>';
       return;
     }
+    const reqSeq = ++acctLoadSeq;
     try {
-      acctOverview = await adminJson('/api/admin/account/overview');
+      const nextOverview = await adminJson('/api/admin/account/overview');
+      if (reqSeq !== acctLoadSeq) return;
+      acctOverview = nextOverview;
+      loadedAcctVersion = Number(acctOverview.version || acctOverview.config?.version || 1);
+      loadedRefVersion = Number(acctOverview.referralsVersion || acctOverview.referrals?.version || 1);
+      clearNoticeBanner('adm-acct-conflict-banner');
+
       const { config, stats, referrals } = acctOverview;
 
       if (kpiEl) {
@@ -190,6 +360,7 @@
   async function adminSyncOrderStatus(orderId, statusKey) {
     try {
       await adminJson(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, 'PATCH', { status: statusKey });
+      postRealtimeSync('account_update', 'upsert');
       toastMsg('Statut commande synchronisé avec Mon Compte', '🚀');
       await loadAdminAccountSection();
     } catch (err) {
@@ -197,11 +368,13 @@
     }
   }
 
-  async function saveAdminAccountConfig() {
+  async function saveAdminAccountConfig(opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
     try {
       const val = id => document.getElementById(id)?.value?.trim() || '';
       const chk = id => Boolean(document.getElementById(id)?.checked);
-      await adminJson('/api/admin/account/config', 'PUT', {
+      const acctRes = await adminJson('/api/admin/account/config', 'PUT', {
+        ...(forceOverwrite || !loadedAcctVersion ? {} : { expectedVersion: loadedAcctVersion }),
         bannerImageUrl: val('adm-acct-banner-url'),
         eyebrowFR: val('adm-acct-eyebrow-fr'),
         eyebrowEN: val('adm-acct-eyebrow-en'),
@@ -220,14 +393,29 @@
         showReferrals: chk('adm-acct-show-ref'),
         showReviews: chk('adm-acct-show-rev')
       });
-      await adminJson('/api/admin/referrals/config', 'PUT', {
+      if (acctRes?.version) loadedAcctVersion = acctRes.version;
+
+      const refRes = await adminJson('/api/admin/referrals/config', 'PUT', {
+        ...(forceOverwrite || !loadedRefVersion ? {} : { expectedVersion: loadedRefVersion }),
         ptsParrain: Number(document.getElementById('adm-acct-pts-parrain')?.value || 500),
         ptsFilleul: Number(document.getElementById('adm-acct-pts-filleul')?.value || 200),
         valPts: Number(document.getElementById('adm-acct-val-pts')?.value || 2000)
       });
-      toastMsg('Paramètres Mon Compte enregistrés', '✅');
+      if (refRes?.version) loadedRefVersion = refRes.version;
+
+      clearNoticeBanner('adm-acct-conflict-banner');
+      postRealtimeSync('account_update', 'config');
+      toastMsg('Paramètres Mon Compte enregistrés et synchronisés', '✅');
       await loadAdminAccountSection();
     } catch (err) {
+      if (err.conflict) {
+        showConflictOrRemoteBanner('admin-account-admin', 'adm-acct-conflict-banner', {
+          title: 'Conflit de modification détecté (HTTP 409)',
+          message: err.message,
+          reloadFn: () => loadAdminAccountSection(),
+          forceFn: () => saveAdminAccountConfig({ forceOverwrite: true })
+        });
+      }
       toastMsg(err.message || 'Enregistrement impossible', '❌');
     }
   }
@@ -237,13 +425,20 @@
      ════════════════════════════════════════════════════════════════ */
 
   async function loadAdminConcoursSection() {
+    bindRealtimeAdminSync();
     const kpiEl = document.getElementById('adm-conc-kpis');
     if (!window.__emilAdminToken) {
       if (kpiEl) kpiEl.innerHTML = '<div style="color:var(--muted);font-size:12px">Connexion admin requise.</div>';
       return;
     }
+    const reqSeq = ++concLoadSeq;
     try {
-      concOverview = await adminJson('/api/admin/concours/overview');
+      const nextOverview = await adminJson('/api/admin/concours/overview');
+      if (reqSeq !== concLoadSeq) return;
+      concOverview = nextOverview;
+      loadedConcVersion = Number(concOverview.version || concOverview.config?.version || 1);
+      clearNoticeBanner('adm-conc-conflict-banner');
+
       const { config, stats, campaignStatus } = concOverview;
 
       const statusLabels = {
@@ -305,11 +500,25 @@
     }
   }
 
-  async function saveAdminConcoursConfig() {
+  function handleConcoursMutationError(err, retryForceFn) {
+    if (err.conflict) {
+      showConflictOrRemoteBanner('admin-concours-admin', 'adm-conc-conflict-banner', {
+        title: 'Conflit d’édition Jeu Concours (HTTP 409)',
+        message: err.message,
+        reloadFn: () => loadAdminConcoursSection(),
+        forceFn: retryForceFn
+      });
+    }
+    toastMsg(err.message || 'Erreur sauvegarde concours', '❌');
+  }
+
+  async function saveAdminConcoursConfig(opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
     try {
       const val = id => document.getElementById(id)?.value?.trim() || '';
       const chk = id => Boolean(document.getElementById(id)?.checked);
-      await adminJson('/api/admin/concours/config', 'PUT', {
+      const res = await adminJson('/api/admin/concours/config', 'PUT', {
+        ...(forceOverwrite || !loadedConcVersion ? {} : { expectedVersion: loadedConcVersion }),
         active: chk('adm-conc-active'),
         published: chk('adm-conc-published'),
         resultsPublished: chk('adm-conc-results-published'),
@@ -341,10 +550,13 @@
         closedMsgFR: val('adm-conc-closed-fr'),
         closedMsgEN: val('adm-conc-closed-en')
       });
-      toastMsg('Campagne Jeu Concours enregistrée', '✅');
+      if (res?.version) loadedConcVersion = res.version;
+      clearNoticeBanner('adm-conc-conflict-banner');
+      postRealtimeSync('concours_update', 'config');
+      toastMsg('Campagne Jeu Concours enregistrée et synchronisée', '✅');
       await loadAdminConcoursSection();
     } catch (err) {
-      toastMsg(err.message || 'Erreur sauvegarde concours', '❌');
+      handleConcoursMutationError(err, () => saveAdminConcoursConfig({ forceOverwrite: true }));
     }
   }
 
@@ -371,6 +583,25 @@
     `).join('') : '<div style="color:var(--muted);font-size:12px">Aucun lot configuré.</div>';
   }
 
+  async function saveConcoursLotsArray(lots, successMsg, opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+    try {
+      const res = await adminJson('/api/admin/concours/lots', 'PUT', {
+        lots,
+        ...(forceOverwrite || !loadedConcVersion ? {} : { expectedVersion: loadedConcVersion })
+      });
+      if (res?.version) loadedConcVersion = res.version;
+      clearNoticeBanner('adm-conc-conflict-banner');
+      postRealtimeSync('concours_update', 'lots');
+      if (successMsg) toastMsg(successMsg, '🎁');
+      await loadAdminConcoursSection();
+      return true;
+    } catch (err) {
+      handleConcoursMutationError(err, () => saveConcoursLotsArray(lots, successMsg, { forceOverwrite: true }));
+      return false;
+    }
+  }
+
   async function adminAddConcoursLot() {
     if (!concOverview) return;
     const nameFR = document.getElementById('adm-lot-name-fr')?.value?.trim();
@@ -388,14 +619,12 @@
       rank: document.getElementById('adm-lot-rank')?.value || 'first',
       visible: true
     }];
-    try {
-      await adminJson('/api/admin/concours/lots', 'PUT', { lots });
+    const ok = await saveConcoursLotsArray(lots, 'Lot ajouté');
+    if (ok) {
       ['adm-lot-name-fr','adm-lot-name-en','adm-lot-desc-fr','adm-lot-desc-en','adm-lot-value','adm-lot-cond-fr','adm-lot-cond-en','adm-lot-img-url'].forEach(id => {
         const el = document.getElementById(id); if (el) el.value = '';
       });
-      toastMsg('Lot ajouté', '🎁');
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    }
   }
 
   async function adminMoveConcoursLot(idx, dir) {
@@ -404,10 +633,7 @@
     const target = idx + dir;
     if (target < 0 || target >= lots.length) return;
     [lots[idx], lots[target]] = [lots[target], lots[idx]];
-    try {
-      await adminJson('/api/admin/concours/lots', 'PUT', { lots });
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    await saveConcoursLotsArray(lots, '');
   }
 
   async function adminToggleLotVisibility(idx) {
@@ -415,20 +641,13 @@
     const lots = [...(concOverview.lots || [])];
     if (!lots[idx]) return;
     lots[idx] = { ...lots[idx], visible: lots[idx].visible === false };
-    try {
-      await adminJson('/api/admin/concours/lots', 'PUT', { lots });
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    await saveConcoursLotsArray(lots, '');
   }
 
   async function adminDeleteConcoursLot(idx) {
     if (!concOverview) return;
     const lots = (concOverview.lots || []).filter((_, i) => i !== idx);
-    try {
-      await adminJson('/api/admin/concours/lots', 'PUT', { lots });
-      toastMsg('Lot supprimé', '🗑');
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    await saveConcoursLotsArray(lots, 'Lot supprimé');
   }
 
   function renderAdminConcoursQuiz() {
@@ -444,6 +663,25 @@
         <button type="button" class="admin-btn admin-btn-danger admin-btn-sm" onclick="window.adminDeleteConcoursQuiz(${idx})">Suppr.</button>
       </div>
     `).join('') : '<div style="color:var(--muted);font-size:12px">Aucune question configurée.</div>';
+  }
+
+  async function saveConcoursQuizArray(quiz, successMsg, opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+    try {
+      const res = await adminJson('/api/admin/concours/quiz', 'PUT', {
+        quiz,
+        ...(forceOverwrite || !loadedConcVersion ? {} : { expectedVersion: loadedConcVersion })
+      });
+      if (res?.version) loadedConcVersion = res.version;
+      clearNoticeBanner('adm-conc-conflict-banner');
+      postRealtimeSync('concours_update', 'quiz');
+      if (successMsg) toastMsg(successMsg, '✅');
+      await loadAdminConcoursSection();
+      return true;
+    } catch (err) {
+      handleConcoursMutationError(err, () => saveConcoursQuizArray(quiz, successMsg, { forceOverwrite: true }));
+      return false;
+    }
   }
 
   async function adminAddConcoursQuiz() {
@@ -466,21 +704,16 @@
       answersEN,
       correct: correctIdx
     }];
-    try {
-      await adminJson('/api/admin/concours/quiz', 'PUT', { quiz });
+    const ok = await saveConcoursQuizArray(quiz, 'Question ajoutée');
+    if (ok) {
       ['adm-quiz-q-fr','adm-quiz-q-en','adm-quiz-answers','adm-quiz-answers-en'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-      toastMsg('Question ajoutée', '✅');
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    }
   }
 
   async function adminDeleteConcoursQuiz(idx) {
     if (!concOverview) return;
     const quiz = (concOverview.quiz || []).filter((_, i) => i !== idx);
-    try {
-      await adminJson('/api/admin/concours/quiz', 'PUT', { quiz });
-      await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    await saveConcoursQuizArray(quiz, '');
   }
 
   function renderAdminConcoursParticipants() {
@@ -508,7 +741,9 @@
 
   async function adminDeleteConcoursParticipant(id) {
     try {
-      await adminJson(`/api/admin/concours/participants/${encodeURIComponent(id)}`, 'DELETE');
+      const res = await adminJson(`/api/admin/concours/participants/${encodeURIComponent(id)}`, 'DELETE');
+      if (res?.version) loadedConcVersion = res.version;
+      postRealtimeSync('concours_update', 'participant_delete');
       toastMsg('Participant retiré', '🗑');
       await loadAdminConcoursSection();
     } catch (err) { toastMsg(err.message, '❌'); }
@@ -547,24 +782,38 @@
     `).join('') : '<div style="color:var(--muted);font-size:12px">Aucun lauréat désigné pour le moment.</div>';
   }
 
-  async function adminDrawWinners(publishResults) {
+  async function adminDrawWinners(publishResults, opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
     try {
-      await adminJson('/api/admin/concours/winners', 'PUT', {
+      const res = await adminJson('/api/admin/concours/winners', 'PUT', {
+        ...(forceOverwrite || !loadedConcVersion ? {} : { expectedVersion: loadedConcVersion }),
         action: 'draw',
         count: Math.max(1, (concOverview?.lots || []).filter(l => l.visible !== false).length || 1),
         publishResults: Boolean(publishResults)
       });
+      if (res?.version) loadedConcVersion = res.version;
+      postRealtimeSync('concours_update', 'winners');
       toastMsg(publishResults ? 'Tirage effectué et résultats publiés' : 'Tirage au sort effectué', '🏆');
       await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    } catch (err) {
+      handleConcoursMutationError(err, () => adminDrawWinners(publishResults, { forceOverwrite: true }));
+    }
   }
 
-  async function adminTogglePublishResults(publish) {
+  async function adminTogglePublishResults(publish, opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
     try {
-      await adminJson('/api/admin/concours/winners', 'PUT', { resultsPublished: Boolean(publish) });
+      const res = await adminJson('/api/admin/concours/winners', 'PUT', {
+        ...(forceOverwrite || !loadedConcVersion ? {} : { expectedVersion: loadedConcVersion }),
+        resultsPublished: Boolean(publish)
+      });
+      if (res?.version) loadedConcVersion = res.version;
+      postRealtimeSync('concours_update', 'winners');
       toastMsg(publish ? 'Résultats publiés sur /concours.html' : 'Résultats masqués', '✅');
       await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    } catch (err) {
+      handleConcoursMutationError(err, () => adminTogglePublishResults(publish, { forceOverwrite: true }));
+    }
   }
 
   function openAdminLivePreview(pageUrl, title) {

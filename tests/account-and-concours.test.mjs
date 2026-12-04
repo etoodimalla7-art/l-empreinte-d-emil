@@ -373,3 +373,193 @@ test('Frontend HTML contracts: no alert/confirm dialogs, no localStorage tokens,
   assert.match(indexHtml, /id="admin-concours-admin"/);
   assert.match(indexHtml, /admin-account-concours\.js/);
 });
+
+test('Multi-admin optimistic concurrency (409 Conflict), version tracking & Firebase mirror outbox resilience', async () => {
+  const srv = await startIsolatedServer();
+  try {
+    const adminToken = await setupAdminAndLogin(srv.baseUrl);
+
+    // 1. Account config version increments and rejects stale expectedVersion with 409
+    const initialAcct = await (await fetch(`${srv.baseUrl}/api/admin/account/overview`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    })).json();
+    const v1Acct = Number(initialAcct.config.version || 1);
+
+    const saveAcctOk = await fetch(`${srv.baseUrl}/api/admin/account/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedVersion: v1Acct,
+        bannerTitleFR: 'Édition Atelier Privé',
+        ptsPerParrain: 750
+      })
+    });
+    assert.equal(saveAcctOk.status, 200);
+    const savedAcctData = await saveAcctOk.json();
+    assert.equal(savedAcctData.config.version, v1Acct + 1);
+
+    const staleAcctSave = await fetch(`${srv.baseUrl}/api/admin/account/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedVersion: v1Acct,
+        bannerTitleFR: 'Écrasement Périmé'
+      })
+    });
+    assert.equal(staleAcctSave.status, 409);
+    const conflictAcct = await staleAcctSave.json();
+    assert.equal(conflictAcct.conflict, true);
+    assert.equal(conflictAcct.currentVersion, v1Acct + 1);
+
+    const verifyAcct = await (await fetch(`${srv.baseUrl}/api/admin/account/overview`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    })).json();
+    assert.equal(verifyAcct.config.bannerTitleFR, 'Édition Atelier Privé');
+
+    // 2. Concours config, lots, quiz & winners reject stale expectedVersion with 409
+    const initialConc = await (await fetch(`${srv.baseUrl}/api/admin/concours/overview`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    })).json();
+    const v1Conc = Number(initialConc.version || initialConc.config?.version || 1);
+
+    const concCfgRes = await fetch(`${srv.baseUrl}/api/admin/concours/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedVersion: v1Conc,
+        heroTitleFR: 'Grand Prix Maison Emil'
+      })
+    });
+    assert.equal(concCfgRes.status, 200);
+    const concCfgJson = await concCfgRes.json();
+    assert.equal(concCfgJson.version, v1Conc + 1);
+
+    const staleLotsRes = await fetch(`${srv.baseUrl}/api/admin/concours/lots`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedVersion: v1Conc,
+        lots: [{ id: 'stale-lot', nameFR: 'Périmé', rank: 'first', visible: true }]
+      })
+    });
+    assert.equal(staleLotsRes.status, 409);
+    const staleLotsJson = await staleLotsRes.json();
+    assert.equal(staleLotsJson.conflict, true);
+    assert.equal(staleLotsJson.currentVersion, v1Conc + 1);
+
+    // Valid lots save using currentVersion succeeds and advances version
+    const validLotsRes = await fetch(`${srv.baseUrl}/api/admin/concours/lots`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedVersion: staleLotsJson.currentVersion,
+        lots: [{ id: 'lot-gold', nameFR: 'Coffret Haute Parfumerie', valueText: '120 000 FCFA', rank: 'first', visible: true }]
+      })
+    });
+    assert.equal(validLotsRes.status, 200);
+    const validLotsJson = await validLotsRes.json();
+    assert.equal(validLotsJson.version, staleLotsJson.currentVersion + 1);
+
+    // Store products PUT updates storefront catalogue cleanly
+    const prodRes = await fetch(`${srv.baseUrl}/api/store/products`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        value: [
+          {
+            id: 'p-sync-test',
+            nameFR: 'Sérum Ambre Blanc',
+            nameEN: 'White Amber Serum',
+            category: 'Parfums',
+            price: 55000,
+            stock: 8,
+            imgs: ['/assets/hero-atelier.jpg']
+          }
+        ]
+      })
+    });
+    assert.equal(prodRes.status, 200);
+    const storeProds = await (await fetch(`${srv.baseUrl}/api/store/products`)).json();
+    assert.ok(Array.isArray(storeProds.value) && storeProds.value.some(p => p.id === 'p-sync-test'));
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Multi-admin UI parity, SSE/BroadcastChannel sync & Hero editorial photo contracts', async () => {
+  const [adminConcHtml, adminAcctJs, indexHtml] = await Promise.all([
+    fs.readFile(path.join(ROOT_DIR, 'admin-concours.html'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'admin-account-concours.js'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8')
+  ]);
+
+  // admin-concours.html full parity with main admin
+  for (const requiredToken of [
+    'EventSource(',
+    'BroadcastChannel(\'emil_realtime_sync\')',
+    'expectedVersion',
+    'conflict-banner',
+    '/api/upload',
+    'openLivePreview',
+    'exportCsv',
+    'overviewSeq'
+  ]) {
+    assert.ok(adminConcHtml.includes(requiredToken), `admin-concours.html missing parity feature: ${requiredToken}`);
+  }
+
+  // admin-account-concours.js real-time & concurrency parity
+  for (const requiredToken of [
+    'acctLoadSeq',
+    'concLoadSeq',
+    'expectedVersion',
+    '409',
+    'BroadcastChannel(\'emil_realtime_sync\')',
+    '/api/realtime/events'
+  ]) {
+    assert.ok(adminAcctJs.includes(requiredToken), `admin-account-concours.js missing parity feature: ${requiredToken}`);
+  }
+
+  // Hero editorial photo asset exists on disk and is wired cleanly in index.html
+  const heroAssetStat = await fs.stat(path.join(ROOT_DIR, 'assets/hero-atelier.jpg'));
+  assert.ok(heroAssetStat.size > 10_000, 'assets/hero-atelier.jpg should exist and be non-empty');
+  assert.match(indexHtml, /id="hero-editorial-bg"[^>]*src="\/assets\/hero-atelier\.jpg"/);
+  assert.match(indexHtml, /#hero\.is-video-active\s+\.hero-editorial-bg\{opacity:0\}/);
+  assert.ok(indexHtml.includes("'account_update','concours_update'"), 'index.html SSE must listen for account_update and concours_update');
+});
+
+test('Failed Firebase sub-path mirror queues into outbox callback rather than dropping silently', async () => {
+  const { createAccountContestService } = await import('../backend/account-contest-service.js');
+  const store = {};
+  const queuedMirrors = [];
+  const fakeFbDb = {
+    ref() {
+      return {
+        set: async () => {
+          throw new Error('Simulated Firebase transient failure');
+        },
+        remove: async () => {
+          throw new Error('Simulated Firebase transient failure');
+        }
+      };
+    }
+  };
+  const svc = createAccountContestService({
+    readStoreValue: async (k) => store[k],
+    writeStoreValue: async (k, v) => { store[k] = v; return true; },
+    getFirebaseAdminDbSafe: () => fakeFbDb,
+    queueSyncMirror: async (entry) => {
+      queuedMirrors.push(entry);
+    }
+  });
+
+  const res = await svc.updateAdminConcoursLots(
+    [{ id: 'lot-mirror', nameFR: 'Montre Dior Vintage', rank: 'first', visible: true }],
+    'admin'
+  );
+  assert.ok(Array.isArray(res.lots) && res.lots.length === 1);
+  assert.ok(queuedMirrors.length >= 1);
+  const lotsMirror = queuedMirrors.find(m => m.fbPath === 'concours/lots');
+  assert.ok(lotsMirror, 'concours/lots mirror should be queued into outbox');
+  assert.equal(lotsMirror.operationType, 'set');
+});
+

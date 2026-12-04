@@ -162,6 +162,7 @@ export function defaultAccountConfig() {
     showReviews: true,
     welcomeBonusInfoFR: 'Chaque parrainage validé crédite votre solde de points fidélité convertibles en privilèges.',
     welcomeBonusInfoEN: 'Each validated referral credits loyalty points redeemable on your upcoming orders.',
+    version: 1,
     updatedAt: new Date().toISOString()
   };
 }
@@ -170,7 +171,10 @@ export function defaultConcoursState(nowMs = Date.now()) {
   const startIso = new Date(nowMs - 24 * 3600_000).toISOString().slice(0, 16);
   const endIso = new Date(nowMs + 30 * 24 * 3600_000).toISOString().slice(0, 16);
   const resultsIso = new Date(nowMs + 32 * 24 * 3600_000).toISOString().slice(0, 16);
+  const nowIso = new Date(nowMs).toISOString();
   return {
+    version: 1,
+    updatedAt: nowIso,
     config: {
       active: true,
       published: true,
@@ -207,7 +211,8 @@ export function defaultConcoursState(nowMs = Date.now()) {
       failMsgEN: 'Your entry is recorded. Thank you for engaging with L’Empreinte D’Emil.',
       closedMsgFR: 'Les participations pour cette édition sont actuellement closes.',
       closedMsgEN: 'Entries for this edition are currently closed.',
-      updatedAt: new Date(nowMs).toISOString()
+      version: 1,
+      updatedAt: nowIso
     },
     lots: [
       {
@@ -258,6 +263,8 @@ export function defaultConcoursState(nowMs = Date.now()) {
 
 export function defaultReferralsData() {
   return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
     config: { ptsParrain: 500, ptsFilleul: 200, valPts: 2000 },
     balances: {},
     history: []
@@ -347,6 +354,7 @@ export function createAccountContestService({
   writeStoreValue,
   promoEngine,
   getFirebaseAdminDbSafe = () => null,
+  queueSyncMirror = null,
   getNow = () => Date.now()
 }) {
   let stateMutex = Promise.resolve();
@@ -354,6 +362,55 @@ export function createAccountContestService({
     const next = stateMutex.then(() => fn());
     stateMutex = next.catch(() => {});
     return next;
+  }
+
+  function assertOptimisticVersion(payload, currentVersion, currentUpdatedAt, currentSnapshot, label = 'données') {
+    const rawExpectedVer = payload?.expectedVersion;
+    const rawExpectedTs = payload?.expectedUpdatedAt;
+    const parsedVer = rawExpectedVer !== undefined && rawExpectedVer !== null && rawExpectedVer !== ''
+      ? Number(rawExpectedVer)
+      : NaN;
+    if (Number.isFinite(parsedVer) && parsedVer > 0 && parsedVer !== Number(currentVersion || 1)) {
+      const err = new Error(`Conflit de modification : les ${label} ont été modifiées entre-temps par un autre administrateur.`);
+      err.status = 409;
+      err.conflict = true;
+      err.currentVersion = Number(currentVersion || 1);
+      err.currentUpdatedAt = currentUpdatedAt || null;
+      err.currentState = currentSnapshot || null;
+      throw err;
+    }
+    if (rawExpectedTs && currentUpdatedAt && String(rawExpectedTs).trim() !== String(currentUpdatedAt).trim()) {
+      const err = new Error(`Conflit temporel : les ${label} ont été mises à jour ailleurs depuis votre dernier chargement.`);
+      err.status = 409;
+      err.conflict = true;
+      err.currentVersion = Number(currentVersion || 1);
+      err.currentUpdatedAt = currentUpdatedAt || null;
+      err.currentState = currentSnapshot || null;
+      throw err;
+    }
+  }
+
+  function mirrorFirebaseBestEffort(fbPath, val, meta = {}) {
+    const fbDb = getFirebaseAdminDbSafe?.();
+    if (!fbDb) return Promise.resolve(false);
+    const op = meta.operationType === 'delete'
+      ? fbDb.ref(fbPath).remove()
+      : fbDb.ref(fbPath).set(val);
+    return Promise.resolve(op)
+      .then(() => true)
+      .catch((err) => {
+        if (typeof queueSyncMirror === 'function') {
+          queueSyncMirror({
+            collectionName: meta.collectionName || 'account_concours',
+            recordId: meta.recordId || fbPath,
+            operationType: meta.operationType || 'set',
+            fbPath,
+            payload: val,
+            error: err?.message || String(err)
+          }).catch(() => {});
+        }
+        return false;
+      });
   }
 
   async function getCustomerSecret() {
@@ -368,7 +425,11 @@ export function createAccountContestService({
     const raw = await readStoreValue(ACCOUNT_CONFIG_KEY).catch(() => null);
     const defaults = defaultAccountConfig();
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaults;
-    return { ...defaults, ...raw };
+    return {
+      ...defaults,
+      ...raw,
+      version: Math.max(1, Number(raw.version || 1))
+    };
   }
 
   async function loadProfilesMap() {
@@ -395,6 +456,8 @@ export function createAccountContestService({
     const defaults = defaultReferralsData();
     const state = raw && typeof raw === 'object' && !Array.isArray(raw)
       ? {
+          version: Math.max(1, Number(raw.version || 1)),
+          updatedAt: cleanStr(raw.updatedAt, 48, defaults.updatedAt),
           config: { ...defaults.config, ...(raw.config || {}) },
           balances: raw.balances && typeof raw.balances === 'object' ? { ...raw.balances } : {},
           history: Array.isArray(raw.history) ? [...raw.history] : []
@@ -572,8 +635,12 @@ export function createAccountContestService({
     const defaults = defaultConcoursState(getNow());
 
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const version = Math.max(1, Number(raw.version || raw.config?.version || 1));
+      const updatedAt = cleanStr(raw.updatedAt || raw.config?.updatedAt, 48, defaults.updatedAt);
       return {
-        config: { ...defaults.config, ...(raw.config || {}) },
+        version,
+        updatedAt,
+        config: { ...defaults.config, ...(raw.config || {}), version, updatedAt },
         lots: Array.isArray(raw.lots) ? raw.lots.map((l, i) => normalizeLot(l, i)) : defaults.lots,
         quiz: Array.isArray(raw.quiz) ? raw.quiz.map((q, i) => normalizeQuizQuestion(q, i)) : defaults.quiz,
         participants: Array.isArray(raw.participants) ? raw.participants : [],
@@ -595,18 +662,28 @@ export function createAccountContestService({
           const partsRaw = fbVal.participants ? Object.values(fbVal.participants).filter(Boolean) : [];
           const shareVal = fbVal.shareConfig || {};
           const setVal = fbVal.settings || {};
+          const cfgVal = fbVal.config || {};
+          const winnersRaw = fbVal.winners ? (Array.isArray(fbVal.winners) ? fbVal.winners : Object.values(fbVal.winners)) : [];
+          const fbVer = Math.max(1, Number(cfgVal.version || 1));
+          const fbTs = cleanStr(cfgVal.updatedAt, 48, defaults.updatedAt);
           const merged = {
             ...defaults,
+            version: fbVer,
+            updatedAt: fbTs,
             config: {
               ...defaults.config,
-              shareLink: cleanStr(shareVal.link, 300, defaults.config.shareLink),
-              shareMessageFR: cleanStr(shareVal.message, 320, defaults.config.shareMessageFR),
-              passScore: Number.isFinite(Number(setVal.passScore)) ? Math.max(0, Number(setVal.passScore)) : defaults.config.passScore,
-              successMsgFR: cleanStr(setVal.successMsg, 320, defaults.config.successMsgFR),
-              failMsgFR: cleanStr(setVal.failMsg, 320, defaults.config.failMsgFR)
+              ...cfgVal,
+              shareLink: cleanStr(cfgVal.shareLink ?? shareVal.link, 300, defaults.config.shareLink),
+              shareMessageFR: cleanStr(cfgVal.shareMessageFR ?? shareVal.message, 320, defaults.config.shareMessageFR),
+              passScore: Number.isFinite(Number(cfgVal.passScore ?? setVal.passScore)) ? Math.max(0, Number(cfgVal.passScore ?? setVal.passScore)) : defaults.config.passScore,
+              successMsgFR: cleanStr(cfgVal.successMsgFR ?? setVal.successMsg, 320, defaults.config.successMsgFR),
+              failMsgFR: cleanStr(cfgVal.failMsgFR ?? setVal.failMsg, 320, defaults.config.failMsgFR),
+              version: fbVer,
+              updatedAt: fbTs
             },
             lots: lotsRaw && lotsRaw.length ? lotsRaw.map((l, i) => normalizeLot(l, i)) : defaults.lots,
             quiz: quizRaw && quizRaw.length ? quizRaw.map((q, i) => normalizeQuizQuestion(q, i)) : defaults.quiz,
+            winners: Array.isArray(winnersRaw) ? winnersRaw.filter(Boolean) : [],
             participants: partsRaw.map(p => ({
               id: cleanStr(p.id, 64, `P-${crypto.randomBytes(4).toString('hex')}`),
               name: cleanStr(p.name, 120, 'Participant'),
@@ -639,24 +716,40 @@ export function createAccountContestService({
   }
 
   async function saveConcoursStateLocked(nextState) {
-    await writeStoreValue(CONCOURS_STATE_KEY, nextState, 'set');
+    const nowIso = new Date(getNow()).toISOString();
+    const nextVersion = Math.max(1, Number(nextState.version || 1) + (nextState._bumpVersion === false ? 0 : 1));
+    const prepared = {
+      ...nextState,
+      version: nextVersion,
+      updatedAt: nowIso,
+      config: {
+        ...(nextState.config || {}),
+        version: nextVersion,
+        updatedAt: nowIso
+      }
+    };
+    delete prepared._bumpVersion;
+
+    await writeStoreValue(CONCOURS_STATE_KEY, prepared, 'set');
     const fbDb = getFirebaseAdminDbSafe?.();
     if (fbDb) {
       Promise.all([
-        fbDb.ref('concours/lots').set(nextState.lots).catch(() => {}),
-        fbDb.ref('concours/quiz').set(nextState.quiz).catch(() => {}),
-        fbDb.ref('concours/shareConfig').set({
-          link: nextState.config.shareLink || '',
-          message: nextState.config.shareMessageFR || ''
-        }).catch(() => {}),
-        fbDb.ref('concours/settings').set({
-          passScore: Number(nextState.config.passScore || 0),
-          successMsg: nextState.config.successMsgFR || '',
-          failMsg: nextState.config.failMsgFR || ''
-        }).catch(() => {})
+        mirrorFirebaseBestEffort('concours/config', prepared.config, { collectionName: 'concours', recordId: 'config' }),
+        mirrorFirebaseBestEffort('concours/lots', prepared.lots, { collectionName: 'concours', recordId: 'lots' }),
+        mirrorFirebaseBestEffort('concours/quiz', prepared.quiz, { collectionName: 'concours', recordId: 'quiz' }),
+        mirrorFirebaseBestEffort('concours/winners', prepared.winners, { collectionName: 'concours', recordId: 'winners' }),
+        mirrorFirebaseBestEffort('concours/shareConfig', {
+          link: prepared.config.shareLink || '',
+          message: prepared.config.shareMessageFR || ''
+        }, { collectionName: 'concours', recordId: 'shareConfig' }),
+        mirrorFirebaseBestEffort('concours/settings', {
+          passScore: Number(prepared.config.passScore || 0),
+          successMsg: prepared.config.successMsgFR || '',
+          failMsg: prepared.config.failMsgFR || ''
+        }, { collectionName: 'concours', recordId: 'settings' })
       ]).catch(() => {});
     }
-    return nextState;
+    return prepared;
   }
 
   function appendConcoursAudit(state, action, actor, details = {}) {
@@ -1195,6 +1288,10 @@ export function createAccountContestService({
       const customers = Array.from(directory.values()).sort((a, b) => (b.ordersCount - a.ordersCount) || (b.totalSpent - a.totalSpent));
       return {
         ok: true,
+        version: Number(config.version || 1),
+        updatedAt: config.updatedAt,
+        referralsVersion: Number(referralsState.version || 1),
+        referralsUpdatedAt: referralsState.updatedAt,
         config,
         stats: {
           totalCustomers: customers.length,
@@ -1209,31 +1306,43 @@ export function createAccountContestService({
     },
 
     async updateAdminAccountConfig(payload = {}) {
-      const current = await loadAccountConfig();
-      const next = {
-        ...current,
-        bannerImageUrl: payload.bannerImageUrl !== undefined ? sanitizeImageUrl(payload.bannerImageUrl, '') : current.bannerImageUrl,
-        eyebrowFR: payload.eyebrowFR !== undefined ? cleanStr(payload.eyebrowFR, 80, current.eyebrowFR) : current.eyebrowFR,
-        eyebrowEN: payload.eyebrowEN !== undefined ? cleanStr(payload.eyebrowEN, 80, current.eyebrowEN) : current.eyebrowEN,
-        bannerTitleFR: payload.bannerTitleFR !== undefined ? cleanStr(payload.bannerTitleFR, 160, current.bannerTitleFR) : current.bannerTitleFR,
-        bannerTitleEN: payload.bannerTitleEN !== undefined ? cleanStr(payload.bannerTitleEN, 160, current.bannerTitleEN) : current.bannerTitleEN,
-        bannerSubtitleFR: payload.bannerSubtitleFR !== undefined ? cleanStr(payload.bannerSubtitleFR, 320, current.bannerSubtitleFR) : current.bannerSubtitleFR,
-        bannerSubtitleEN: payload.bannerSubtitleEN !== undefined ? cleanStr(payload.bannerSubtitleEN, 320, current.bannerSubtitleEN) : current.bannerSubtitleEN,
-        noticeActive: payload.noticeActive !== undefined ? Boolean(payload.noticeActive) : current.noticeActive,
-        noticeFR: payload.noticeFR !== undefined ? cleanStr(payload.noticeFR, 400, '') : current.noticeFR,
-        noticeEN: payload.noticeEN !== undefined ? cleanStr(payload.noticeEN, 400, '') : current.noticeEN,
-        supportWhatsApp: payload.supportWhatsApp !== undefined ? cleanStr(payload.supportWhatsApp, 40, current.supportWhatsApp) : current.supportWhatsApp,
-        showDashboard: payload.showDashboard !== undefined ? Boolean(payload.showDashboard) : current.showDashboard,
-        showOrders: payload.showOrders !== undefined ? Boolean(payload.showOrders) : current.showOrders,
-        showFavorites: payload.showFavorites !== undefined ? Boolean(payload.showFavorites) : current.showFavorites,
-        showReferrals: payload.showReferrals !== undefined ? Boolean(payload.showReferrals) : current.showReferrals,
-        showReviews: payload.showReviews !== undefined ? Boolean(payload.showReviews) : current.showReviews,
-        welcomeBonusInfoFR: payload.welcomeBonusInfoFR !== undefined ? cleanStr(payload.welcomeBonusInfoFR, 360, current.welcomeBonusInfoFR) : current.welcomeBonusInfoFR,
-        welcomeBonusInfoEN: payload.welcomeBonusInfoEN !== undefined ? cleanStr(payload.welcomeBonusInfoEN, 360, current.welcomeBonusInfoEN) : current.welcomeBonusInfoEN,
-        updatedAt: new Date(getNow()).toISOString()
-      };
-      await writeStoreValue(ACCOUNT_CONFIG_KEY, next, 'set');
-      return { ok: true, config: next };
+      return withStateLock(async () => {
+        const current = await loadAccountConfig();
+        assertOptimisticVersion(
+          payload,
+          current.version || 1,
+          current.updatedAt,
+          current,
+          'paramètres Mon Compte'
+        );
+        const nowIso = new Date(getNow()).toISOString();
+        const nextVersion = Math.max(1, Number(current.version || 1)) + 1;
+        const next = {
+          ...current,
+          bannerImageUrl: payload.bannerImageUrl !== undefined ? sanitizeImageUrl(payload.bannerImageUrl, '') : current.bannerImageUrl,
+          eyebrowFR: payload.eyebrowFR !== undefined ? cleanStr(payload.eyebrowFR, 80, current.eyebrowFR) : current.eyebrowFR,
+          eyebrowEN: payload.eyebrowEN !== undefined ? cleanStr(payload.eyebrowEN, 80, current.eyebrowEN) : current.eyebrowEN,
+          bannerTitleFR: payload.bannerTitleFR !== undefined ? cleanStr(payload.bannerTitleFR, 160, current.bannerTitleFR) : current.bannerTitleFR,
+          bannerTitleEN: payload.bannerTitleEN !== undefined ? cleanStr(payload.bannerTitleEN, 160, current.bannerTitleEN) : current.bannerTitleEN,
+          bannerSubtitleFR: payload.bannerSubtitleFR !== undefined ? cleanStr(payload.bannerSubtitleFR, 320, current.bannerSubtitleFR) : current.bannerSubtitleFR,
+          bannerSubtitleEN: payload.bannerSubtitleEN !== undefined ? cleanStr(payload.bannerSubtitleEN, 320, current.bannerSubtitleEN) : current.bannerSubtitleEN,
+          noticeActive: payload.noticeActive !== undefined ? Boolean(payload.noticeActive) : current.noticeActive,
+          noticeFR: payload.noticeFR !== undefined ? cleanStr(payload.noticeFR, 400, '') : current.noticeFR,
+          noticeEN: payload.noticeEN !== undefined ? cleanStr(payload.noticeEN, 400, '') : current.noticeEN,
+          supportWhatsApp: payload.supportWhatsApp !== undefined ? cleanStr(payload.supportWhatsApp, 40, current.supportWhatsApp) : current.supportWhatsApp,
+          showDashboard: payload.showDashboard !== undefined ? Boolean(payload.showDashboard) : current.showDashboard,
+          showOrders: payload.showOrders !== undefined ? Boolean(payload.showOrders) : current.showOrders,
+          showFavorites: payload.showFavorites !== undefined ? Boolean(payload.showFavorites) : current.showFavorites,
+          showReferrals: payload.showReferrals !== undefined ? Boolean(payload.showReferrals) : current.showReferrals,
+          showReviews: payload.showReviews !== undefined ? Boolean(payload.showReviews) : current.showReviews,
+          welcomeBonusInfoFR: payload.welcomeBonusInfoFR !== undefined ? cleanStr(payload.welcomeBonusInfoFR, 360, current.welcomeBonusInfoFR) : current.welcomeBonusInfoFR,
+          welcomeBonusInfoEN: payload.welcomeBonusInfoEN !== undefined ? cleanStr(payload.welcomeBonusInfoEN, 360, current.welcomeBonusInfoEN) : current.welcomeBonusInfoEN,
+          version: nextVersion,
+          updatedAt: nowIso
+        };
+        await writeStoreValue(ACCOUNT_CONFIG_KEY, next, 'set');
+        return { ok: true, version: nextVersion, updatedAt: nowIso, config: next };
+      });
     },
 
     async updateAdminOrderFulfillmentStatus(orderId, statusInput) {
@@ -1263,17 +1372,27 @@ export function createAccountContestService({
     async updateAdminReferralConfig(payload = {}) {
       return withStateLock(async () => {
         const state = await loadReferralsState();
+        assertOptimisticVersion(
+          payload,
+          state.version || 1,
+          state.updatedAt,
+          state,
+          'règles de parrainage'
+        );
+        const nowIso = new Date(getNow()).toISOString();
+        state.version = Math.max(1, Number(state.version || 1)) + 1;
+        state.updatedAt = nowIso;
         state.config = {
           ptsParrain: Math.max(0, Math.round(Number(payload.ptsParrain ?? state.config.ptsParrain))),
           ptsFilleul: Math.max(0, Math.round(Number(payload.ptsFilleul ?? state.config.ptsFilleul))),
           valPts: Math.max(0, Math.round(Number(payload.valPts ?? state.config.valPts)))
         };
         await writeStoreValue(REFERRALS_DATA_KEY, { ...state, _hydrated: true }, 'set');
-        const fbDb = getFirebaseAdminDbSafe?.();
-        if (fbDb) {
-          fbDb.ref('referralsConfig').set(state.config).catch(() => {});
-        }
-        return { ok: true, config: state.config };
+        mirrorFirebaseBestEffort('referralsConfig', state.config, {
+          collectionName: 'referrals',
+          recordId: 'config'
+        });
+        return { ok: true, version: state.version, updatedAt: nowIso, config: state.config };
       });
     },
 
@@ -1428,28 +1547,26 @@ export function createAccountContestService({
         };
 
         state.participants = [participant, ...state.participants];
-        await saveConcoursStateLocked(state);
+        const savedState = await saveConcoursStateLocked({ ...state, _bumpVersion: false });
 
-        const fbDb = getFirebaseAdminDbSafe?.();
-        if (fbDb) {
-          fbDb.ref(`concours/participants/${participant.id}`).set({
-            id: participant.id,
-            name: participant.name,
-            phone: participant.phone,
-            email: participant.email,
-            city: participant.city,
-            score: participant.score,
-            totalQuestions: participant.totalQuestions,
-            qualified: participant.qualified,
-            shares: participant.shared ? 5 : 0,
-            date: participant.createdAt,
-            status: participant.status
-          }).catch(() => {});
-        }
+        mirrorFirebaseBestEffort(`concours/participants/${participant.id}`, {
+          id: participant.id,
+          name: participant.name,
+          phone: participant.phone,
+          email: participant.email,
+          city: participant.city,
+          score: participant.score,
+          totalQuestions: participant.totalQuestions,
+          qualified: participant.qualified,
+          shares: participant.shared ? 5 : 0,
+          date: participant.createdAt,
+          status: participant.status
+        }, { collectionName: 'concours', recordId: `participant_${participant.id}` });
 
         return {
           ok: true,
-          participantCount: state.participants.length,
+          version: savedState.version,
+          participantCount: savedState.participants.length,
           receipt: {
             id: participant.id,
             name: participant.name,
@@ -1481,6 +1598,8 @@ export function createAccountContestService({
         });
         return {
           ok: true,
+          version: Number(state.version || 1),
+          updatedAt: state.updatedAt || state.config.updatedAt,
           campaignStatus: availability.status,
           acceptingEntries: availability.acceptingEntries,
           config: state.config,
@@ -1503,6 +1622,13 @@ export function createAccountContestService({
     async updateAdminConcoursConfig(payload = {}, actor = 'admin') {
       return withStateLock(async () => {
         const state = await loadConcoursStateLocked();
+        assertOptimisticVersion(
+          payload,
+          state.version || 1,
+          state.updatedAt || state.config?.updatedAt,
+          state,
+          'paramètres du concours'
+        );
         const c = state.config;
         const next = {
           ...c,
@@ -1549,12 +1675,12 @@ export function createAccountContestService({
           published: next.published,
           resultsPublished: next.resultsPublished
         });
-        await saveConcoursStateLocked(state);
-        return { ok: true, config: next };
+        const savedState = await saveConcoursStateLocked(state);
+        return { ok: true, version: savedState.version, updatedAt: savedState.updatedAt, config: savedState.config };
       });
     },
 
-    async updateAdminConcoursLots(lotsInput, actor = 'admin') {
+    async updateAdminConcoursLots(lotsInput, actor = 'admin', meta = {}) {
       if (!Array.isArray(lotsInput)) {
         const err = new Error('Liste de lots invalide.');
         err.status = 400;
@@ -1562,14 +1688,21 @@ export function createAccountContestService({
       }
       return withStateLock(async () => {
         const state = await loadConcoursStateLocked();
+        assertOptimisticVersion(
+          meta,
+          state.version || 1,
+          state.updatedAt || state.config?.updatedAt,
+          state,
+          'lots du concours'
+        );
         state.lots = lotsInput.map((item, idx) => ({ ...normalizeLot(item, idx), order: idx }));
         appendConcoursAudit(state, 'concours_lots_updated', actor, { count: state.lots.length });
-        await saveConcoursStateLocked(state);
-        return { ok: true, lots: state.lots };
+        const savedState = await saveConcoursStateLocked(state);
+        return { ok: true, version: savedState.version, updatedAt: savedState.updatedAt, lots: savedState.lots };
       });
     },
 
-    async updateAdminConcoursQuiz(quizInput, actor = 'admin') {
+    async updateAdminConcoursQuiz(quizInput, actor = 'admin', meta = {}) {
       if (!Array.isArray(quizInput)) {
         const err = new Error('Liste de questions invalide.');
         err.status = 400;
@@ -1577,18 +1710,32 @@ export function createAccountContestService({
       }
       return withStateLock(async () => {
         const state = await loadConcoursStateLocked();
+        assertOptimisticVersion(
+          meta,
+          state.version || 1,
+          state.updatedAt || state.config?.updatedAt,
+          state,
+          'questions du quiz'
+        );
         state.quiz = quizInput
           .map((item, idx) => normalizeQuizQuestion(item, idx))
           .filter(q => q.questionFR && q.answersFR.length >= 2);
         appendConcoursAudit(state, 'concours_quiz_updated', actor, { count: state.quiz.length });
-        await saveConcoursStateLocked(state);
-        return { ok: true, quiz: state.quiz };
+        const savedState = await saveConcoursStateLocked(state);
+        return { ok: true, version: savedState.version, updatedAt: savedState.updatedAt, quiz: savedState.quiz };
       });
     },
 
     async setOrDrawAdminConcoursWinners(payload = {}, actor = 'admin') {
       return withStateLock(async () => {
         const state = await loadConcoursStateLocked();
+        assertOptimisticVersion(
+          payload,
+          state.version || 1,
+          state.updatedAt || state.config?.updatedAt,
+          state,
+          'résultats du concours'
+        );
         const nowIso = new Date(getNow()).toISOString();
 
         if (payload.action === 'draw') {
@@ -1653,32 +1800,48 @@ export function createAccountContestService({
           });
         }
 
-        await saveConcoursStateLocked(state);
+        const savedState = await saveConcoursStateLocked(state);
         return {
           ok: true,
-          winners: state.winners,
-          resultsPublished: state.config.resultsPublished
+          version: savedState.version,
+          updatedAt: savedState.updatedAt,
+          winners: savedState.winners,
+          resultsPublished: savedState.config.resultsPublished
         };
       });
     },
 
-    async deleteAdminConcoursParticipant(participantId, actor = 'admin') {
+    async deleteAdminConcoursParticipant(participantId, actor = 'admin', meta = {}) {
       const targetId = cleanStr(participantId, 80);
       return withStateLock(async () => {
         const state = await loadConcoursStateLocked();
+        assertOptimisticVersion(
+          meta,
+          state.version || 1,
+          state.updatedAt || state.config?.updatedAt,
+          state,
+          'participants du concours'
+        );
         const before = state.participants.length;
         state.participants = state.participants.filter(p => p.id !== targetId);
         state.winners = state.winners.filter(w => w.participantId !== targetId);
         if (state.participants.length === before) {
-          return { ok: true, deleted: false };
+          return { ok: true, deleted: false, version: Number(state.version || 1) };
         }
         appendConcoursAudit(state, 'concours_participant_deleted', actor, { participantId: targetId });
-        await saveConcoursStateLocked(state);
-        const fbDb = getFirebaseAdminDbSafe?.();
-        if (fbDb) {
-          fbDb.ref(`concours/participants/${targetId}`).remove().catch(() => {});
-        }
-        return { ok: true, deleted: true, participantCount: state.participants.length };
+        const savedState = await saveConcoursStateLocked(state);
+        mirrorFirebaseBestEffort(`concours/participants/${targetId}`, null, {
+          collectionName: 'concours',
+          recordId: `participant_${targetId}`,
+          operationType: 'delete'
+        });
+        return {
+          ok: true,
+          deleted: true,
+          version: savedState.version,
+          updatedAt: savedState.updatedAt,
+          participantCount: savedState.participants.length
+        };
       });
     },
 

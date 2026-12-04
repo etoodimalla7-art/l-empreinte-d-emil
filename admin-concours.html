@@ -3,9 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-<title>Admin — Concours & Parrainage | L'Empreinte D'Emil</title>
+<title>Administration Concours &amp; Parrainage — L'Empreinte D'Emil</title>
+<meta name="description" content="Panneau d'administration synchronisé du Jeu Concours et du programme de parrainage L'Empreinte D'Emil.">
 <link rel="icon" type="image/png" href="https://i.postimg.cc/HLdg7Tb5/logo.png">
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
 <script>
 const EMIL_API_BASE = (typeof location !== 'undefined' && (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) || location.hostname.endsWith('.run.app') || location.hostname.includes('l-empreinte-d-emil-1')))
   ? ''
@@ -28,50 +29,113 @@ window.emilApiUrl = emilApiUrl;
 })();
 </script>
 <style>
-:root { --gold:#C9A84C; --gold-light:#E8C97A; --noir:#0A0A0A; --dark:#111111; --dark-2:#1A1A1A; --dark-3:#222222; --muted:#888888; --light:#F5F0E8; --danger:#C0392B; --success:#27AE60; --font-display:'Cormorant Garamond',serif; --font-body:'Jost',sans-serif; }
+:root {
+  --gold:#C9A84C;
+  --gold-light:#E8C97A;
+  --noir:#0A0A0A;
+  --dark:#111111;
+  --dark-2:#171613;
+  --dark-3:#201E19;
+  --muted:#8F8A80;
+  --light:#F5F0E8;
+  --danger:#C0392B;
+  --success:#27AE60;
+  --font-display:'Cormorant Garamond',Georgia,serif;
+  --font-body:'Jost',sans-serif;
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: var(--font-body); background: var(--noir); color: var(--light); font-size: 14px; line-height: 1.6; }
-.container { max-width: 1040px; margin: 0 auto; padding: 20px 16px; }
-.nav { background: var(--dark-2); border-bottom: 1px solid rgba(201,168,76,.15); padding: 14px 16px; }
-.nav-inner { display: flex; justify-content: space-between; align-items: center; max-width: 1040px; margin: 0 auto; flex-wrap: wrap; gap: 10px; }
-.nav-logo { font-family: var(--font-display); color: var(--gold); font-size: 20px; text-decoration: none; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; border: none; font-family: inherit; transition: .2s; text-decoration: none; }
+html, body { max-width: 100%; overflow-x: hidden; background: var(--noir); color: var(--light); font-family: var(--font-body); font-size: 14px; line-height: 1.55; }
+.nav { position: sticky; top: 0; z-index: 40; background: rgba(17,16,14,.94); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(201,168,76,.18); padding: 12px 16px; }
+.nav-inner { display: flex; justify-content: space-between; align-items: center; max-width: 1120px; margin: 0 auto; flex-wrap: wrap; gap: 10px; }
+.nav-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.nav-logo { font-family: var(--font-display); color: var(--gold-light); font-size: 20px; letter-spacing: .04em; text-decoration: none; white-space: nowrap; }
+.sync-state { font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); border: 1px solid rgba(201,168,76,.22); padding: 3px 8px; border-radius: 3px; white-space: nowrap; }
+.sync-state.live { color: #A7F3D0; border-color: rgba(39,174,96,.42); background: rgba(39,174,96,.1); }
+.nav-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.container { max-width: 1120px; margin: 0 auto; padding: 20px 16px 56px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 16px; min-height: 40px; border-radius: 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; border: none; font-family: inherit; transition: .2s; text-decoration: none; white-space: nowrap; }
+.btn-sm { padding: 7px 11px; min-height: 34px; font-size: 10.5px; }
 .btn-primary { background: var(--gold); color: var(--noir); }
 .btn-primary:hover { background: var(--gold-light); }
-.btn-danger { background: transparent; color: var(--danger); border: 1px solid rgba(192,57,43,.35); }
-.btn-ghost { background: transparent; color: var(--muted); border: 1px solid rgba(245,240,232,.15); }
-.btn-ghost:hover { color: var(--light); border-color: rgba(245,240,232,.3); }
-.login-box { max-width: 390px; margin: 60px auto; background: var(--dark-2); border: 1px solid rgba(201,168,76,.2); border-radius: 12px; padding: 28px; text-align: center; }
-.login-box h2 { font-family: var(--font-display); font-size: 24px; color: var(--gold); margin-bottom: 18px; }
+.btn-danger { background: rgba(192,57,43,.1); color: #F87171; border: 1px solid rgba(192,57,43,.38); }
+.btn-danger:hover { background: rgba(192,57,43,.22); }
+.btn-ghost { background: transparent; color: var(--light); border: 1px solid rgba(201,168,76,.24); }
+.btn-ghost:hover { border-color: var(--gold); color: var(--gold-light); }
+.login-box { max-width: 400px; margin: 64px auto; background: var(--dark-2); border: 1px solid rgba(201,168,76,.22); border-radius: 8px; padding: 30px 26px; text-align: center; }
+.login-box h2 { font-family: var(--font-display); font-size: 28px; font-weight: 500; color: var(--gold-light); margin-bottom: 6px; }
+.login-box p { font-size: 12px; color: var(--muted); margin-bottom: 20px; }
 .input-group { margin-bottom: 14px; text-align: left; }
-.input-group label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin-bottom: 5px; }
-.input-group input, .input-group textarea, .input-group select { width: 100%; background: var(--dark-3); border: 1px solid rgba(201,168,76,.2); border-radius: 6px; padding: 11px; color: var(--light); font-size: 15px; font-family: inherit; outline: none; }
+.input-group label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--gold); margin-bottom: 5px; font-weight: 600; }
+.input-group input, .input-group textarea, .input-group select { width: 100%; background: var(--dark-3); border: 1px solid rgba(201,168,76,.22); border-radius: 4px; padding: 10px 12px; color: var(--light); font-size: 14px; font-family: inherit; outline: none; }
+.input-group input:focus, .input-group textarea:focus, .input-group select:focus { border-color: var(--gold); }
 .hidden { display: none !important; }
-.tabs { display: flex; gap: 6px; margin-bottom: 22px; border-bottom: 1px solid rgba(201,168,76,.1); padding-bottom: 12px; overflow-x: auto; }
-.tab { padding: 9px 14px; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 6px; cursor: pointer; white-space: nowrap; border: none; background: none; font-family: inherit; }
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+.kpi-card { background: var(--dark-2); border: 1px solid rgba(201,168,76,.18); border-radius: 6px; padding: 14px; min-width: 0; }
+.kpi-label { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.kpi-val { font-family: var(--font-display); font-size: 26px; font-weight: 600; color: var(--gold-light); line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kpi-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.conflict-banner { display: none; margin-bottom: 16px; padding: 12px 14px; border-radius: 6px; border: 1px solid rgba(201,168,76,.45); background: rgba(201,168,76,.1); font-size: 12px; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.conflict-banner.show { display: flex; }
+.conflict-banner.is-error { border-color: rgba(217,83,79,.6); background: rgba(217,83,79,.12); }
+.tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid rgba(201,168,76,.14); padding-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { padding: 9px 14px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border-radius: 4px; cursor: pointer; white-space: nowrap; border: 1px solid transparent; background: none; font-family: inherit; }
 .tab.active { background: var(--gold); color: var(--noir); }
 .panel { display: none; }
 .panel.active { display: block; }
-.card { background: var(--dark-2); border: 1px solid rgba(201,168,76,.12); border-radius: 8px; padding: 14px; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.card-img { width: 52px; height: 52px; border-radius: 6px; background: var(--dark-3); overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.card-img img { width: 100%; height: 100%; object-fit: cover; }
-.card-body { flex: 1; min-width: 180px; }
-.card-title { font-weight: 600; font-size: 14px; }
-.card-meta { font-size: 12px; color: var(--muted); }
-.box { background: var(--dark-2); border: 1px solid rgba(201,168,76,.15); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(100px); background: rgba(19,18,14,.97); border: 1px solid rgba(201,168,76,.5); border-radius: 10px; padding: 11px 18px; font-size: 12px; z-index: 9999; transition: transform .35s ease; }
+.box { background: var(--dark-2); border: 1px solid rgba(201,168,76,.16); border-radius: 8px; padding: 18px; margin-bottom: 18px; }
+.box h3 { font-family: var(--font-display); font-size: 20px; font-weight: 500; color: var(--gold-light); margin-bottom: 14px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.check-row { display: flex; gap: 14px; flex-wrap: wrap; padding: 12px; background: var(--dark-3); border-radius: 6px; margin-bottom: 14px; }
+.check-row label { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
+.inline-row { display: flex; gap: 8px; align-items: center; }
+.inline-row input { flex: 1; min-width: 0; }
+.card { background: var(--dark-2); border: 1px solid rgba(201,168,76,.14); border-radius: 6px; padding: 13px; margin-bottom: 10px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.card-main { display: flex; gap: 12px; align-items: center; flex: 1; min-width: 210px; }
+.card-img { width: 52px; height: 52px; border-radius: 4px; background: var(--dark-3); overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid rgba(201,168,76,.16); color: var(--gold); font-size: 10px; font-weight: 600; letter-spacing: .1em; }
+.card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card-title { font-weight: 600; font-size: 13.5px; color: var(--light); }
+.card-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.tag { display: inline-block; padding: 2px 7px; font-size: 9.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; border-radius: 3px; border: 1px solid rgba(201,168,76,.35); color: var(--gold-light); margin-left: 6px; }
+.tag-muted { border-color: rgba(143,138,128,.35); color: var(--muted); }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(201,168,76,.1); vertical-align: top; }
+th { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--gold); }
+.preview-modal { display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.86); padding: 16px; align-items: center; justify-content: center; }
+.preview-modal.show { display: flex; }
+.preview-sheet { width: 100%; max-width: 1120px; height: 88vh; background: var(--dark); border: 1px solid rgba(201,168,76,.36); border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+.preview-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid rgba(201,168,76,.2); }
+.preview-head strong { color: var(--gold-light); font-family: var(--font-display); font-size: 20px; font-weight: 500; }
+.preview-frame { flex: 1; width: 100%; border: none; background: #0A0A0A; }
+#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(100px); background: rgba(19,18,14,.97); border: 1px solid rgba(201,168,76,.5); border-radius: 6px; padding: 11px 18px; font-size: 12px; z-index: 10000; transition: transform .3s ease; max-width: calc(100vw - 32px); text-align: center; }
 #toast.show { transform: translateX(-50%) translateY(0); }
+@media (max-width: 820px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 390px) {
+  .container { padding: 14px 12px 44px; }
+  .box { padding: 14px 12px; }
+  .kpi-grid { gap: 8px; }
+  .kpi-card { padding: 11px; }
+  .kpi-val { font-size: 22px; }
+}
 </style>
 </head>
 <body>
 
 <nav class="nav">
   <div class="nav-inner">
-    <a href="index.html" class="nav-logo">L'EMPREINTE D'EMIL · Admin</a>
-    <div style="display:flex;gap:8px;">
-      <a href="concours.html" class="btn btn-ghost" target="_blank">Voir concours</a>
-      <button type="button" class="btn btn-danger hidden" onclick="doLogout()" id="btn-logout">Déconnexion</button>
+    <div class="nav-brand">
+      <a href="index.html" class="nav-logo">L'EMPREINTE D'EMIL · Concours</a>
+      <span id="sync-indicator" class="sync-state">Synchronisation</span>
+    </div>
+    <div class="nav-actions">
+      <a href="concours.html" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Page publique</a>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-preview-conc" onclick="openLivePreview('concours.html','Aperçu — Jeu Concours')">Aperçu Concours</button>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-preview-acct" onclick="openLivePreview('mon-compte.html','Aperçu — Mon Compte')">Aperçu Mon Compte</button>
+      <button type="button" class="btn btn-danger btn-sm hidden" onclick="doLogout()" id="btn-logout">Déconnexion</button>
     </div>
   </div>
 </nav>
@@ -79,52 +143,103 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 <div class="container">
   <div id="login-view" class="login-box">
     <h2>Accès Administrateur</h2>
+    <p>Administration synchronisée avec le panneau principal de la boutique.</p>
     <div class="input-group">
       <label for="pwd">Mot de passe administrateur</label>
-      <input type="password" id="pwd" placeholder="••••••••" autocomplete="current-password">
+      <input type="password" id="pwd" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
     </div>
     <button type="button" class="btn btn-primary" style="width:100%" onclick="doLogin()">Se connecter</button>
   </div>
 
   <div id="admin-view" class="hidden">
+    <div id="conflict-banner" class="conflict-banner" role="status" aria-live="polite"></div>
+
+    <div class="kpi-grid" id="conc-kpis">
+      <div class="kpi-card"><div class="kpi-label">Statut</div><div class="kpi-val" id="kpi-status">—</div><div class="kpi-sub" id="kpi-status-sub">Chargement...</div></div>
+      <div class="kpi-card"><div class="kpi-label">Participants</div><div class="kpi-val" id="kpi-parts">0</div><div class="kpi-sub" id="kpi-parts-sub">0 éligible(s)</div></div>
+      <div class="kpi-card"><div class="kpi-label">Lots visibles</div><div class="kpi-val" id="kpi-lots">0</div><div class="kpi-sub" id="kpi-lots-sub">Sur 0 total</div></div>
+      <div class="kpi-card"><div class="kpi-label">Lauréats</div><div class="kpi-val" id="kpi-winners">0</div><div class="kpi-sub" id="kpi-winners-sub">Non publiés</div></div>
+    </div>
+
     <div class="tabs">
-      <button type="button" class="tab active" onclick="switchTab('config', this)">Configuration</button>
-      <button type="button" class="tab" onclick="switchTab('lots', this)">Lots</button>
+      <button type="button" class="tab active" onclick="switchTab('config', this)">Campagne &amp; Règles</button>
+      <button type="button" class="tab" onclick="switchTab('lots', this)">Lots &amp; Dotations</button>
       <button type="button" class="tab" onclick="switchTab('quiz', this)">Quiz</button>
-      <button type="button" class="tab" onclick="switchTab('parts', this)">Participants & Tirage</button>
+      <button type="button" class="tab" onclick="switchTab('parts', this)">Participants &amp; Tirage</button>
       <button type="button" class="tab" onclick="switchTab('ref', this)">Parrainage</button>
     </div>
 
     <div id="panel-config" class="panel active">
       <div class="box">
-        <div class="grid-2">
-          <div class="input-group"><label for="cfg-title-fr">Titre (FR)</label><input id="cfg-title-fr"></div>
-          <div class="input-group"><label for="cfg-title-en">Title (EN)</label><input id="cfg-title-en"></div>
-          <div class="input-group"><label for="cfg-start">Début (ISO)</label><input id="cfg-start" type="datetime-local"></div>
-          <div class="input-group"><label for="cfg-end">Fin (ISO)</label><input id="cfg-end" type="datetime-local"></div>
-          <div class="input-group"><label for="cfg-pass">Score minimum</label><input id="cfg-pass" type="number" min="0"></div>
-          <div class="input-group"><label for="cfg-share-link">Lien partage</label><input id="cfg-share-link"></div>
-        </div>
-        <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">
-          <label><input type="checkbox" id="cfg-active"> Concours actif</label>
+        <h3>Campagne, Dates, Règles &amp; Publication</h3>
+        <div class="check-row">
           <label><input type="checkbox" id="cfg-published"> Publié publiquement</label>
+          <label><input type="checkbox" id="cfg-active"> Inscriptions ouvertes</label>
           <label><input type="checkbox" id="cfg-results"> Résultats publiés</label>
           <label><input type="checkbox" id="cfg-req-quiz"> Quiz requis</label>
+          <label><input type="checkbox" id="cfg-req-share"> Partage WhatsApp requis</label>
+          <label><input type="checkbox" id="cfg-allow-dup"> Multi-participations</label>
         </div>
-        <button type="button" class="btn btn-primary" onclick="saveConcoursConfig()">Enregistrer la configuration</button>
+        <div class="grid-2">
+          <div class="input-group">
+            <label for="cfg-hero-url">Image Hero (URL HTTPS ou Upload)</label>
+            <div class="inline-row">
+              <input id="cfg-hero-url" placeholder="https://...">
+              <label class="btn btn-ghost btn-sm" style="cursor:pointer">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAsset(this,'cfg-hero-url','concours-hero')"></label>
+            </div>
+          </div>
+          <div class="input-group"><label for="cfg-share-link">Lien de partage WhatsApp</label><input id="cfg-share-link" placeholder="https://..."></div>
+          <div class="input-group"><label for="cfg-max-entries">Max par personne</label><input id="cfg-max-entries" type="number" min="1" max="20"></div>
+          <div class="input-group"><label for="cfg-pass">Score minimum quiz</label><input id="cfg-pass" type="number" min="0"></div>
+          <div class="input-group"><label for="cfg-start">Date d'ouverture</label><input id="cfg-start" type="datetime-local"></div>
+          <div class="input-group"><label for="cfg-end">Date de clôture</label><input id="cfg-end" type="datetime-local"></div>
+          <div class="input-group"><label for="cfg-results-date">Date annonce résultats</label><input id="cfg-results-date" type="datetime-local"></div>
+          <div></div>
+          <div class="input-group"><label for="cfg-eyebrow-fr">Sur-titre (FR)</label><input id="cfg-eyebrow-fr"></div>
+          <div class="input-group"><label for="cfg-eyebrow-en">Eyebrow (EN)</label><input id="cfg-eyebrow-en"></div>
+          <div class="input-group"><label for="cfg-title-fr">Titre (FR)</label><input id="cfg-title-fr"></div>
+          <div class="input-group"><label for="cfg-title-en">Title (EN)</label><input id="cfg-title-en"></div>
+          <div class="input-group"><label for="cfg-desc-fr">Description (FR)</label><textarea id="cfg-desc-fr" rows="2"></textarea></div>
+          <div class="input-group"><label for="cfg-desc-en">Description (EN)</label><textarea id="cfg-desc-en" rows="2"></textarea></div>
+          <div class="input-group"><label for="cfg-elig-fr">Conditions d'éligibilité (FR)</label><input id="cfg-elig-fr"></div>
+          <div class="input-group"><label for="cfg-elig-en">Eligibility (EN)</label><input id="cfg-elig-en"></div>
+          <div class="input-group"><label for="cfg-selection-fr">Méthode de désignation (FR)</label><input id="cfg-selection-fr"></div>
+          <div class="input-group"><label for="cfg-selection-en">Selection method (EN)</label><input id="cfg-selection-en"></div>
+          <div class="input-group"><label for="cfg-results-ann-fr">Annonce résultats (FR)</label><input id="cfg-results-ann-fr"></div>
+          <div class="input-group"><label for="cfg-results-ann-en">Results announcement (EN)</label><input id="cfg-results-ann-en"></div>
+          <div class="input-group"><label for="cfg-rules-fr">Règlement officiel résumé (FR)</label><textarea id="cfg-rules-fr" rows="2"></textarea></div>
+          <div class="input-group"><label for="cfg-rules-en">Official rules summary (EN)</label><textarea id="cfg-rules-en" rows="2"></textarea></div>
+          <div class="input-group"><label for="cfg-success-fr">Message confirmation (FR)</label><input id="cfg-success-fr"></div>
+          <div class="input-group"><label for="cfg-success-en">Success message (EN)</label><input id="cfg-success-en"></div>
+          <div class="input-group"><label for="cfg-closed-fr">Message clôture (FR)</label><input id="cfg-closed-fr"></div>
+          <div class="input-group"><label for="cfg-closed-en">Closed message (EN)</label><input id="cfg-closed-en"></div>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="saveConcoursConfig()">Enregistrer et synchroniser la configuration</button>
       </div>
     </div>
 
     <div id="panel-lots" class="panel">
       <div class="box">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px">Ajouter un lot</h3>
+        <h3>Ajouter un lot</h3>
         <div class="grid-2">
-          <div class="input-group"><label for="lot-name">Nom (FR)</label><input id="lot-name"></div>
-          <div class="input-group"><label for="lot-name-en">Name (EN)</label><input id="lot-name-en"></div>
-          <div class="input-group"><label for="lot-img">Image URL</label><input id="lot-img" placeholder="https://..."></div>
+          <div class="input-group"><label for="lot-name">Nom du lot (FR) *</label><input id="lot-name" placeholder="Coffret Signature Oud"></div>
+          <div class="input-group"><label for="lot-name-en">Prize Name (EN)</label><input id="lot-name-en" placeholder="Oud Signature Coffret"></div>
+          <div class="input-group"><label for="lot-value">Valeur estimative</label><input id="lot-value" placeholder="85 000 FCFA"></div>
           <div class="input-group"><label for="lot-rank">Rang</label><select id="lot-rank"><option value="first">1er Prix</option><option value="second">2e Prix</option><option value="third">3e Prix</option><option value="consolation">Consolation</option></select></div>
+          <div class="input-group"><label for="lot-cond-fr">Condition remise (FR)</label><input id="lot-cond-fr" placeholder="Remise à Douala ou expédition"></div>
+          <div class="input-group"><label for="lot-cond-en">Delivery condition (EN)</label><input id="lot-cond-en" placeholder="Hand delivery in Douala or shipping"></div>
+          <div class="input-group">
+            <label for="lot-img">Image (URL ou Upload)</label>
+            <div class="inline-row">
+              <input id="lot-img" placeholder="https://...">
+              <label class="btn btn-ghost btn-sm" style="cursor:pointer">Upload<input type="file" accept="image/*" style="display:none" onchange="uploadAsset(this,'lot-img','concours-lots')"></label>
+            </div>
+          </div>
         </div>
-        <div class="input-group"><label for="lot-desc">Description (FR)</label><textarea id="lot-desc" rows="2"></textarea></div>
+        <div class="grid-2">
+          <div class="input-group"><label for="lot-desc">Description (FR)</label><textarea id="lot-desc" rows="2"></textarea></div>
+          <div class="input-group"><label for="lot-desc-en">Description (EN)</label><textarea id="lot-desc-en" rows="2"></textarea></div>
+        </div>
         <button type="button" class="btn btn-primary" onclick="addLot()">Ajouter le lot</button>
       </div>
       <div id="lots-list"></div>
@@ -132,44 +247,85 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 
     <div id="panel-quiz" class="panel">
       <div class="box">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px">Ajouter une question</h3>
-        <div class="input-group"><label for="q-text">Question</label><input id="q-text"></div>
-        <div id="q-answers">
-          <div class="input-group"><label>Réponse 1</label><input placeholder="Réponse 1"></div>
-          <div class="input-group"><label>Réponse 2</label><input placeholder="Réponse 2"></div>
+        <h3>Ajouter une question</h3>
+        <div class="grid-2">
+          <div class="input-group"><label for="q-text">Question (FR)</label><input id="q-text"></div>
+          <div class="input-group"><label for="q-text-en">Question (EN)</label><input id="q-text-en"></div>
         </div>
-        <button type="button" class="btn btn-ghost" style="margin-bottom:10px" onclick="addAnswer()">+ Ajouter une réponse</button>
-        <div class="input-group"><label for="q-correct">Numéro bonne réponse (1..N)</label><input id="q-correct" type="number" min="1"></div>
+        <div id="q-answers" class="grid-2">
+          <div class="input-group"><label>Réponse 1 (FR)</label><input data-ans-fr placeholder="Douala"></div>
+          <div class="input-group"><label>Réponse 2 (FR)</label><input data-ans-fr placeholder="Yaoundé"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="addAnswer()">+ Ajouter une réponse</button>
+        </div>
+        <div class="input-group" style="max-width:260px"><label for="q-correct">Numéro bonne réponse (1..N)</label><input id="q-correct" type="number" min="1" value="1"></div>
         <button type="button" class="btn btn-primary" onclick="addQuiz()">Ajouter la question</button>
       </div>
       <div id="quiz-list"></div>
     </div>
 
     <div id="panel-parts" class="panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
-        <span id="part-count" style="color:var(--muted)">0 participants</span>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn-primary" onclick="drawWinners()">Effectuer le tirage au sort</button>
-          <button type="button" class="btn btn-ghost" onclick="exportCsv()">Exporter CSV</button>
-          <button type="button" class="btn btn-ghost" onclick="loadOverview()">Rafraîchir</button>
+      <div class="box">
+        <h3>Lauréats &amp; Résultats</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+          <div class="input-group" style="margin-bottom:0;min-width:130px">
+            <label for="draw-count">Nombre à tirer</label>
+            <input id="draw-count" type="number" min="1" max="20" placeholder="Auto">
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="drawWinners(false)">Tirage aléatoire</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="drawWinners(true)">Tirer &amp; Publier</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="togglePublishResults(false)">Masquer résultats</button>
         </div>
+        <div id="winners-list"></div>
       </div>
-      <div id="winners-list" style="margin-bottom:16px"></div>
-      <div id="parts-list"></div>
+
+      <div class="box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
+          <div>
+            <h3 style="margin-bottom:2px">Participants inscrits</h3>
+            <span id="part-count" style="color:var(--muted);font-size:12px">0 participants</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="part-search" placeholder="Filtrer nom, tél, ville..." oninput="renderParticipants()" style="background:var(--dark-3);border:1px solid rgba(201,168,76,.22);border-radius:4px;padding:8px 10px;color:var(--light);font-size:12.5px">
+            <select id="part-filter" onchange="renderParticipants()" style="background:var(--dark-3);border:1px solid rgba(201,168,76,.22);border-radius:4px;padding:8px 10px;color:var(--light);font-size:12.5px">
+              <option value="all">Tous</option>
+              <option value="qualified">Éligibles quiz</option>
+              <option value="unqualified">Non qualifiés</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="exportCsv()">Exporter CSV</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadOverview()">Actualiser</button>
+          </div>
+        </div>
+        <div id="parts-list"></div>
+      </div>
     </div>
 
     <div id="panel-ref" class="panel">
       <div class="box">
-        <h3 style="font-size:14px;color:var(--gold);margin-bottom:12px">Récompenses de Parrainage</h3>
+        <h3>Récompenses de Parrainage</h3>
         <div class="grid-2">
-          <div class="input-group"><label for="ref-pts-parrain">Points parrain</label><input id="ref-pts-parrain" type="number"></div>
-          <div class="input-group"><label for="ref-pts-filleul">Points filleul</label><input id="ref-pts-filleul" type="number"></div>
-          <div class="input-group"><label for="ref-val-pts">Valeur 1000 pts (FCFA)</label><input id="ref-val-pts" type="number"></div>
+          <div class="input-group"><label for="ref-pts-parrain">Points parrain</label><input id="ref-pts-parrain" type="number" min="0"></div>
+          <div class="input-group"><label for="ref-pts-filleul">Points filleul</label><input id="ref-pts-filleul" type="number" min="0"></div>
+          <div class="input-group"><label for="ref-val-pts">Valeur 1000 pts (FCFA)</label><input id="ref-val-pts" type="number" min="0"></div>
         </div>
         <button type="button" class="btn btn-primary" onclick="saveRefConfig()">Enregistrer les règles</button>
       </div>
-      <div id="ref-list"></div>
+      <div class="box">
+        <h3>Historique récent des parrainages</h3>
+        <div id="ref-list"></div>
+      </div>
     </div>
+  </div>
+</div>
+
+<div id="preview-modal" class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+  <div class="preview-sheet">
+    <div class="preview-head">
+      <strong id="preview-title">Aperçu public</strong>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="closeLivePreview()">Fermer</button>
+    </div>
+    <iframe id="preview-frame" class="preview-frame" title="Aperçu public"></iframe>
   </div>
 </div>
 
@@ -178,15 +334,125 @@ body { font-family: var(--font-body); background: var(--noir); color: var(--ligh
 <script>
 let adminToken = '';
 let overview = null;
+let accountOverview = null;
+let loadedConcoursVersion = null;
+let loadedReferralsVersion = null;
+let overviewSeq = 0;
 let armedDeleteKey = '';
+let realtimeSource = null;
+let realtimeChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('emil_realtime_sync') : null;
+let pendingReloadTimer = null;
 
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
 function toast(msg) {
   document.getElementById('toast-msg').textContent = msg;
   const el = document.getElementById('toast');
   el.classList.add('show');
   clearTimeout(window.__toastT);
   window.__toastT = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function broadcastSync(type, action) {
+  if (!realtimeChannel) return;
+  try {
+    realtimeChannel.postMessage({ type, action, source: 'standalone_admin', ts: Date.now() });
+  } catch (_) {}
+}
+
+function isEditingForm() {
+  const active = document.activeElement;
+  const adminView = document.getElementById('admin-view');
+  if (!active || !adminView || !adminView.contains(active)) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+function showConflictBanner({ title, message, isError = false, onForce }) {
+  const banner = document.getElementById('conflict-banner');
+  if (!banner) return;
+  banner.className = 'conflict-banner show' + (isError ? ' is-error' : '');
+  banner.innerHTML = `
+    <div style="flex:1;min-width:220px">
+      <strong style="color:${isError ? '#F87171' : 'var(--gold-light)'}">${esc(title)}</strong>
+      <div style="margin-top:2px;color:var(--light);opacity:.9">${esc(message)}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-primary btn-sm" id="cb-reload">Actualiser</button>
+      ${onForce ? '<button type="button" class="btn btn-danger btn-sm" id="cb-force">Écraser avec mes valeurs</button>' : ''}
+    </div>
+  `;
+  document.getElementById('cb-reload').onclick = () => {
+    clearConflictBanner();
+    loadOverview();
+  };
+  const forceBtn = document.getElementById('cb-force');
+  if (forceBtn && onForce) {
+    forceBtn.onclick = () => {
+      clearConflictBanner();
+      onForce();
+    };
+  }
+  try { banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+}
+
+function clearConflictBanner() {
+  const banner = document.getElementById('conflict-banner');
+  if (!banner) return;
+  banner.className = 'conflict-banner';
+  banner.innerHTML = '';
+}
+
+function connectRealtime() {
+  const indicator = document.getElementById('sync-indicator');
+  const handleEvt = (evt) => {
+    if (!evt || typeof evt !== 'object' || !adminToken) return;
+    if (evt.source === 'standalone_admin') return;
+    const t = String(evt.type || '');
+    if (t === 'concours_update' || t === 'account_update' || (t === 'store_update' && ['accountConfig', 'concoursConfig', 'concoursLots', 'concoursQuiz', 'concoursWinners'].includes(evt.key))) {
+      clearTimeout(pendingReloadTimer);
+      pendingReloadTimer = setTimeout(() => {
+        const activeBanner = document.getElementById('conflict-banner');
+        if (activeBanner && activeBanner.classList.contains('is-error')) return;
+        if (isEditingForm()) {
+          showConflictBanner({
+            title: 'Mise à jour distante détectée',
+            message: 'Un autre administrateur ou un participant vient de modifier ces données.',
+            isError: false
+          });
+        } else {
+          loadOverview();
+        }
+      }, 120);
+    }
+  };
+
+  if (realtimeChannel && !realtimeChannel.__hookedStandalone) {
+    realtimeChannel.__hookedStandalone = true;
+    realtimeChannel.addEventListener('message', e => handleEvt(e?.data));
+  }
+
+  if (typeof EventSource === 'function' && !realtimeSource) {
+    realtimeSource = new EventSource(emilApiUrl('/api/realtime/events'));
+    realtimeSource.onopen = () => {
+      if (indicator) {
+        indicator.textContent = 'Sync temps réel active';
+        indicator.classList.add('live');
+      }
+    };
+    const parseEvt = e => { try { handleEvt(JSON.parse(e.data || '{}')); } catch (_) {} };
+    realtimeSource.addEventListener('update', parseEvt);
+    realtimeSource.addEventListener('concours_update', parseEvt);
+    realtimeSource.addEventListener('account_update', parseEvt);
+    realtimeSource.onerror = () => {
+      if (indicator) {
+        indicator.textContent = 'Reconnexion...';
+        indicator.classList.remove('live');
+      }
+    };
+  }
 }
 
 async function adminApi(path, method = 'GET', body = null) {
@@ -201,8 +467,47 @@ async function adminApi(path, method = 'GET', body = null) {
     cache: 'no-store'
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok || data.ok === false) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.conflict = Boolean(data.conflict || res.status === 409);
+    throw err;
+  }
   return data;
+}
+
+async function uploadAsset(fileInput, targetInputId, folder) {
+  const file = fileInput?.files?.[0];
+  if (!file || !adminToken) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const res = await fetch(emilApiUrl('/api/upload'), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + adminToken
+        },
+        body: JSON.stringify({
+          dataUrl: String(reader.result || ''),
+          folder: folder || 'editorial',
+          name: `${folder || 'asset'}-${Date.now()}`
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (!data.url && !data.imageUrl && !data.dataUrl)) {
+        throw new Error(data.error || 'Upload refusé');
+      }
+      document.getElementById(targetInputId).value = data.imageUrl || data.url || data.dataUrl;
+      toast('Image téléversée avec succès');
+    } catch (err) {
+      toast(err.message || 'Erreur upload');
+    } finally {
+      fileInput.value = '';
+    }
+  };
+  reader.readAsDataURL(file);
 }
 
 async function doLogin() {
@@ -214,6 +519,9 @@ async function doLogin() {
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('admin-view').classList.remove('hidden');
     document.getElementById('btn-logout').classList.remove('hidden');
+    document.getElementById('btn-preview-conc').classList.remove('hidden');
+    document.getElementById('btn-preview-acct').classList.remove('hidden');
+    connectRealtime();
     await loadOverview();
   } catch (err) {
     toast(err.message || 'Connexion refusée');
@@ -223,9 +531,15 @@ async function doLogin() {
 async function doLogout() {
   try { await adminApi('/api/admin/logout', 'POST'); } catch (_) {}
   adminToken = '';
+  if (realtimeSource) {
+    try { realtimeSource.close(); } catch (_) {}
+    realtimeSource = null;
+  }
   document.getElementById('admin-view').classList.add('hidden');
   document.getElementById('login-view').classList.remove('hidden');
   document.getElementById('btn-logout').classList.add('hidden');
+  document.getElementById('btn-preview-conc').classList.add('hidden');
+  document.getElementById('btn-preview-acct').classList.add('hidden');
 }
 
 function switchTab(tab, el) {
@@ -236,28 +550,77 @@ function switchTab(tab, el) {
 }
 
 async function loadOverview() {
+  if (!adminToken) return;
+  const seq = ++overviewSeq;
   try {
     const [conc, acct] = await Promise.all([
       adminApi('/api/admin/concours/overview'),
       adminApi('/api/admin/account/overview')
     ]);
+    if (seq !== overviewSeq) return;
     overview = conc;
+    accountOverview = acct;
+    loadedConcoursVersion = Number(conc.version || conc.config?.version || 1);
+    loadedReferralsVersion = Number(acct.referralsVersion || acct.referrals?.version || 1);
+    clearConflictBanner();
+
     const cfg = conc.config || {};
-    document.getElementById('cfg-title-fr').value = cfg.titleFR || '';
-    document.getElementById('cfg-title-en').value = cfg.titleEN || '';
-    document.getElementById('cfg-start').value = (cfg.startDate || '').slice(0, 16);
-    document.getElementById('cfg-end').value = (cfg.endDate || '').slice(0, 16);
-    document.getElementById('cfg-pass').value = cfg.passScore ?? 1;
-    document.getElementById('cfg-share-link').value = cfg.shareLink || '';
-    document.getElementById('cfg-active').checked = Boolean(cfg.active);
-    document.getElementById('cfg-published').checked = Boolean(cfg.published);
-    document.getElementById('cfg-results').checked = Boolean(cfg.resultsPublished);
-    document.getElementById('cfg-req-quiz').checked = cfg.requireQuiz !== false;
+    const stats = conc.stats || {};
+    const statusLabels = {
+      open: 'Ouvert',
+      upcoming: 'Programmé',
+      closed: 'Clôturé',
+      results_published: 'Résultats publiés',
+      draft: 'Brouillon'
+    };
+    document.getElementById('kpi-status').textContent = statusLabels[conc.campaignStatus] || conc.campaignStatus || '—';
+    document.getElementById('kpi-status-sub').textContent = `${cfg.published ? 'Publié' : 'Brouillon'} · ${cfg.active ? 'Ouvert' : 'Suspendu'}`;
+    document.getElementById('kpi-parts').textContent = String(stats.totalParticipants || 0);
+    document.getElementById('kpi-parts-sub').textContent = `${Number(stats.qualifiedParticipants || 0)} éligible(s)`;
+    document.getElementById('kpi-lots').textContent = String(stats.visibleLots || 0);
+    document.getElementById('kpi-lots-sub').textContent = `Sur ${(conc.lots || []).length} total`;
+    document.getElementById('kpi-winners').textContent = String(stats.winnersCount || 0);
+    document.getElementById('kpi-winners-sub').textContent = cfg.resultsPublished ? 'Publiés' : 'Non publiés';
+
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+    const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+
+    setChk('cfg-published', cfg.published);
+    setChk('cfg-active', cfg.active);
+    setChk('cfg-results', cfg.resultsPublished);
+    setChk('cfg-req-quiz', cfg.requireQuiz !== false);
+    setChk('cfg-req-share', Boolean(cfg.requireShare));
+    setChk('cfg-allow-dup', Boolean(cfg.allowDuplicateEntries));
+    setVal('cfg-hero-url', cfg.heroImageUrl || '');
+    setVal('cfg-share-link', cfg.shareLink || '');
+    setVal('cfg-max-entries', cfg.maxEntriesPerPerson ?? 1);
+    setVal('cfg-pass', cfg.passScore ?? 1);
+    setVal('cfg-start', (cfg.startDate || '').slice(0, 16));
+    setVal('cfg-end', (cfg.endDate || '').slice(0, 16));
+    setVal('cfg-results-date', (cfg.resultsDate || '').slice(0, 16));
+    setVal('cfg-eyebrow-fr', cfg.eyebrowFR || '');
+    setVal('cfg-eyebrow-en', cfg.eyebrowEN || '');
+    setVal('cfg-title-fr', cfg.titleFR || '');
+    setVal('cfg-title-en', cfg.titleEN || '');
+    setVal('cfg-desc-fr', cfg.descriptionFR || '');
+    setVal('cfg-desc-en', cfg.descriptionEN || '');
+    setVal('cfg-elig-fr', cfg.eligibilityFR || '');
+    setVal('cfg-elig-en', cfg.eligibilityEN || '');
+    setVal('cfg-selection-fr', cfg.selectionMethodFR || '');
+    setVal('cfg-selection-en', cfg.selectionMethodEN || '');
+    setVal('cfg-results-ann-fr', cfg.resultsAnnouncementFR || '');
+    setVal('cfg-results-ann-en', cfg.resultsAnnouncementEN || '');
+    setVal('cfg-rules-fr', cfg.rulesSummaryFR || '');
+    setVal('cfg-rules-en', cfg.rulesSummaryEN || '');
+    setVal('cfg-success-fr', cfg.successMsgFR || '');
+    setVal('cfg-success-en', cfg.successMsgEN || '');
+    setVal('cfg-closed-fr', cfg.closedMsgFR || '');
+    setVal('cfg-closed-en', cfg.closedMsgEN || '');
 
     const rc = acct.referrals?.config || {};
-    document.getElementById('ref-pts-parrain').value = rc.ptsParrain ?? 500;
-    document.getElementById('ref-pts-filleul').value = rc.ptsFilleul ?? 200;
-    document.getElementById('ref-val-pts').value = rc.valPts ?? 2000;
+    setVal('ref-pts-parrain', rc.ptsParrain ?? 500);
+    setVal('ref-pts-filleul', rc.ptsFilleul ?? 200);
+    setVal('ref-val-pts', rc.valPts ?? 2000);
 
     renderLots();
     renderQuiz();
@@ -268,52 +631,143 @@ async function loadOverview() {
   }
 }
 
-async function saveConcoursConfig() {
-  try {
-    await adminApi('/api/admin/concours/config', 'PUT', {
-      titleFR: document.getElementById('cfg-title-fr').value.trim(),
-      titleEN: document.getElementById('cfg-title-en').value.trim(),
-      startDate: document.getElementById('cfg-start').value.trim(),
-      endDate: document.getElementById('cfg-end').value.trim(),
-      passScore: Number(document.getElementById('cfg-pass').value || 0),
-      shareLink: document.getElementById('cfg-share-link').value.trim(),
-      active: document.getElementById('cfg-active').checked,
-      published: document.getElementById('cfg-published').checked,
-      resultsPublished: document.getElementById('cfg-results').checked,
-      requireQuiz: document.getElementById('cfg-req-quiz').checked
+function handleMutationErr(err, forceFn) {
+  if (err.conflict) {
+    showConflictBanner({
+      title: 'Conflit de synchronisation (HTTP 409)',
+      message: err.message,
+      isError: true,
+      onForce: forceFn
     });
-    toast('Configuration enregistrée');
+  }
+  toast(err.message || 'Erreur lors de la sauvegarde');
+}
+
+async function saveConcoursConfig(opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+  const val = id => document.getElementById(id)?.value?.trim() || '';
+  const chk = id => Boolean(document.getElementById(id)?.checked);
+  try {
+    const res = await adminApi('/api/admin/concours/config', 'PUT', {
+      ...(forceOverwrite || !loadedConcoursVersion ? {} : { expectedVersion: loadedConcoursVersion }),
+      published: chk('cfg-published'),
+      active: chk('cfg-active'),
+      resultsPublished: chk('cfg-results'),
+      requireQuiz: chk('cfg-req-quiz'),
+      requireShare: chk('cfg-req-share'),
+      allowDuplicateEntries: chk('cfg-allow-dup'),
+      heroImageUrl: val('cfg-hero-url'),
+      shareLink: val('cfg-share-link'),
+      maxEntriesPerPerson: Number(document.getElementById('cfg-max-entries').value || 1),
+      passScore: Number(document.getElementById('cfg-pass').value || 0),
+      startDate: val('cfg-start'),
+      endDate: val('cfg-end'),
+      resultsDate: val('cfg-results-date'),
+      eyebrowFR: val('cfg-eyebrow-fr'),
+      eyebrowEN: val('cfg-eyebrow-en'),
+      titleFR: val('cfg-title-fr'),
+      titleEN: val('cfg-title-en'),
+      descriptionFR: val('cfg-desc-fr'),
+      descriptionEN: val('cfg-desc-en'),
+      eligibilityFR: val('cfg-elig-fr'),
+      eligibilityEN: val('cfg-elig-en'),
+      selectionMethodFR: val('cfg-selection-fr'),
+      selectionMethodEN: val('cfg-selection-en'),
+      resultsAnnouncementFR: val('cfg-results-ann-fr'),
+      resultsAnnouncementEN: val('cfg-results-ann-en'),
+      rulesSummaryFR: val('cfg-rules-fr'),
+      rulesSummaryEN: val('cfg-rules-en'),
+      successMsgFR: val('cfg-success-fr'),
+      successMsgEN: val('cfg-success-en'),
+      closedMsgFR: val('cfg-closed-fr'),
+      closedMsgEN: val('cfg-closed-en')
+    });
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'config');
+    toast('Configuration enregistrée et synchronisée');
     await loadOverview();
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    handleMutationErr(err, () => saveConcoursConfig({ forceOverwrite: true }));
+  }
 }
 
 function renderLots() {
   const lots = overview?.lots || [];
   document.getElementById('lots-list').innerHTML = lots.length
-    ? lots.map((lot, i) => `<div class="card"><div class="card-img">${lot.img ? `<img src="${esc(lot.img)}">` : '🎁'}</div><div class="card-body"><div class="card-title">${esc(lot.nameFR)}</div><div class="card-meta">${esc(lot.descFR || '')}</div></div><button type="button" class="btn btn-danger" onclick="delLot(${i}, this)">Supprimer</button></div>`).join('')
-    : '<div style="text-align:center;color:var(--muted)">Aucun lot</div>';
+    ? lots.map((lot, i) => `
+      <div class="card">
+        <div class="card-main">
+          <div class="card-img">${lot.img ? `<img src="${esc(lot.img)}" alt="">` : 'LOT'}</div>
+          <div>
+            <div class="card-title">${esc(lot.nameFR)}<span class="tag ${lot.visible === false ? 'tag-muted' : ''}">${lot.visible === false ? 'Masqué' : 'Visible'}</span></div>
+            <div class="card-meta">${esc(lot.valueText || '—')} · ${esc(lot.rank)} ${lot.descFR ? '· ' + esc(lot.descFR) : ''}</div>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="moveLot(${i}, -1)" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="moveLot(${i}, 1)" ${i === lots.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="toggleLotVis(${i})">${lot.visible === false ? 'Afficher' : 'Masquer'}</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="delLot(${i}, this)">Supprimer</button>
+        </div>
+      </div>`).join('')
+    : '<div style="text-align:center;color:var(--muted);padding:18px">Aucun lot configuré</div>';
+}
+
+async function saveLotsList(next, successMsg, opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+  try {
+    const res = await adminApi('/api/admin/concours/lots', 'PUT', {
+      lots: next,
+      ...(forceOverwrite || !loadedConcoursVersion ? {} : { expectedVersion: loadedConcoursVersion })
+    });
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'lots');
+    if (successMsg) toast(successMsg);
+    await loadOverview();
+    return true;
+  } catch (err) {
+    handleMutationErr(err, () => saveLotsList(next, successMsg, { forceOverwrite: true }));
+    return false;
+  }
 }
 
 async function addLot() {
   const nameFR = document.getElementById('lot-name').value.trim();
   if (!nameFR) return toast('Nom du lot requis');
+  const condFR = document.getElementById('lot-cond-fr').value.trim();
   const next = [...(overview?.lots || []), {
     nameFR,
     nameEN: document.getElementById('lot-name-en').value.trim() || nameFR,
     descFR: document.getElementById('lot-desc').value.trim(),
+    descEN: document.getElementById('lot-desc-en').value.trim() || document.getElementById('lot-desc').value.trim(),
+    valueText: document.getElementById('lot-value').value.trim(),
+    conditionFR: condFR,
+    conditionEN: document.getElementById('lot-cond-en').value.trim() || condFR,
     img: document.getElementById('lot-img').value.trim(),
     rank: document.getElementById('lot-rank').value,
     visible: true
   }];
-  try {
-    await adminApi('/api/admin/concours/lots', 'PUT', { lots: next });
-    document.getElementById('lot-name').value = '';
-    document.getElementById('lot-name-en').value = '';
-    document.getElementById('lot-desc').value = '';
-    document.getElementById('lot-img').value = '';
-    toast('Lot ajouté');
-    await loadOverview();
-  } catch (err) { toast(err.message); }
+  const ok = await saveLotsList(next, 'Lot ajouté et synchronisé');
+  if (ok) {
+    ['lot-name','lot-name-en','lot-value','lot-cond-fr','lot-cond-en','lot-desc','lot-desc-en','lot-img'].forEach(id => {
+      const el = document.getElementById(id); if (el) el.value = '';
+    });
+  }
+}
+
+async function moveLot(idx, dir) {
+  const next = [...(overview?.lots || [])];
+  const target = idx + dir;
+  if (target < 0 || target >= next.length) return;
+  [next[idx], next[target]] = [next[target], next[idx]];
+  await saveLotsList(next, 'Ordre des lots mis à jour');
+}
+
+async function toggleLotVis(idx) {
+  const next = [...(overview?.lots || [])];
+  if (!next[idx]) return;
+  next[idx] = { ...next[idx], visible: next[idx].visible === false };
+  await saveLotsList(next, 'Visibilité du lot mise à jour');
 }
 
 async function delLot(idx, btn) {
@@ -321,41 +775,64 @@ async function delLot(idx, btn) {
   if (armedDeleteKey !== key) { armedDeleteKey = key; btn.textContent = 'Confirmer ?'; return; }
   armedDeleteKey = '';
   const next = (overview?.lots || []).filter((_, i) => i !== idx);
-  try {
-    await adminApi('/api/admin/concours/lots', 'PUT', { lots: next });
-    toast('Lot supprimé');
-    await loadOverview();
-  } catch (err) { toast(err.message); }
+  await saveLotsList(next, 'Lot supprimé');
 }
 
 function addAnswer() {
   const wrap = document.getElementById('q-answers');
   const idx = wrap.children.length + 1;
-  wrap.insertAdjacentHTML('beforeend', `<div class="input-group"><label>Réponse ${idx}</label><input placeholder="Réponse ${idx}"></div>`);
+  wrap.insertAdjacentHTML('beforeend', `<div class="input-group"><label>Réponse ${idx} (FR)</label><input data-ans-fr placeholder="Réponse ${idx}"></div>`);
 }
 
 function renderQuiz() {
   const quiz = overview?.quiz || [];
   document.getElementById('quiz-list').innerHTML = quiz.length
-    ? quiz.map((q, i) => `<div class="card"><div class="card-body"><div class="card-title">Q${i + 1}. ${esc(q.questionFR)}</div><div class="card-meta">Bonne réponse: ${esc((q.answersFR || [])[q.correct] || '')}</div></div><button type="button" class="btn btn-danger" onclick="delQuiz(${i}, this)">Supprimer</button></div>`).join('')
-    : '<div style="text-align:center;color:var(--muted)">Aucune question</div>';
+    ? quiz.map((q, i) => `
+      <div class="card">
+        <div class="card-main">
+          <div>
+            <div class="card-title">Q${i + 1}. ${esc(q.questionFR)}</div>
+            <div class="card-meta">Bonne réponse : ${esc((q.answersFR || [])[q.correct] || '')} · Choix : ${(q.answersFR || []).map(a => esc(a)).join(' | ')}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" onclick="delQuiz(${i}, this)">Supprimer</button>
+      </div>`).join('')
+    : '<div style="text-align:center;color:var(--muted);padding:18px">Aucune question configurée</div>';
+}
+
+async function saveQuizList(next, successMsg, opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+  try {
+    const res = await adminApi('/api/admin/concours/quiz', 'PUT', {
+      quiz: next,
+      ...(forceOverwrite || !loadedConcoursVersion ? {} : { expectedVersion: loadedConcoursVersion })
+    });
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'quiz');
+    if (successMsg) toast(successMsg);
+    await loadOverview();
+    return true;
+  } catch (err) {
+    handleMutationErr(err, () => saveQuizList(next, successMsg, { forceOverwrite: true }));
+    return false;
+  }
 }
 
 async function addQuiz() {
   const questionFR = document.getElementById('q-text').value.trim();
-  const answersFR = Array.from(document.querySelectorAll('#q-answers input')).map(i => i.value.trim()).filter(Boolean);
+  const questionEN = document.getElementById('q-text-en').value.trim() || questionFR;
+  const answersFR = Array.from(document.querySelectorAll('#q-answers input[data-ans-fr]')).map(i => i.value.trim()).filter(Boolean);
   const correct = parseInt(document.getElementById('q-correct').value, 10) - 1;
   if (!questionFR || answersFR.length < 2 || Number.isNaN(correct) || correct < 0 || correct >= answersFR.length) {
     return toast('Vérifiez la question, les réponses et le numéro correct');
   }
-  const next = [...(overview?.quiz || []), { questionFR, answersFR, correct }];
-  try {
-    await adminApi('/api/admin/concours/quiz', 'PUT', { quiz: next });
+  const next = [...(overview?.quiz || []), { questionFR, questionEN, answersFR, answersEN: answersFR, correct }];
+  const ok = await saveQuizList(next, 'Question ajoutée');
+  if (ok) {
     document.getElementById('q-text').value = '';
-    document.getElementById('q-correct').value = '';
-    toast('Question ajoutée');
-    await loadOverview();
-  } catch (err) { toast(err.message); }
+    document.getElementById('q-text-en').value = '';
+    document.getElementById('q-correct').value = '1';
+  }
 }
 
 async function delQuiz(idx, btn) {
@@ -363,23 +840,37 @@ async function delQuiz(idx, btn) {
   if (armedDeleteKey !== key) { armedDeleteKey = key; btn.textContent = 'Confirmer ?'; return; }
   armedDeleteKey = '';
   const next = (overview?.quiz || []).filter((_, i) => i !== idx);
-  try {
-    await adminApi('/api/admin/concours/quiz', 'PUT', { quiz: next });
-    toast('Question supprimée');
-    await loadOverview();
-  } catch (err) { toast(err.message); }
+  await saveQuizList(next, 'Question supprimée');
 }
 
 function renderParticipants() {
-  const parts = overview?.participants || [];
+  const allParts = overview?.participants || [];
   const winners = overview?.winners || [];
-  document.getElementById('part-count').textContent = `${parts.length} participant(s)`;
+  const q = (document.getElementById('part-search')?.value || '').trim().toLowerCase();
+  const filter = document.getElementById('part-filter')?.value || 'all';
+  const parts = allParts.filter(p => {
+    if (filter === 'qualified' && !p.qualified) return false;
+    if (filter === 'unqualified' && p.qualified) return false;
+    if (!q) return true;
+    return (p.name || '').toLowerCase().includes(q) || (p.phone || '').toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q);
+  });
+
+  document.getElementById('part-count').textContent = `${parts.length} affiché(s) sur ${allParts.length} participant(s)`;
   document.getElementById('winners-list').innerHTML = winners.length
-    ? `<div class="box"><strong style="color:var(--gold)">Gagnants tirés :</strong> ${winners.map(w => esc(w.displayName || w.name) + ' (' + esc(w.prizeNameFR || '') + ')').join(', ')}</div>`
-    : '';
+    ? winners.map(w => `<div class="card"><div class="card-main"><div><div class="card-title">${esc(w.displayName || w.name)} (${esc(w.city || 'Douala')})</div><div class="card-meta">${esc(w.prizeNameFR || w.prizeName || '')} · ${esc(w.rank || '')}</div></div></div><span class="tag">${overview?.config?.resultsPublished ? 'Publié' : 'En attente'}</span></div>`).join('')
+    : '<div style="color:var(--muted);font-size:12px">Aucun lauréat désigné pour le moment.</div>';
+
   document.getElementById('parts-list').innerHTML = parts.length
-    ? parts.map(p => `<div class="card"><div class="card-body"><div class="card-title">${esc(p.name)} · ${esc(p.phone)}</div><div class="card-meta">${esc(p.city)} · Score ${Number(p.score || 0)}/${Number(p.totalQuestions || 0)}</div></div><button type="button" class="btn btn-danger" onclick="delPart('${esc(p.id)}', this)">Supprimer</button></div>`).join('')
-    : '<div style="text-align:center;color:var(--muted)">Aucun participant</div>';
+    ? `<div class="table-wrap"><table><thead><tr><th>Participant</th><th>Contact</th><th>Ville</th><th>Score</th><th>Date</th><th>Action</th></tr></thead><tbody>${parts.map(p => `
+      <tr>
+        <td><strong>${esc(p.name)}</strong><div style="font-size:10.5px;color:var(--muted)">${esc(p.id)}</div></td>
+        <td>${esc(p.phone)}<div style="font-size:10.5px;color:var(--muted)">${esc(p.email || '—')}</div></td>
+        <td>${esc(p.city)}</td>
+        <td>${Number(p.score || 0)}/${Number(p.totalQuestions || 0)}<span class="tag ${p.qualified ? '' : 'tag-muted'}">${p.qualified ? 'Éligible' : 'Inscrit'}</span></td>
+        <td style="font-size:11px;color:var(--muted)">${p.createdAt ? new Date(p.createdAt).toLocaleString('fr-FR') : '—'}</td>
+        <td><button type="button" class="btn btn-danger btn-sm" onclick="delPart('${esc(p.id)}', this)">Supprimer</button></td>
+      </tr>`).join('')}</tbody></table></div>`
+    : '<div style="text-align:center;color:var(--muted);padding:18px">Aucun participant trouvé</div>';
 }
 
 async function delPart(id, btn) {
@@ -387,51 +878,105 @@ async function delPart(id, btn) {
   if (armedDeleteKey !== key) { armedDeleteKey = key; btn.textContent = 'Confirmer ?'; return; }
   armedDeleteKey = '';
   try {
-    await adminApi('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
+    const res = await adminApi('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'participant_delete');
     toast('Participant supprimé');
     await loadOverview();
   } catch (err) { toast(err.message); }
 }
 
-async function drawWinners() {
+async function drawWinners(publishResults = true, opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+  const countVal = Number(document.getElementById('draw-count')?.value || 0);
+  const visibleLotsCount = (overview?.lots || []).filter(l => l.visible !== false).length || 1;
   try {
-    await adminApi('/api/admin/concours/winners', 'PUT', { action: 'draw', publishResults: true });
-    toast('Tirage au sort effectué et publié');
+    const res = await adminApi('/api/admin/concours/winners', 'PUT', {
+      ...(forceOverwrite || !loadedConcoursVersion ? {} : { expectedVersion: loadedConcoursVersion }),
+      action: 'draw',
+      count: countVal > 0 ? countVal : visibleLotsCount,
+      publishResults: Boolean(publishResults)
+    });
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'winners');
+    toast(publishResults ? 'Tirage au sort effectué et publié' : 'Tirage au sort effectué');
     await loadOverview();
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    handleMutationErr(err, () => drawWinners(publishResults, { forceOverwrite: true }));
+  }
+}
+
+async function togglePublishResults(publish, opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
+  try {
+    const res = await adminApi('/api/admin/concours/winners', 'PUT', {
+      ...(forceOverwrite || !loadedConcoursVersion ? {} : { expectedVersion: loadedConcoursVersion }),
+      resultsPublished: Boolean(publish)
+    });
+    if (res?.version) loadedConcoursVersion = res.version;
+    broadcastSync('concours_update', 'winners');
+    toast(publish ? 'Résultats publiés' : 'Résultats masqués');
+    await loadOverview();
+  } catch (err) {
+    handleMutationErr(err, () => togglePublishResults(publish, { forceOverwrite: true }));
+  }
 }
 
 async function exportCsv() {
   try {
     const res = await fetch(emilApiUrl('/api/admin/concours/participants/export'), {
-      headers: { Authorization: 'Bearer ' + adminToken }
+      headers: { Authorization: 'Bearer ' + adminToken },
+      cache: 'no-store'
     });
     if (!res.ok) throw new Error('Export refusé');
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'concours-participants-lempreinte-demil.csv';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(a.href);
   } catch (err) { toast(err.message); }
 }
 
 function renderReferrals(hist) {
   document.getElementById('ref-list').innerHTML = hist.length
-    ? hist.map(r => `<div class="card"><div class="card-body"><div class="card-title">${esc(r.parrainName)} → ${esc(r.filleulName)}</div><div class="card-meta">+${Number(r.ptsParrain || 0)} / +${Number(r.ptsFilleul || 0)} pts</div></div></div>`).join('')
-    : '<div style="text-align:center;color:var(--muted)">Aucun parrainage enregistré</div>';
+    ? hist.map(r => `<div class="card"><div class="card-main"><div><div class="card-title">${esc(r.parrainName)} → ${esc(r.filleulName)}</div><div class="card-meta">+${Number(r.ptsParrain || 0)} pts parrain · +${Number(r.ptsFilleul || 0)} pts filleul · ${r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '—'}</div></div></div></div>`).join('')
+    : '<div style="text-align:center;color:var(--muted);padding:16px">Aucun parrainage enregistré</div>';
 }
 
-async function saveRefConfig() {
+async function saveRefConfig(opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
   try {
-    await adminApi('/api/admin/referrals/config', 'PUT', {
+    const res = await adminApi('/api/admin/referrals/config', 'PUT', {
+      ...(forceOverwrite || !loadedReferralsVersion ? {} : { expectedVersion: loadedReferralsVersion }),
       ptsParrain: Number(document.getElementById('ref-pts-parrain').value || 0),
       ptsFilleul: Number(document.getElementById('ref-pts-filleul').value || 0),
       valPts: Number(document.getElementById('ref-val-pts').value || 2000)
     });
-    toast('Règles de parrainage enregistrées');
+    if (res?.version) loadedReferralsVersion = res.version;
+    broadcastSync('account_update', 'referrals_config');
+    toast('Règles de parrainage enregistrées et synchronisées');
     await loadOverview();
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    handleMutationErr(err, () => saveRefConfig({ forceOverwrite: true }));
+  }
+}
+
+function openLivePreview(pageUrl, title) {
+  const modal = document.getElementById('preview-modal');
+  const frame = document.getElementById('preview-frame');
+  document.getElementById('preview-title').textContent = title || pageUrl;
+  frame.src = `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}preview=${Date.now()}`;
+  modal.classList.add('show');
+}
+
+function closeLivePreview() {
+  const modal = document.getElementById('preview-modal');
+  const frame = document.getElementById('preview-frame');
+  modal.classList.remove('show');
+  frame.src = 'about:blank';
 }
 </script>
 </body>
