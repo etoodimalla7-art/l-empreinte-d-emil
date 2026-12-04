@@ -287,7 +287,21 @@ input,textarea,select{font-family:inherit;font-size:16px}
 <div id="toast"><span class="toast-icon">✦</span><span id="toast-msg"></span></div>
 
 <script>
-let lang = (localStorage.getItem('lemil_lang') === 'en') ? 'en' : 'fr';
+function readSafeLang() {
+  try {
+    const raw = localStorage.getItem('lemil_lang');
+    const cleaned = String(raw || '').trim().replace(/^"+|"+$/g, '').toLowerCase();
+    const resolved = cleaned === 'en' ? 'en' : 'fr';
+    if (raw && raw !== 'fr' && raw !== 'en' && raw !== '"fr"' && raw !== '"en"') {
+      localStorage.setItem('lemil_lang', resolved);
+    }
+    return resolved;
+  } catch (_) {
+    return 'fr';
+  }
+}
+
+let lang = readSafeLang();
 let publicState = null;
 let formData = { name: '', phone: '', city: '', email: '' };
 let quizAnswers = [];
@@ -567,9 +581,65 @@ async function submitParticipation() {
   }
 }
 
+function initConcoursRealtime() {
+  if (window.__emilConcoursRealtimeStarted) return;
+  window.__emilConcoursRealtimeStarted = true;
+  const handleEventType = (type) => {
+    if (type === 'concours_update') {
+      loadPublicConcours();
+    } else if (type === 'christmas_update' && typeof window.loadChristmasPublicTheme === 'function') {
+      window.loadChristmasPublicTheme().catch(() => {});
+    }
+  };
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel('emil_realtime_sync');
+      bc.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (msg && msg.type) handleEventType(msg.type);
+      };
+    } catch (_) {}
+  }
+
+  if (typeof EventSource !== 'undefined') {
+    let openedOnce = false;
+    let needsCatchup = false;
+    let reconnectTimer = null;
+    const connectSse = () => {
+      reconnectTimer = null;
+      try {
+        const es = new EventSource(emilApiUrl('/api/realtime/events'));
+        es.onopen = () => {
+          if (openedOnce && needsCatchup) {
+            needsCatchup = false;
+            handleEventType('concours_update');
+            handleEventType('christmas_update');
+          }
+          openedOnce = true;
+        };
+        es.addEventListener('update', (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            if (payload && payload.type) handleEventType(payload.type);
+          } catch (_) {}
+        });
+        es.onerror = () => {
+          needsCatchup = true;
+          if (es.readyState === EventSource.CLOSED && !reconnectTimer) {
+            reconnectTimer = setTimeout(connectSse, 4000);
+          }
+        };
+      } catch (_) {}
+    };
+    connectSse();
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   setLanguage(lang);
   loadPublicConcours();
+  initConcoursRealtime();
 });
 </script>
 <script src="christmas-theme.js"></script>

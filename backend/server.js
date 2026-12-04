@@ -746,21 +746,20 @@ function createInstanceStoreHelpers(options = {}) {
   const getSync = () => (typeof options.getSyncService === 'function' ? options.getSyncService() : options.syncService || null);
 
   async function readFallbackStoreValue(key, fbAdminDb) {
-    const entry = memoryStore.get(key);
-    let storedValue = entry ? entry.value : null;
-    if ((storedValue === null || storedValue === undefined) && fbAdminDb) {
+    if (fbAdminDb && key !== 'products') {
       try {
         const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
         const fbVal = snap.val();
         if (fbVal !== null && fbVal !== undefined) {
-          storedValue = fbVal;
           memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+          return fbVal;
         }
       } catch (err) {
         console.warn(`[Store] Lecture Firebase fallback ignorée pour ${key}:`, err?.message || err);
       }
     }
-    return storedValue;
+    const entry = memoryStore.get(key);
+    return entry ? entry.value : null;
   }
 
   async function readStoreValue(pathValue) {
@@ -769,6 +768,19 @@ function createInstanceStoreHelpers(options = {}) {
 
     const client = getSupa();
     const fbAdminDb = getFbDb();
+
+    if (fbAdminDb && key !== 'products') {
+      try {
+        const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+        const fbVal = snap.val();
+        if (fbVal !== null && fbVal !== undefined) {
+          memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+          return neutralizeStoreValue(pathValue, getNestedValue(fbVal, parts));
+        }
+      } catch (err) {
+        console.warn(`[Store] Lecture Firebase prioritaire ignorée (${key}):`, err?.message || err);
+      }
+    }
 
     if (!client) {
       const storedValue = await readFallbackStoreValue(key, fbAdminDb);
@@ -968,6 +980,9 @@ function createInstanceStoreHelpers(options = {}) {
       }
 
       memoryStore.set(key, record);
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: mode === 'update' ? 'patch' : 'upsert' });
+      }
       return {
         ...(supaResultData || record),
         savedToSupabase: Boolean(syncRes.persistence?.supabase?.ok),
@@ -998,6 +1013,9 @@ function createInstanceStoreHelpers(options = {}) {
 
     if (!client) {
       const { savedToLocalStore, savedToFirebase } = await writeLocalAndFirebaseFallback();
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: mode === 'update' ? 'patch' : 'upsert' });
+      }
       return { ...record, savedToSupabase: false, savedToFirebase, savedToLocalStore };
     }
 
@@ -1013,6 +1031,9 @@ function createInstanceStoreHelpers(options = {}) {
           console.warn(`[Store] Miroir Firebase échoué pour ${key}:`, err?.message || err);
         }
       }
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: mode === 'update' ? 'patch' : 'upsert' });
+      }
       return { ...data, savedToSupabase: true, savedToFirebase, savedToLocalStore: false };
     } catch (error) {
       if (!isSupabaseFallbackableError(error)) {
@@ -1022,6 +1043,9 @@ function createInstanceStoreHelpers(options = {}) {
       const { savedToLocalStore, savedToFirebase } = await writeLocalAndFirebaseFallback();
       if (!savedToFirebase && !savedToLocalStore) {
         throw error;
+      }
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: mode === 'update' ? 'patch' : 'upsert' });
       }
       return {
         ...record,
@@ -1089,6 +1113,9 @@ function createInstanceStoreHelpers(options = {}) {
           throw err;
         }
       }
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: 'delete' });
+      }
       return res;
     }
 
@@ -1104,7 +1131,12 @@ function createInstanceStoreHelpers(options = {}) {
     if (fbAdminDb && key !== 'products') {
       await fbAdminDb.ref(`storedData/${key}`).remove().catch(() => {});
     }
-    if (!client) return;
+    if (!client) {
+      if (typeof options.onStoreChange === 'function') {
+        options.onStoreChange({ key, action: 'delete' });
+      }
+      return;
+    }
     try {
       const { error } = await client.from(SUPABASE_TABLE).delete().eq('key', key);
       if (error) throw error;
@@ -1113,6 +1145,9 @@ function createInstanceStoreHelpers(options = {}) {
         throw error;
       }
       console.warn(`[Store] Suppression Supabase dégradée (${key}):`, error?.message || error);
+    }
+    if (typeof options.onStoreChange === 'function') {
+      options.onStoreChange({ key, action: 'delete' });
     }
   }
 
@@ -2638,10 +2673,130 @@ function allowedOrigin(
 |--------------------------------------------------------------------------
 */
 
+const SENSITIVE_STORE_KEYS = new Set([
+  'orders',
+  'customers',
+  'admin_pwd',
+  'adminPasswordHash',
+  'adminSession',
+  'loyaltyCustomers',
+  'emilConvs',
+  'clientProfiles',
+  'concoursState',
+  'referralsData',
+  CHRISTMAS_DRAFT_STORE_KEY,
+  SYNC_STORAGE_KEYS.OUTBOX,
+  SYNC_STORAGE_KEYS.CONFLICTS,
+  SYNC_STORAGE_KEYS.TOMBSTONES,
+  SYNC_STORAGE_KEYS.METADATA
+]);
+
+const REALTIME_PUBLIC_EVENT_TYPES = new Set([
+  'store_update',
+  'products_update',
+  'reviews_update',
+  'promo_update',
+  'christmas_update',
+  'account_update',
+  'concours_update'
+]);
+
+const REALTIME_PUBLIC_STORE_KEYS = new Set([
+  'settings',
+  'colors',
+  'ft_',
+  'categories',
+  'deliveryFees',
+  'deliveryRules',
+  'quartiers',
+  'promos',
+  'promoCodes',
+  PROMO_BANNER_STORE_KEY,
+  'lookbook',
+  'lookProducts',
+  'pillars',
+  'whyItems',
+  'aboutTagline',
+  'showcasePhotos',
+  'countdowns',
+  'faqItems',
+  'giftSettings',
+  'stockNotifConfig',
+  'emilConfig',
+  CHRISTMAS_PUBLISHED_STORE_KEY,
+  'accountConfig',
+  'concoursConfig',
+  'concoursLots',
+  'concoursQuiz',
+  'concoursWinners'
+]);
+
+const REALTIME_ALLOWED_ACTIONS = new Set([
+  'upsert',
+  'delete',
+  'publish',
+  'restore',
+  'toggle',
+  'confirmed',
+  'released',
+  'order_reserved',
+  'participate',
+  'stock',
+  'config',
+  'lots',
+  'quiz',
+  'winners',
+  'referrals_config',
+  'participant_delete'
+]);
+
+function startFirebaseRealtimeBridge(db, app) {
+  if (!db || typeof db.ref !== 'function' || !app || typeof app.broadcastRealtimeEvent !== 'function') {
+    return;
+  }
+  try {
+    const storeRef = db.ref('storedData');
+    if (!storeRef || typeof storeRef.on !== 'function') return;
+    let initialLoaded = false;
+    if (typeof storeRef.once === 'function') {
+      storeRef.once('value').then(() => { initialLoaded = true; }).catch(() => { initialLoaded = true; });
+    } else {
+      setTimeout(() => { initialLoaded = true; }, 1500).unref?.();
+    }
+    const emitChild = (snapshot, action) => {
+      if (!initialLoaded || !snapshot || !snapshot.key) return;
+      const key = String(snapshot.key);
+      if (SENSITIVE_STORE_KEYS.has(key)) return;
+      if (key === 'products') {
+        app.broadcastRealtimeEvent({ type: 'products_update', action });
+      } else if (key === 'christmasThemePublished') {
+        app.broadcastRealtimeEvent({ type: 'christmas_update', action });
+      } else if (key === 'reviews') {
+        app.broadcastRealtimeEvent({ type: 'reviews_update', action });
+      } else if (key === 'promoBanner') {
+        app.broadcastRealtimeEvent({ type: 'promo_update', action });
+      } else if (key === 'accountConfig') {
+        app.broadcastRealtimeEvent({ type: 'account_update', action });
+      } else if (['concoursConfig', 'concoursLots', 'concoursQuiz', 'concoursWinners'].includes(key)) {
+        app.broadcastRealtimeEvent({ type: 'concours_update', action });
+      } else if (REALTIME_PUBLIC_STORE_KEYS.has(key)) {
+        app.broadcastRealtimeEvent({ type: 'store_update', key, action });
+      }
+    };
+    storeRef.on('child_changed', snap => emitChild(snap, 'upsert'));
+    storeRef.on('child_added', snap => emitChild(snap, 'upsert'));
+    storeRef.on('child_removed', snap => emitChild(snap, 'delete'));
+    console.log('[Firebase] Bridge temps réel actif sur storedData');
+  } catch (err) {
+    console.warn('[Firebase] Bridge temps réel ignoré:', err?.message || err);
+  }
+}
+
 function createServer(options = {}) {
   const app = express();
   const httpFetch = options.notchPayFetch || fetch;
   let syncService = null;
+  let onStoreChangeRef = null;
 
   const {
     memoryStore,
@@ -2653,7 +2808,10 @@ function createServer(options = {}) {
     getFbDb
   } = createInstanceStoreHelpers({
     ...options,
-    getSyncService: () => syncService
+    getSyncService: () => syncService,
+    onStoreChange: (evt) => {
+      if (typeof onStoreChangeRef === 'function') onStoreChangeRef(evt);
+    }
   });
 
   const resolvedSyncStateFile = options.syncStateFile !== undefined
@@ -2931,23 +3089,77 @@ function createServer(options = {}) {
     response.setHeader('Set-Cookie', attrs.join('; '));
   }
 
-  const SENSITIVE_STORE_KEYS = new Set([
-    'orders',
-    'customers',
-    'admin_pwd',
-    'adminPasswordHash',
-    'adminSession',
-    'loyaltyCustomers',
-    'emilConvs',
-    'clientProfiles',
-    'concoursState',
-    'referralsData',
-    CHRISTMAS_DRAFT_STORE_KEY,
-    SYNC_STORAGE_KEYS.OUTBOX,
-    SYNC_STORAGE_KEYS.CONFLICTS,
-    SYNC_STORAGE_KEYS.TOMBSTONES,
-    SYNC_STORAGE_KEYS.METADATA
-  ]);
+  /*
+  |--------------------------------------------------------------------------
+  | REALTIME SSE EVENT HUB (Public-safe propagation without PII)
+  |--------------------------------------------------------------------------
+  */
+
+  const sseClients = new Set();
+  let sseEventSeq = 0;
+
+  function broadcastRealtimeEvent(evt = {}) {
+    if (!sseClients.size) return;
+    const type = String(evt.type || '');
+    if (!REALTIME_PUBLIC_EVENT_TYPES.has(type)) return;
+    const key = evt.key ? String(evt.key) : undefined;
+    if (key && SENSITIVE_STORE_KEYS.has(key)) return;
+    if (type === 'store_update' && (!key || !REALTIME_PUBLIC_STORE_KEYS.has(key))) return;
+    const safeKey = key && REALTIME_PUBLIC_STORE_KEYS.has(key) ? key : undefined;
+    const rawAction = evt.action ? String(evt.action) : '';
+    const safeAction = REALTIME_ALLOWED_ACTIONS.has(rawAction) ? rawAction : undefined;
+    const safeVersion = type === 'christmas_update' && Number.isFinite(Number(evt.publishedVersion))
+      ? Number(evt.publishedVersion)
+      : undefined;
+    sseEventSeq += 1;
+    const payload = {
+      seq: sseEventSeq,
+      type,
+      ...(safeKey ? { key: safeKey } : {}),
+      ...(safeAction ? { action: safeAction } : {}),
+      ...(safeVersion !== undefined ? { publishedVersion: safeVersion } : {}),
+      ts: Date.now()
+    };
+    const frame = `id: ${sseEventSeq}\nevent: update\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const clientRes of [...sseClients]) {
+      try {
+        if (clientRes.writableEnded || clientRes.destroyed) {
+          sseClients.delete(clientRes);
+          continue;
+        }
+        clientRes.write(frame);
+      } catch (_) {
+        sseClients.delete(clientRes);
+      }
+    }
+  }
+
+  app.broadcastRealtimeEvent = broadcastRealtimeEvent;
+  app.closeRealtimeClients = () => {
+    for (const clientRes of [...sseClients]) {
+      try {
+        clientRes.end();
+      } catch (_) {}
+    }
+    sseClients.clear();
+  };
+
+  onStoreChangeRef = ({ key, action }) => {
+    if (!key || SENSITIVE_STORE_KEYS.has(key)) return;
+    if (key === CHRISTMAS_PUBLISHED_STORE_KEY) {
+      broadcastRealtimeEvent({ type: 'christmas_update', key, action });
+    } else if (key === 'reviews') {
+      broadcastRealtimeEvent({ type: 'reviews_update', key, action });
+    } else if (key === PROMO_BANNER_STORE_KEY) {
+      broadcastRealtimeEvent({ type: 'promo_update', key, action });
+    } else if (key === 'accountConfig') {
+      broadcastRealtimeEvent({ type: 'account_update', key, action });
+    } else if (['concoursConfig', 'concoursLots', 'concoursQuiz', 'concoursWinners'].includes(key)) {
+      broadcastRealtimeEvent({ type: 'concours_update', key, action });
+    } else if (REALTIME_PUBLIC_STORE_KEYS.has(key)) {
+      broadcastRealtimeEvent({ type: 'store_update', key, action });
+    }
+  };
 
   /*
   |--------------------------------------------------------------------------
@@ -3000,6 +3212,57 @@ function createServer(options = {}) {
       }
     })
   );
+
+  app.use('/api', (request, response, next) => {
+    if (request.path !== '/realtime/events') {
+      response.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      response.setHeader('Pragma', 'no-cache');
+    }
+    next();
+  });
+
+  /*
+  |--------------------------------------------------------------------------
+  | REALTIME SSE STREAM
+  |--------------------------------------------------------------------------
+  */
+
+  app.get('/api/realtime/events', (request, response) => {
+    response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    response.setHeader('Cache-Control', 'no-cache, no-transform');
+    response.setHeader('Connection', 'keep-alive');
+    response.setHeader('X-Accel-Buffering', 'no');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (typeof response.flushHeaders === 'function') {
+      response.flushHeaders();
+    }
+    response.write('retry: 3000\n\n: connected\n\n');
+    sseClients.add(response);
+
+    const heartbeat = setInterval(() => {
+      try {
+        if (response.writableEnded || response.destroyed) {
+          clearInterval(heartbeat);
+          sseClients.delete(response);
+          return;
+        }
+        response.write(': ping\n\n');
+      } catch (_) {
+        clearInterval(heartbeat);
+        sseClients.delete(response);
+      }
+    }, 25_000);
+    if (typeof heartbeat.unref === 'function') {
+      heartbeat.unref();
+    }
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      sseClients.delete(response);
+    };
+    request.on('close', cleanup);
+    response.on('close', cleanup);
+  });
 
   /*
   |--------------------------------------------------------------------------
@@ -3473,6 +3736,7 @@ function createServer(options = {}) {
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
+      broadcastRealtimeEvent({ type: 'promo_update', action: 'order_reserved' });
       return response.status(result.idempotent ? 200 : 201).json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -3655,6 +3919,7 @@ function createServer(options = {}) {
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
         return response.json({ ok: true, verified: true, action: 'confirmed', ...result });
       }
       if (check.failed) {
@@ -3667,6 +3932,7 @@ function createServer(options = {}) {
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'released' });
         return response.json({ ok: true, verified: false, action: 'released', ...result });
       }
       return response.json({ ok: true, verified: false, action: 'pending', status: check.status || 'pending' });
@@ -3767,6 +4033,7 @@ function createServer(options = {}) {
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
         return response.json({ ok: true, action: 'confirmed', ...result });
       }
 
@@ -3780,6 +4047,7 @@ function createServer(options = {}) {
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
         }
+        broadcastRealtimeEvent({ type: 'promo_update', action: 'released' });
         return response.json({ ok: true, action: 'released', ...result });
       }
 
@@ -3875,6 +4143,7 @@ function createServer(options = {}) {
       const reason = cleanText(request.body?.reason, '');
       const status = await promoEngine.setCampaignEnabled({ enabled, actor: 'admin', reason });
       const campaign = await attachBannerToCampaign(status);
+      broadcastRealtimeEvent({ type: 'promo_update', action: 'toggle' });
       return response.json({ ok: true, campaign });
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Modification impossible.' });
@@ -4147,6 +4416,7 @@ function createServer(options = {}) {
       }).catch(() => {});
 
       const effective = computeChristmasEffectiveState(publishedRecord, nowMs);
+      broadcastRealtimeEvent({ type: 'christmas_update', publishedVersion: nextPublishedVersion, action: 'publish' });
       return response.json({
         ok: true,
         draft: publishedRecord,
@@ -4222,6 +4492,7 @@ function createServer(options = {}) {
       }).catch(() => {});
 
       const effective = computeChristmasEffectiveState(restored, nowMs);
+      broadcastRealtimeEvent({ type: 'christmas_update', publishedVersion: nextPublishedVersion, action: 'restore' });
       return response.json({
         ok: true,
         draft: restored,
@@ -4302,6 +4573,7 @@ function createServer(options = {}) {
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
+      broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
       return response.json(result);
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Confirmation impossible.' });
@@ -4322,6 +4594,7 @@ function createServer(options = {}) {
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
       }
+      broadcastRealtimeEvent({ type: 'promo_update', action: 'released' });
       return response.json({ ok: true, ...result });
     } catch (error) {
       return response.status(400).json({ ok: false, error: error?.message || 'Libération impossible.' });
@@ -4493,6 +4766,7 @@ function createServer(options = {}) {
   app.post('/api/concours/participate', rateLimit('concours-participate', { windowMs: 60_000, max: 20 }), async (request, response) => {
     try {
       const result = await accountContestService.submitConcoursParticipation(request.body || {});
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'participate' });
       return response.status(201).json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
@@ -4523,6 +4797,7 @@ function createServer(options = {}) {
     if (!(await requireAdmin(request, response))) return;
     try {
       const payload = await accountContestService.updateAdminAccountConfig(request.body || {});
+      broadcastRealtimeEvent({ type: 'account_update', action: 'config' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement configuration compte impossible.' });
@@ -4533,6 +4808,7 @@ function createServer(options = {}) {
     if (!(await requireAdmin(request, response))) return;
     try {
       const payload = await accountContestService.updateAdminReferralConfig(request.body || {});
+      broadcastRealtimeEvent({ type: 'account_update', action: 'referrals_config' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement parrainage impossible.' });
@@ -4554,6 +4830,7 @@ function createServer(options = {}) {
     if (!claims) return;
     try {
       const payload = await accountContestService.updateAdminConcoursConfig(request.body || {}, claims.sub || 'admin');
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'config' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement concours impossible.' });
@@ -4566,6 +4843,7 @@ function createServer(options = {}) {
     try {
       const lots = Array.isArray(request.body) ? request.body : request.body?.lots;
       const payload = await accountContestService.updateAdminConcoursLots(lots, claims.sub || 'admin');
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'lots' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement lots impossible.' });
@@ -4578,6 +4856,7 @@ function createServer(options = {}) {
     try {
       const quiz = Array.isArray(request.body) ? request.body : request.body?.quiz;
       const payload = await accountContestService.updateAdminConcoursQuiz(quiz, claims.sub || 'admin');
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'quiz' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Enregistrement quiz impossible.' });
@@ -4589,6 +4868,7 @@ function createServer(options = {}) {
     if (!claims) return;
     try {
       const payload = await accountContestService.setOrDrawAdminConcoursWinners(request.body || {}, claims.sub || 'admin');
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'winners' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Gestion des gagnants impossible.' });
@@ -4600,6 +4880,7 @@ function createServer(options = {}) {
     if (!claims) return;
     try {
       const payload = await accountContestService.deleteAdminConcoursParticipant(request.params.id, claims.sub || 'admin');
+      broadcastRealtimeEvent({ type: 'concours_update', action: 'participant_delete' });
       return response.json(payload);
     } catch (error) {
       return response.status(error?.status || 400).json({ ok: false, error: error?.message || 'Suppression participant impossible.' });
@@ -4730,6 +5011,7 @@ function createServer(options = {}) {
         if (!nonFallbackableSupaErr && fbAdminDb && supaAdmin && !syncRes.persistence?.firebase?.attempted && syncRes.persistence?.supabase?.error && isSupabaseFallbackableError({ message: syncRes.persistence.supabase.error })) {
           const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
           await fbAdminDb.ref(`storedData/products/${key}`).set(normalizedProduct);
+          broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
           return response.json({
             ok: true,
             product: normalizedProduct,
@@ -4790,6 +5072,7 @@ function createServer(options = {}) {
         }
       }
 
+      broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
       return response.json({
         ok: true,
         product: normalizedProduct,
@@ -4871,6 +5154,7 @@ function createServer(options = {}) {
         });
       }
 
+      broadcastRealtimeEvent({ type: 'products_update', id, action: 'delete' });
       return response.json({
         ok: true,
         id,
@@ -4934,6 +5218,7 @@ function createServer(options = {}) {
         });
       }
 
+      broadcastRealtimeEvent({ type: 'products_update', id, action: 'stock' });
       return response.json({
         ok: true,
         id,
@@ -4960,24 +5245,29 @@ function createServer(options = {}) {
       const client = getSupa();
       const fbAdminDb = getFbDb();
 
-      const buildFallbackStoreMap = async () => {
+      const readFirebaseStoreMap = async () => {
         const out = {};
-        if (fbAdminDb) {
-          try {
-            const snap = await fbAdminDb.ref('storedData').once('value');
-            const fbAll = snap.val();
-            if (fbAll && typeof fbAll === 'object' && !Array.isArray(fbAll)) {
-              for (const [k, val] of Object.entries(fbAll)) {
-                if (!k || k === 'products') continue;
-                if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
-                  out[k] = val ?? emptyStoreValue(k);
-                }
+        if (!fbAdminDb) return out;
+        try {
+          const snap = await fbAdminDb.ref('storedData').once('value');
+          const fbAll = snap.val();
+          if (fbAll && typeof fbAll === 'object' && !Array.isArray(fbAll)) {
+            for (const [k, val] of Object.entries(fbAll)) {
+              if (!k || k === 'products') continue;
+              if (val === null || val === undefined) continue;
+              if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
+                out[k] = val;
               }
             }
-          } catch (fbErr) {
-            console.warn('[Store] Lecture globale Firebase fallback ignorée:', fbErr?.message || fbErr);
           }
+        } catch (fbErr) {
+          console.warn('[Store] Lecture globale Firebase ignorée:', fbErr?.message || fbErr);
         }
+        return out;
+      };
+
+      const readMemoryStoreMap = () => {
+        const out = {};
         for (const [k, row] of memoryStore.entries()) {
           if (!k) continue;
           if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
@@ -4988,23 +5278,29 @@ function createServer(options = {}) {
       };
 
       if (!client) {
-        const normalized = await buildFallbackStoreMap();
+        const [firebaseMap, memoryMap] = await Promise.all([
+          readFirebaseStoreMap(),
+          Promise.resolve(readMemoryStoreMap())
+        ]);
         return response.json({
           ok: true,
           mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
-          data: normalized
+          data: { ...memoryMap, ...firebaseMap }
         });
       }
 
       try {
-        const { data, error } = await client.from(SUPABASE_TABLE).select('key,value,updated_at');
+        const [{ data, error }, firebaseMap] = await Promise.all([
+          client.from(SUPABASE_TABLE).select('key,value,updated_at'),
+          readFirebaseStoreMap()
+        ]);
 
         if (error) {
           throw error;
         }
 
         const rows = Array.isArray(data) ? data : [];
-        const fallbackMap = await buildFallbackStoreMap();
+        const memoryMap = readMemoryStoreMap();
         const supabaseMap = Object.fromEntries(
           rows
             .filter(row => row && row.key && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
@@ -5013,8 +5309,8 @@ function createServer(options = {}) {
 
         return response.json({
           ok: true,
-          mode: 'supabase',
-          data: { ...fallbackMap, ...supabaseMap }
+          mode: fbAdminDb ? 'firebase-primary' : 'supabase',
+          data: { ...memoryMap, ...supabaseMap, ...firebaseMap }
         });
       } catch (supaError) {
         if (Boolean(options.supabaseClient) && !isSupabaseFallbackableError(supaError)) {
@@ -5025,12 +5321,15 @@ function createServer(options = {}) {
         }
         const safeErr = formatSupabaseError(supaError);
         console.warn('[Supabase] Lecture globale dégradée -> fallback Firebase/local:', safeErr);
-        const normalized = await buildFallbackStoreMap();
+        const [firebaseMap, memoryMap] = await Promise.all([
+          readFirebaseStoreMap(),
+          Promise.resolve(readMemoryStoreMap())
+        ]);
         return response.json({
           ok: true,
           mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
           warning: safeErr,
-          data: normalized
+          data: { ...memoryMap, ...firebaseMap }
         });
       }
     } catch (error) {
@@ -6157,6 +6456,10 @@ async function main() {
       startPushEventListener(
         db
       );
+      startFirebaseRealtimeBridge(
+        db,
+        app
+      );
     } catch (error) {
       console.warn(
         '[Firebase] Worker historique non démarré:',
@@ -6201,6 +6504,10 @@ async function main() {
 
       startPushEventListener(
         db
+      );
+      startFirebaseRealtimeBridge(
+        db,
+        app
       );
     } catch (error) {
       console.warn(

@@ -358,9 +358,9 @@ body{font-family:var(--font-body);background:var(--noir);color:var(--light);over
 
 /* HERO */
 #hero{margin-top:104px;min-height:86vh;display:flex;align-items:center;position:relative;overflow:hidden;background:linear-gradient(135deg,var(--noir) 0%,var(--dark-2) 50%,var(--dark-3) 100%)}
-.hero-bg{position:absolute;inset:0;z-index:2;background:radial-gradient(ellipse 80% 60% at 70% 50%,rgba(201,168,76,.08) 0%,transparent 60%),radial-gradient(ellipse 40% 40% at 20% 80%,rgba(201,168,76,.04) 0%,transparent 50%)}
-.hero-grid{position:absolute;inset:0;z-index:2;background-image:linear-gradient(rgba(201,168,76,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(201,168,76,.04) 1px,transparent 1px);background-size:60px 60px}
-.hero-content{position:relative;z-index:3;padding:34px 16px 56px;max-width:720px;width:100%}
+.hero-bg{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(ellipse 80% 60% at 70% 50%,rgba(201,168,76,.08) 0%,transparent 60%),radial-gradient(ellipse 40% 40% at 20% 80%,rgba(201,168,76,.04) 0%,transparent 50%)}
+.hero-grid{position:absolute;inset:0;z-index:2;pointer-events:none;background-image:linear-gradient(rgba(201,168,76,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(201,168,76,.04) 1px,transparent 1px);background-size:60px 60px}
+.hero-content{position:relative;z-index:4;padding:34px 16px 56px;max-width:720px;width:100%}
 /* HERO PROMO CARD & CIRCULAR REMAINING-SLOTS COUNTER */
 .hero-promo-card{position:relative;width:100%;max-width:620px;margin-bottom:28px;padding:20px 22px 18px;border-radius:6px;background:linear-gradient(135deg,rgba(12,11,9,.96) 0%,rgba(23,19,12,.94) 55%,rgba(11,10,8,.98) 100%);border:1px solid rgba(201,168,76,.36);box-shadow:0 18px 44px rgba(0,0,0,.55),inset 0 1px 0 rgba(232,201,122,.16);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px 20px;overflow:hidden;contain:layout style paint;transition:border-color .25s ease,box-shadow .25s ease}
 .hero-promo-card::before{content:'';position:absolute;top:0;left:24px;right:24px;height:1px;background:linear-gradient(90deg,transparent,rgba(232,201,122,.85),transparent);pointer-events:none}
@@ -1136,7 +1136,11 @@ body.promo-active #hero{margin-top:144px}
 .gift-fields.show{display:block}
 
 /* ── HERO VIDEO ────────────────────────────────────────────────── */
-#hero-video-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.18;z-index:1;pointer-events:none}
+#hero-video-fallback{position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(ellipse 85% 75% at 68% 44%,rgba(201,168,76,.14) 0%,rgba(20,16,10,.6) 45%,transparent 75%),linear-gradient(135deg,#070707 0%,#14110B 55%,#0B0B0B 100%)}
+#hero-video-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;opacity:0;z-index:1;pointer-events:none;transition:opacity .45s ease}
+#hero-video-overlay{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;transition:opacity .4s ease;background:linear-gradient(90deg,rgba(8,8,8,.88) 0%,rgba(8,8,8,.56) 48%,rgba(8,8,8,.28) 100%),linear-gradient(180deg,rgba(8,8,8,.42) 0%,transparent 28%,rgba(8,8,8,.84) 100%)}
+#hero.is-video-active #hero-video-overlay{opacity:1}
+body #hero.is-video-active #xmas-hero-backdrop .xmas-hero-bg-img{opacity:0!important}
 
 /* ── ADMIN FEATURES NAV GROUP ──────────────────────────────────── */
 .admin-nav-group{padding:8px 18px 4px;font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:rgba(201,168,76,.4);font-weight:600}
@@ -2294,10 +2298,10 @@ input:checked + .toggle-slider:before{transform:translateX(20px);background:var(
 
 /* ── VIDEO HERO FIX ──────────────────────────────────────────── */
 #hero-video-bg{
-  position:absolute!important;top:0;left:0;right:0;bottom:0;
+  position:absolute;inset:0;
   width:100%;height:100%;
-  object-fit:cover;z-index:1;pointer-events:none;
-  transition:opacity .5s ease;min-height:100%;
+  object-fit:cover;object-position:center;z-index:1;pointer-events:none;
+  transition:opacity .45s ease;min-height:100%;
 }
 #hero{position:relative;overflow:hidden}
 
@@ -2573,7 +2577,7 @@ body.emil-xmas-active.xmas-el-heroBanner #hero .hero-content.hero-xmas-layout{
 }
 .hero-primary-col{min-width:0;max-width:680px}
 .xmas-hero-edition-card{
-  position:relative;z-index:3;
+  position:relative;z-index:4;
   background:linear-gradient(155deg,rgba(15,13,10,.95) 0%,rgba(24,20,13,.93) 65%,rgba(12,11,9,.97) 100%);
   border:1px solid rgba(201,168,76,.42);
   border-radius:6px;padding:18px;
@@ -4239,8 +4243,8 @@ footer.xmas-footer-active{border-top-color:rgba(201,168,76,.32)}
             <!-- Opacity -->
             <div style="margin-top:14px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
               <div>
-                <label class="admin-label">Opacité (0.05 – 0.40)</label>
-                <input class="admin-input" id="hero-video-opacity" type="number" min="0.05" max="0.4" step="0.05" placeholder="0.18" style="width:100px">
+                <label class="admin-label">Opacité (0.05 – 0.85)</label>
+                <input class="admin-input" id="hero-video-opacity" type="number" min="0.05" max="0.85" step="0.05" placeholder="0.45" style="width:100px">
               </div>
               <button class="admin-btn" onclick="saveHeroVideo()">💾 Appliquer</button>
               <button class="admin-btn admin-btn-danger" onclick="clearHeroVideo()">🗑 Supprimer vidéo</button>
@@ -5024,7 +5028,9 @@ Action: Immediate restocking required.</textarea></div>
   <!-- HOME -->
   <div class="page active" id="page-home">
     <section id="hero">
-      <video id="hero-video-bg" autoplay muted loop playsinline preload="none" style="display:none"></video>
+      <div id="hero-video-fallback" class="hero-video-fallback" aria-hidden="true"></div>
+      <video id="hero-video-bg" muted loop playsinline preload="none" aria-hidden="true" style="display:none"></video>
+      <div id="hero-video-overlay" class="hero-video-overlay" aria-hidden="true"></div>
       <div id="xmas-hero-backdrop" class="xmas-hero-backdrop" style="display:none" aria-hidden="true">
         <img id="xmas-hero-bg-img" class="xmas-hero-bg-img" src="/assets/christmas/hero-noel.jpg" alt="" loading="eager" decoding="async">
         <div class="xmas-hero-vignette"></div>
@@ -5103,7 +5109,12 @@ Action: Immediate restocking required.</textarea></div>
             function readLang() {
               try {
                 if (typeof lang !== 'undefined' && (lang === 'fr' || lang === 'en')) return lang;
-                var stored = JSON.parse(localStorage.getItem('lemil_lang') || '"fr"');
+                var raw = localStorage.getItem('lemil_lang');
+                if (!raw) return 'fr';
+                var cleaned = String(raw).trim();
+                if (cleaned === 'en' || cleaned === '"en"') return 'en';
+                if (cleaned === 'fr' || cleaned === '"fr"' || cleaned === 'fn') return 'fr';
+                var stored = JSON.parse(cleaned);
                 return stored === 'en' ? 'en' : 'fr';
               } catch (_) {
                 return 'fr';
@@ -6349,8 +6360,32 @@ function isSharedKey(k) {
 
 const PREFIX = 'lemil_';
 
+function normalizeStoredLang(rawValue) {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return 'fr';
+  const str = String(rawValue).trim();
+  if (str === 'en' || str === '"en"') return 'en';
+  if (str === 'fr' || str === '"fr"') return 'fr';
+  try {
+    const parsed = JSON.parse(str);
+    return parsed === 'en' ? 'en' : 'fr';
+  } catch (_) {
+    return 'fr';
+  }
+}
+
 function cacheGet(k, def) {
-  try { const v = localStorage.getItem(PREFIX + k); return v ? JSON.parse(v) : def; } catch(e) { return def; }
+  try {
+    const v = localStorage.getItem(PREFIX + k);
+    if (k === 'lang') {
+      if (!v) return def || 'fr';
+      const norm = normalizeStoredLang(v);
+      if (v !== JSON.stringify(norm)) {
+        try { localStorage.setItem(PREFIX + 'lang', JSON.stringify(norm)); } catch (_) {}
+      }
+      return norm;
+    }
+    return v ? JSON.parse(v) : def;
+  } catch(e) { return def; }
 }
 
 // Le cache navigateur ne doit jamais contenir d'image Base64. Les images sont
@@ -6525,18 +6560,57 @@ function initFirebase() {
     }
     
     // Les données générales restent fragmentées sous storedData/.
-    SHARED_KEYS.forEach(key => {
-      firebaseDb.ref('storedData/' + key).on('value', (snapshot) => {
-        const val = snapshot.val();
-        if (val !== null) handleKeyUpdate(key, val);
+    if (!firebaseDb.__emilSharedListeners) {
+      firebaseDb.__emilSharedListeners = true;
+      SHARED_KEYS.forEach(key => {
+        if (key === 'products') return;
+        firebaseDb.ref('storedData/' + key).on('value', (snapshot) => {
+          const val = snapshot.val();
+          if (val !== null) handleKeyUpdate(key, val, 'firebase');
+        });
       });
-    });
 
-    // Synchronisation temps réel dédiée à la bannière promotionnelle bilingue.
-    firebaseDb.ref('storedData/promoBanner').on('value', (snapshot) => {
-      const val = snapshot.val();
-      if (val !== null) handleKeyUpdate('promoBanner', val);
-    });
+      firebaseDb.ref('storedData/christmasThemePublished').on('value', (snapshot) => {
+        const val = snapshot.val();
+        if (val !== null) handleKeyUpdate('christmasThemePublished', val, 'firebase');
+      });
+
+      // Synchronisation temps réel dédiée à la bannière promotionnelle bilingue.
+      firebaseDb.ref('storedData/promoBanner').on('value', (snapshot) => {
+        const val = snapshot.val();
+        if (val !== null) handleKeyUpdate('promoBanner', val, 'firebase');
+      });
+    }
+
+    if (!firebaseDb.__emilRootProductsListener) {
+      firebaseDb.__emilRootProductsListener = true;
+      let skipInitialProductsSnap = true;
+      firebaseDb.ref('storedData/products').on('value', (snapshot) => {
+        if (skipInitialProductsSnap) {
+          skipInitialProductsSnap = false;
+          return;
+        }
+        const val = snapshot.val();
+        if (!val) return;
+        const rawList = Object.values(val).filter(p => p && typeof p === 'object' && p.id);
+        const sbExisting = Array.isArray(products) ? products.filter(p => p && p.source === 'supabase') : [];
+        let nextList = typeof window.mergeHybridProducts === 'function'
+          ? window.mergeHybridProducts(rawList, sbExisting)
+          : rawList;
+        const muts = window.__emilLocalProductMutations;
+        if (muts instanceof Map && muts.size) {
+          const nowTs = Date.now();
+          const mapById = new Map(nextList.map(p => [String(p.id), p]));
+          for (const [id, entry] of muts.entries()) {
+            if (entry && entry.product && (nowTs - entry.savedAt) < 15000) {
+              mapById.set(id, { ...mapById.get(id), ...entry.product });
+            }
+          }
+          nextList = [...mapById.values()];
+        }
+        handleKeyUpdate('products', nextList, 'firebase');
+      });
+    }
 
     // Les avis sont lus exclusivement sous storedData/reviews.
     if (!firebaseDb.__emilRootReviewsListener) {
@@ -6584,7 +6658,7 @@ function shouldApplyTimestampedUpdate(currentVal, incomingVal) {
   return true;
 }
 
-// Global update handler for split streams
+// Global update handler for split streams (selective UI refresh, no redundant image reloads)
 function handleKeyUpdate(key, value, source = 'firebase') {
   if (key === 'christmasThemePublished') {
     if (value && typeof value === 'object' && typeof window.applyChristmasTheme === 'function' && !window.__emilChristmasState?.isPreviewMode) {
@@ -6618,10 +6692,37 @@ function handleKeyUpdate(key, value, source = 'firebase') {
     cacheSet(key, value);
   }
   
-  // Update global variables
-  if (key === 'categories') categories = typeof hydrateCategoryDefaults === 'function' ? hydrateCategoryDefaults(value) : value;
-  else if (key === 'products') products = value;
-  else if (key === 'settings') settings = value;
+  // Update global variables + selectively refresh only affected DOM regions
+  if (key === 'categories') {
+    categories = typeof hydrateCategoryDefaults === 'function' ? hydrateCategoryDefaults(value) : value;
+    if (typeof sanitizeData === 'function') sanitizeData();
+    if (typeof renderNavCats === 'function') renderNavCats();
+    if (typeof renderFooter === 'function') renderFooter();
+    if (currentPage === 'home' && typeof renderHomePage === 'function') renderHomePage();
+    else if (currentPage === 'shop' && typeof renderShopPage === 'function') renderShopPage();
+    if (adminLoggedIn && typeof renderAdminCats === 'function') renderAdminCats();
+  }
+  else if (key === 'products') {
+    products = Array.isArray(value) ? value : Object.values(value || {}).filter(p => p && typeof p === 'object' && p.id);
+    if (typeof sanitizeData === 'function') sanitizeData();
+    if (typeof window.emilWriteIdbProducts === 'function' && products.length) {
+      window.emilWriteIdbProducts(products).catch(() => {});
+    }
+    if (currentPage === 'home' && typeof renderHomePage === 'function') renderHomePage();
+    else if (currentPage === 'shop' && typeof filterProducts === 'function') filterProducts();
+    if (adminLoggedIn && typeof renderAdminProducts === 'function') renderAdminProducts();
+    if (adminLoggedIn && typeof renderAdminDashboard === 'function') renderAdminDashboard();
+  }
+  else if (key === 'settings') {
+    settings = value;
+    if (typeof applyTR === 'function') applyTR();
+    if (typeof renderFooter === 'function') renderFooter();
+    if (currentPage === 'about' && typeof renderAboutPage === 'function') renderAboutPage();
+    if (currentPage === 'contact' && typeof renderContactPage === 'function') renderContactPage();
+  }
+  else if (key === 'colors') {
+    if (typeof applySavedColors === 'function') applySavedColors();
+  }
   else if (key === 'quartiers' && Array.isArray(value)) {
     if (typeof DEFAULT_QUARTIERS !== 'undefined' && Array.isArray(DEFAULT_QUARTIERS)) {
       DEFAULT_QUARTIERS.splice(0, DEFAULT_QUARTIERS.length, ...value);
@@ -6638,20 +6739,41 @@ function handleKeyUpdate(key, value, source = 'firebase') {
       window.reviews = reviews;
       window.pendingReviews = pendingReviews;
     }
+    if (typeof renderHomeReviews === 'function') renderHomeReviews();
+    if (typeof renderReviewsPage === 'function' && currentPage === 'reviews') renderReviewsPage();
+    if (adminLoggedIn && typeof renderAdminReviews === 'function') renderAdminReviews();
   }
-  else if (key === 'orders') orders = value;
+  else if (key === 'orders') {
+    orders = value;
+    if (adminLoggedIn && typeof renderAdminOrders === 'function') renderAdminOrders();
+    if (adminLoggedIn && typeof renderAdminDashboard === 'function') renderAdminDashboard();
+  }
   else if (key === 'deliveryFees') {
     deliveryFees = value;
     if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    if (typeof updateDeliveryFee === 'function') updateDeliveryFee();
   }
   else if (key === 'deliveryRules') {
     deliveryRules = value;
     if (typeof renderDeliveryPage === 'function' && currentPage === 'delivery') renderDeliveryPage();
+    if (typeof updateDeliveryFee === 'function') updateDeliveryFee();
   }
-  else if (key === 'pillars') pillars = value;
-  else if (key === 'whyItems') whyItems = value;
-  else if (key === 'lookProducts') lookProducts = value;
-  else if (key === 'aboutTagline') aboutTagline = value;
+  else if (key === 'pillars') {
+    pillars = value;
+    if (currentPage === 'about' && typeof renderAboutPage === 'function') renderAboutPage();
+  }
+  else if (key === 'whyItems') {
+    whyItems = value;
+    if (currentPage === 'about' && typeof renderAboutPage === 'function') renderAboutPage();
+  }
+  else if (key === 'lookProducts') {
+    lookProducts = value;
+    if (currentPage === 'home' && typeof renderLookDuMoment === 'function') renderLookDuMoment();
+  }
+  else if (key === 'aboutTagline') {
+    aboutTagline = value;
+    if (currentPage === 'about' && typeof renderAboutPage === 'function') renderAboutPage();
+  }
   else if (key === 'promos') { promos = value; if (typeof applyPromos === 'function') applyPromos(); }
   else if (key === 'promoCodes') promoCodes = Array.isArray(value) ? value : Object.values(value || {}).filter(Boolean);
   else if (key === 'quizQuestions') quizQuestions = typeof migrateQuizData === 'function' ? migrateQuizData(Array.isArray(value) ? value : []) : value;
@@ -6664,7 +6786,10 @@ function handleKeyUpdate(key, value, source = 'firebase') {
   else if (key === 'statusLabels') statusLabels = value;
   else if (key === 'faqItems') faqItems = value;
   else if (key === 'giftSettings') { giftSettings = value; if (typeof applyGiftOption === 'function') applyGiftOption(); }
-  else if (key === 'pendingReviews') pendingReviews = reviewRows(value);
+  else if (key === 'pendingReviews') {
+    pendingReviews = reviewRows(value);
+    if (adminLoggedIn && typeof renderAdminReviews === 'function') renderAdminReviews();
+  }
   else if (key === 'emilConvs') emilConvs = value;
   else if (key === 'emilConfig') { emilConfig = value; if (typeof emilApplyFab === 'function') emilApplyFab(); }
   else if (key === 'videoLibrary') videoLibrary = value;
@@ -6678,26 +6803,11 @@ function handleKeyUpdate(key, value, source = 'firebase') {
       if (adminLoggedIn && typeof renderLookbookAdmin === 'function') renderLookbookAdmin();
     }
   }
-  if (key === 'ft_') {
+  else if (key === 'ft_') {
     if (typeof applyAllFeatures === 'function') applyAllFeatures();
+    if (typeof renderNavCats === 'function') renderNavCats();
   }
-  if (key === 'reviews') {
-    if (typeof renderHomeReviews === 'function') renderHomeReviews();
-    if (typeof renderReviewsPage === 'function' && currentPage === 'reviews') renderReviewsPage();
-    if (adminLoggedIn && typeof renderAdminReviews === 'function') renderAdminReviews();
-  }
-  if (key === 'pendingReviews' && adminLoggedIn && typeof renderAdminReviews === 'function') {
-    renderAdminReviews();
-  }
-  if (typeof applySavedColors === 'function') applySavedColors();
-  
-  // Re-render UI
-  if (typeof renderAll === 'function') {
-    if (currentPage === 'home' || !adminLoggedIn || (key === 'products' && Array.isArray(value) && value.length > 0)) {
-      renderAll();
-    }
-  }
-  
+
   setSyncStatus('ok');
 }
 
@@ -6764,18 +6874,40 @@ async function syncPush() {
 
 let isFirstRenderDone = false;
 
+window.__emilFetchBackendStoreShared = async function fetchBackendStoreShared(force = false) {
+  const now = Date.now();
+  if (!force && window.__emilBackendStoreInflight) {
+    return window.__emilBackendStoreInflight;
+  }
+  if (!force && window.__emilBackendStoreCache && (now - (window.__emilBackendStoreCacheAt || 0)) < 2500) {
+    return window.__emilBackendStoreCache;
+  }
+  const headers = { Accept: 'application/json' };
+  if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
+  const req = fetch(emilApiUrl('/api/store'), { headers, cache: 'no-store' })
+    .then(async (res) => {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json && json.ok && json.data && typeof json.data === 'object') {
+        window.__emilBackendStoreCache = json.data;
+        window.__emilBackendStoreCacheAt = Date.now();
+        return json.data;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => { window.__emilBackendStoreInflight = null; });
+  window.__emilBackendStoreInflight = req;
+  return req;
+};
+
 async function syncPull(silent) {
   if (!silent) setSyncStatus('syncing');
   try {
-    // 1. Lecture backend unifié (/api/store) en priorité, puis lecture seule Firebase fallback
+    // 1. Lecture backend unifié (/api/store) partagée sans doublon, puis Firebase temps réel
     let pulledFromBackend = false;
     try {
-      const headers = { Accept: 'application/json' };
-      if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
-      const storeRes = await fetch(emilApiUrl('/api/store'), { headers, cache: 'no-store' });
-      const storeJson = await storeRes.json().catch(() => null);
-      if (storeRes.ok && storeJson && storeJson.ok && storeJson.data && typeof storeJson.data === 'object') {
-        const val = storeJson.data;
+      const val = await window.__emilFetchBackendStoreShared(!silent);
+      if (val && typeof val === 'object') {
         SHARED_KEYS.forEach(key => {
           if (val[key] !== undefined && key !== 'ft_') {
             handleKeyUpdate(key, val[key], 'backend');
@@ -6795,8 +6927,27 @@ async function syncPull(silent) {
       ]);
       const valProd = snapProd.val();
       const valCats = snapCats.val();
-      if (valProd && (!Array.isArray(products) || !products.length)) {
-        products = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
+      if (valProd) {
+        const fbRaw = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
+        const sbExisting = Array.isArray(products) ? products.filter(p => p && p.source === 'supabase') : [];
+        let merged = typeof window.mergeHybridProducts === 'function'
+          ? window.mergeHybridProducts(fbRaw, sbExisting)
+          : fbRaw;
+        const muts = window.__emilLocalProductMutations;
+        if (muts instanceof Map && muts.size) {
+          const nowTs = Date.now();
+          const mapById = new Map(merged.map(p => [String(p.id), p]));
+          for (const [id, entry] of muts.entries()) {
+            if (entry && entry.product && (nowTs - entry.savedAt) < 15000) {
+              mapById.set(id, { ...mapById.get(id), ...entry.product });
+            }
+          }
+          merged = [...mapById.values()];
+        }
+        if (merged.length) {
+          products = merged;
+          if (typeof saveLocal === 'function') saveLocal();
+        }
       }
       if (valCats) {
         categories = typeof hydrateCategoryDefaults === 'function'
@@ -6804,8 +6955,10 @@ async function syncPull(silent) {
           : Object.values(valCats).filter(c => c !== null && typeof c === 'object' && c.id);
       }
       if (products.length > 0 || categories.length > 0) {
-        if (typeof renderAll === "function") renderAll();
-        if (typeof filterProducts === "function" && currentPage === 'shop') filterProducts();
+        if (typeof sanitizeData === 'function') sanitizeData();
+        if (typeof renderNavCats === 'function') renderNavCats();
+        if (currentPage === 'home' && typeof renderHomePage === 'function') renderHomePage();
+        else if (currentPage === 'shop' && typeof filterProducts === 'function') filterProducts();
       }
       if (!pulledFromBackend) {
         setTimeout(async () => {
@@ -6855,7 +7008,150 @@ function setSyncStatus(state) {
   }
 }
 
-function startAutoSync() { initFirebase(); }
+function startAutoSync() {
+  initFirebase();
+  initRealtimeEvents();
+}
+
+function initRealtimeEvents() {
+  if (typeof window === 'undefined' || window.__emilRealtimeEventsStarted) return;
+  window.__emilRealtimeEventsStarted = true;
+
+  const PUBLIC_STORE_KEYS = new Set([
+    'settings','colors','ft_','categories','deliveryFees','deliveryRules','quartiers',
+    'promos','promoCodes','promoBanner','lookbook','lookProducts','pillars','whyItems',
+    'aboutTagline','showcasePhotos','countdowns','faqItems','giftSettings',
+    'stockNotifConfig','emilConfig','christmasThemePublished'
+  ]);
+
+  let pendingStoreKeys = new Set();
+  let storeFlushTimer = null;
+
+  const flushStoreKeys = async () => {
+    storeFlushTimer = null;
+    const keys = [...pendingStoreKeys];
+    pendingStoreKeys.clear();
+    for (const key of keys) {
+      if (!PUBLIC_STORE_KEYS.has(key)) continue;
+      try {
+        const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        });
+        const payload = await res.json().catch(() => null);
+        if (res.ok && payload && payload.ok && payload.value !== undefined && payload.value !== null) {
+          handleKeyUpdate(key, payload.value, 'sse');
+        }
+      } catch (_) {}
+    }
+  };
+
+  const handleRealtimePayload = (evt) => {
+    if (!evt || typeof evt !== 'object') return;
+    const type = String(evt.type || '');
+    if (type === 'christmas_update') {
+      if (typeof window.loadChristmasPublicTheme === 'function') {
+        window.loadChristmasPublicTheme({ rerenderCatalog: true }).catch(() => {});
+      }
+      return;
+    }
+    if (type === 'promo_update') {
+      if (typeof refreshFreeDeliveryPromo === 'function') refreshFreeDeliveryPromo();
+      return;
+    }
+    if (type === 'reviews_update') {
+      fetch(emilApiUrl('/api/reviews'), { headers: { Accept: 'application/json' }, cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (data && Array.isArray(data.reviews)) {
+            if (typeof window.reconcileReviews === 'function') window.reconcileReviews('backend', data.reviews);
+            else handleKeyUpdate('reviews', data.reviews, 'sse');
+          }
+        }).catch(() => {});
+      return;
+    }
+    if (type === 'products_update') {
+      if (typeof window.loadCombinedCatalogue === 'function') {
+        window.loadCombinedCatalogue().catch(() => {});
+      }
+      return;
+    }
+    if (type === 'store_update' && evt.key) {
+      const k = String(evt.key);
+      if (!PUBLIC_STORE_KEYS.has(k)) return;
+      pendingStoreKeys.add(k);
+      if (!storeFlushTimer) {
+        storeFlushTimer = setTimeout(flushStoreKeys, 80);
+      }
+    }
+  };
+
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      const bc = window.__emilRealtimeChannel || (window.__emilRealtimeChannel = new BroadcastChannel('emil_realtime_sync'));
+      bc.addEventListener('message', (event) => handleRealtimePayload(event?.data));
+    } catch (_) {}
+  }
+
+  if (typeof EventSource === 'function') {
+    let sseHasOpenedOnce = false;
+    let sseNeedsCatchup = false;
+    let reconnectTimer = null;
+
+    const catchUpAll = async () => {
+      try {
+        if (typeof window.__emilFetchBackendStoreShared === 'function') {
+          const val = await window.__emilFetchBackendStoreShared(true);
+          if (val && typeof val === 'object') {
+            PUBLIC_STORE_KEYS.forEach((k) => {
+              if (val[k] !== undefined && val[k] !== null) handleKeyUpdate(k, val[k], 'sse');
+            });
+          }
+        }
+        if (typeof window.loadCombinedCatalogue === 'function') window.loadCombinedCatalogue().catch(() => {});
+        if (typeof refreshFreeDeliveryPromo === 'function') refreshFreeDeliveryPromo();
+        if (typeof window.loadChristmasPublicTheme === 'function') window.loadChristmasPublicTheme({ rerenderCatalog: true }).catch(() => {});
+        handleRealtimePayload({ type: 'reviews_update' });
+      } catch (_) {}
+    };
+
+    const connectSse = () => {
+      reconnectTimer = null;
+      try {
+        if (window.__emilSseSource) {
+          try { window.__emilSseSource.close(); } catch (_) {}
+        }
+        const es = new EventSource(emilApiUrl('/api/realtime/events'));
+        window.__emilSseSource = es;
+        const onSseEvent = (e) => {
+          try { handleRealtimePayload(JSON.parse(e.data || '{}')); } catch (_) {}
+        };
+        es.onopen = () => {
+          if (sseHasOpenedOnce && sseNeedsCatchup) {
+            sseNeedsCatchup = false;
+            catchUpAll();
+          }
+          sseHasOpenedOnce = true;
+        };
+        es.addEventListener('update', onSseEvent);
+        es.onmessage = onSseEvent;
+        ['store_update','products_update','reviews_update','promo_update','christmas_update'].forEach(evType => {
+          es.addEventListener(evType, onSseEvent);
+        });
+        es.onerror = () => {
+          sseNeedsCatchup = true;
+          if (es.readyState === EventSource.CLOSED && !reconnectTimer) {
+            reconnectTimer = setTimeout(connectSse, 4000);
+          }
+        };
+      } catch (_) {}
+    };
+    connectSse();
+    window.addEventListener('online', () => {
+      if (sseHasOpenedOnce) catchUpAll();
+    });
+  }
+}
 
 window.emilAdminSyncApi = async function(path, opts = {}) {
   if (!window.__emilAdminToken) {
@@ -7093,6 +7389,14 @@ const DB = {
   get(k, d) { 
     try { 
       const v = localStorage.getItem('lemil_' + k); 
+      if (k === 'lang') {
+        if (!v) return d || 'fr';
+        const norm = normalizeStoredLang(v);
+        if (v !== JSON.stringify(norm)) {
+          try { localStorage.setItem('lemil_lang', JSON.stringify(norm)); } catch (_) {}
+        }
+        return norm;
+      }
       return v ? JSON.parse(v) : d; 
     } catch(e) { 
       console.warn('[DB] Get failed for ' + k, e);
@@ -7681,7 +7985,7 @@ function renderProductCard(p, cardIndex = 99) {
   const idxNum = Number(cardIndex);
   const isPriority = Number.isFinite(idxNum) && idxNum >= 0 && idxNum < 4;
   return `
-    <div class="product-card" onclick="openProduct('${esc(p.id)}')">
+    <div class="product-card" data-product-id="${esc(p.id)}" data-product-img="${esc(firstImg)}" onclick="openProduct('${esc(p.id)}')">
       ${p.type==='bundle'?`<div class="product-badge bundle">${t('bundle_badge')}</div>`:isNew?`<div class="product-badge">${t('new_badge')}</div>`:''}
       ${typeof window.renderChristmasProductBadge === 'function' ? window.renderChristmasProductBadge(p, cardIndex) : ''}
       <div class="product-img">
@@ -7698,6 +8002,74 @@ function renderProductCard(p, cardIndex = 99) {
         </div>
       </div>
     </div>`;
+}
+
+function patchProductCardInPlace(cardEl, p, cardIndex = 99) {
+  const cat = getCat(p.catId);
+  const isNew = products.slice(0,3).find(pp=>pp.id===p.id);
+  const setTxt = (selector, value) => {
+    const el = cardEl.querySelector(selector);
+    if (el && el.textContent !== value) el.textContent = value;
+  };
+  setTxt('.product-cat', cat ? catName(cat) : '');
+  setTxt('.product-name', prodName(p));
+  setTxt('.product-desc', prodDesc(p));
+  setTxt('.product-price', fmt(p.price || 0));
+
+  const existingBadge = cardEl.querySelector(':scope > .product-badge');
+  if (p.type === 'bundle') {
+    const label = t('bundle_badge');
+    if (existingBadge) {
+      existingBadge.className = 'product-badge bundle';
+      if (existingBadge.textContent !== label) existingBadge.textContent = label;
+    } else {
+      const b = document.createElement('div');
+      b.className = 'product-badge bundle';
+      b.textContent = label;
+      cardEl.insertBefore(b, cardEl.firstChild);
+    }
+  } else if (isNew) {
+    const label = t('new_badge');
+    if (existingBadge) {
+      existingBadge.className = 'product-badge';
+      if (existingBadge.textContent !== label) existingBadge.textContent = label;
+    } else {
+      const b = document.createElement('div');
+      b.className = 'product-badge';
+      b.textContent = label;
+      cardEl.insertBefore(b, cardEl.firstChild);
+    }
+  } else if (existingBadge) {
+    existingBadge.remove();
+  }
+
+  const existingXmas = cardEl.querySelector(':scope > .xmas-product-badge');
+  const nextXmasHtml = typeof window.renderChristmasProductBadge === 'function'
+    ? String(window.renderChristmasProductBadge(p, cardIndex) || '').trim()
+    : '';
+  if (!nextXmasHtml && existingXmas) {
+    existingXmas.remove();
+  } else if (nextXmasHtml && !existingXmas) {
+    const imgWrap = cardEl.querySelector(':scope > .product-img');
+    if (imgWrap) imgWrap.insertAdjacentHTML('beforebegin', nextXmasHtml);
+  }
+}
+
+function patchOrRenderProductGrid(gridEl, list, indexOffset = 0, opts = {}) {
+  if (!gridEl) return false;
+  const items = Array.isArray(list) ? list : [];
+  const cards = Array.from(gridEl.children).filter(el => el.classList && el.classList.contains('product-card'));
+  const canPatch = cards.length === items.length && cards.length > 0 && items.every((p, idx) => {
+    if (!p || !p.id) return false;
+    const expectedImg = getProductDisplayImage(p) || PRODUCT_IMAGE_FALLBACK;
+    return cards[idx].dataset.productId === String(p.id) && cards[idx].dataset.productImg === expectedImg;
+  });
+  if (canPatch) {
+    items.forEach((p, idx) => patchProductCardInPlace(cards[idx], p, indexOffset + idx));
+    return true;
+  }
+  gridEl.innerHTML = items.map((p, i) => renderProductCard(p, indexOffset + i)).join('') + (opts.appendHtml || '');
+  return false;
 }
 
 
@@ -7718,8 +8090,8 @@ function renderHomePage() {
       <div class="cat-count">${getValidProducts().filter(p=>p.catId===c.id).length} ${t('results')}</div>
     </div>`).join('');
 
-  document.getElementById('featured-grid').innerHTML = products.slice(0,4).map((p,i)=>renderProductCard(p,i)).join('');
-  document.getElementById('new-grid').innerHTML = [...products].reverse().slice(0,4).map((p,i)=>renderProductCard(p,4+i)).join('');
+  patchOrRenderProductGrid(document.getElementById('featured-grid'), products.slice(0,4), 0);
+  patchOrRenderProductGrid(document.getElementById('new-grid'), [...products].reverse().slice(0,4), 4);
 
   renderHomeReviews();
   renderLookDuMoment();
@@ -7818,10 +8190,18 @@ function filterProducts() {
     if (observer) observer.disconnect();
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:56px;color:var(--muted)"><div style="font-size:36px;margin-bottom:10px">🔍</div><div style="font-family:var(--font-display);font-size:18px">${lang==='fr'?'Aucun produit trouvé':'No products found'}</div></div>`;
   } else {
-    shopPage = 1;
-    const initialItems = ps.slice(0, ITEMS_PER_PAGE);
-    grid.innerHTML = initialItems.map((p,i)=>renderProductCard(p,i)).join('') + '<div id="scroll-sentinel" style="height:10px;grid-column:1/-1"></div>';
-    initInfiniteScroll(ps);
+    const existingCards = Array.from(grid.children).filter(el => el.classList && el.classList.contains('product-card'));
+    const shownCount = Math.max(ITEMS_PER_PAGE, existingCards.length);
+    const targetSlice = ps.slice(0, shownCount);
+    const patched = patchOrRenderProductGrid(grid, targetSlice, 0, {
+      appendHtml: '<div id="scroll-sentinel" style="height:10px;grid-column:1/-1"></div>'
+    });
+    if (!patched) {
+      shopPage = 1;
+      const initialItems = ps.slice(0, ITEMS_PER_PAGE);
+      grid.innerHTML = initialItems.map((p,i)=>renderProductCard(p,i)).join('') + '<div id="scroll-sentinel" style="height:10px;grid-column:1/-1"></div>';
+      initInfiniteScroll(ps);
+    }
   }
 
   document.getElementById('results-count').textContent = ps.length + ' ' + t('results');
@@ -9534,6 +9914,7 @@ async function saveProduct() {
   try { saveLocal(); } catch (_) {}
 
   window.__lastSavedProductId = productToSave.id;
+  if (typeof window.__emilPostRealtimeBroadcast === 'function') window.__emilPostRealtimeBroadcast('products_update', 'products');
   if (typeof window.emilPublishNewProduct === 'function') window.emilPublishNewProduct(productToSave);
   editingProductId = null;
   document.getElementById('edit-banner').style.display = 'none';
@@ -9606,6 +9987,7 @@ async function deleteProduct(id) {
     window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
     products = (products || []).filter(p => String(p.id) !== String(id));
     try { saveLocal(); } catch (_) {}
+    if (typeof window.__emilPostRealtimeBroadcast === 'function') window.__emilPostRealtimeBroadcast('products_update', 'products');
     if (typeof window.loadCombinedCatalogue === 'function') {
       await window.loadCombinedCatalogue();
       sanitizeData();
@@ -10587,6 +10969,14 @@ function loadAdminColors() {
   document.getElementById('banner-title-en').value = settings.bannerTitleEN||'';
 }
 
+window.__emilPostRealtimeBroadcast = function(type, key) {
+  if (typeof BroadcastChannel !== 'function') return;
+  try {
+    const ch = window.__emilRealtimeChannel || (window.__emilRealtimeChannel = new BroadcastChannel('emil_realtime_sync'));
+    ch.postMessage({ type, key, ts: Date.now() });
+  } catch (_) {}
+};
+
 async function persistAdminStoreKey(key, value) {
   if (!window.__emilAdminToken) {
     throw new Error('Session administrateur requise pour enregistrer.');
@@ -10605,6 +10995,7 @@ async function persistAdminStoreKey(key, value) {
     throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
   }
   cacheSet(key, value);
+  window.__emilPostRealtimeBroadcast('store_update', key);
   return true;
 }
 
@@ -10706,6 +11097,7 @@ function loadAdminSettings() {
 }
 
 async function saveSettings() {
+  const prevSettings = settings && typeof settings === 'object' ? { ...settings } : {};
   settings.storeFR = document.getElementById('store-name-fr').value;
   settings.storeEN = document.getElementById('store-name-en').value;
   settings.sloganFR = document.getElementById('slogan-fr').value;
@@ -10713,11 +11105,13 @@ async function saveSettings() {
   settings.address = document.getElementById('store-address').value;
   settings.email = document.getElementById('store-email').value;
   settings.updatedAt = new Date().toISOString();
-  renderAll();
   try {
     await persistAdminStoreKey('settings', settings);
+    if (typeof applyTR === 'function') applyTR();
+    if (typeof renderFooter === 'function') renderFooter();
     showToast('Paramètres enregistrés et synchronisés !', '✅');
   } catch (err) {
+    settings = prevSettings;
     showToast(err?.message || 'Erreur enregistrement paramètres', '❌');
   }
 }
@@ -13585,41 +13979,10 @@ function renderFaqAdmin() {
 // ════════════════════════════════════════════════════════════════
 // 9. HERO VIDEO
 // ════════════════════════════════════════════════════════════════
-function applyHeroVideo() {
-  const video = document.getElementById('hero-video-bg');
-  const enabled = FT.bool('ft-video-enabled', false);
-  const url = FT.get('hero-video-url')||'';
-  const opacity = FT.get('hero-video-opacity')||0.18;
-  if (!video) return;
-  if (enabled && url) {
-    video.preload = 'none';
-    video.style.opacity = opacity;
-    video.style.display = 'block';
-    // Do not make the MP4 part of the first-paint critical path.
-    // It starts only after the initial UI has been painted.
-    const startVideo=()=>{
-      try{
-        if(video.getAttribute('data-src')!==url){
-          video.setAttribute('data-src',url);
-          video.src=url;
-          video.load();
-        }
-        video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;
-        video.play().catch(()=>{});
-      }catch(e){}
-    };
-    if(typeof requestIdleCallback==='function')requestIdleCallback(startVideo,{timeout:1500});
-    else setTimeout(startVideo,700);
-  } else {
-    video.style.display = 'none';
-    video.removeAttribute('src');
-    video.removeAttribute('data-src');
-  }
-}
-
 async function saveHeroVideo() {
   const urlVal = document.getElementById('hero-video-url')?.value?.trim() || '';
-  const opVal  = parseFloat(document.getElementById('hero-video-opacity')?.value) || 0.18;
+  const rawOp = parseFloat(document.getElementById('hero-video-opacity')?.value);
+  const opVal = Number.isFinite(rawOp) ? Math.min(0.85, Math.max(0.05, rawOp)) : 0.45;
   const prevUrl = DB.get('ft_hero-video-url', null);
   const prevOp  = DB.get('ft_hero-video-opacity', null);
   cacheSet('ft_hero-video-url', urlVal);
@@ -13645,7 +14008,8 @@ function loadHeroAdmin() {
   const urlEl = document.getElementById('hero-video-url');
   if (urlEl) urlEl.value = FT.get('hero-video-url')||'';
   const opEl = document.getElementById('hero-video-opacity');
-  if (opEl) opEl.value = FT.get('hero-video-opacity')||0.18;
+  const curOp = parseFloat(FT.get('hero-video-opacity'));
+  if (opEl) opEl.value = Number.isFinite(curOp) ? Math.min(0.85, Math.max(0.05, curOp)) : 0.45;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -14657,8 +15021,8 @@ renderHomePage = function() {
   }
 
   const activeProds = getValidProducts().filter(p => p.active !== false);
-  document.getElementById('featured-grid').innerHTML = activeProds.slice(0,4).map((p,i)=>renderProductCard(p,i)).join('');
-  document.getElementById('new-grid').innerHTML = [...activeProds].reverse().slice(0,4).map((p,i)=>renderProductCard(p,4+i)).join('');
+  patchOrRenderProductGrid(document.getElementById('featured-grid'), activeProds.slice(0,4), 0);
+  patchOrRenderProductGrid(document.getElementById('new-grid'), [...activeProds].reverse().slice(0,4), 4);
   renderHomeReviews();
   renderLookDuMoment();
   if (typeof renderLookbook === 'function') renderLookbook();
@@ -16521,51 +16885,86 @@ const el_privacy_modal_overlay = document.getElementById('privacy-modal-overlay'
 });
 
 // ── HERO VIDEO FIX ────────────────────────────────────────────
-// Completely rewritten to handle both URL and base64 data URLs
+// Canonical single implementation with luxury scrim overlay, reduced-motion fallback & error handling
 function applyHeroVideo() {
+  const hero    = document.getElementById('hero');
   const video   = document.getElementById('hero-video-bg');
+  const overlay = document.getElementById('hero-video-overlay');
   const enabled = FT.bool('ft-video-enabled', false);
-  const url     = FT.get('hero-video-url') || '';
-  const opacity = parseFloat(FT.get('hero-video-opacity')) || 0.18;
+  const url     = String(FT.get('hero-video-url') || '').trim();
+  const rawOp   = parseFloat(FT.get('hero-video-opacity'));
+  const opacity = Number.isFinite(rawOp) ? Math.min(0.85, Math.max(0.05, rawOp)) : 0.45;
+  const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
 
   if (!video) return;
 
-  // Make sure hero has relative positioning (required for absolute child)
-  const hero = document.getElementById('hero');
   if (hero) {
     hero.style.position = 'relative';
     hero.style.overflow = 'hidden';
   }
 
-  if (enabled && url) {
-    // Force reload if URL changed
-    if (video.getAttribute('data-src') !== url) {
-      video.setAttribute('data-src', url);
-      video.src = url;
-      video.load();
-    }
-    video.style.cssText = `
-      display:block;
-      position:absolute;
-      top:0;left:0;right:0;bottom:0;
-      width:100%;height:100%;
-      object-fit:cover;
-      z-index:1;
-      opacity:${opacity};
-      pointer-events:none;
-    `;
-    video.muted  = true;
-    video.loop   = true;
-    video.autoplay = true;
-    video.playsInline = true;
-    video.onloadeddata = () => video.play().catch(()=>{});
-    video.oncanplay    = () => video.play().catch(()=>{});
-    // Also try immediate play
-    setTimeout(() => video.play().catch(()=>{}), 300);
-  } else {
+  const deactivateVideo = () => {
+    if (hero) hero.classList.remove('is-video-active');
+    if (overlay) overlay.style.opacity = '0';
+    video.style.opacity = '0';
     video.style.display = 'none';
-    if (video.src) { video.pause(); video.removeAttribute('src'); video.load(); }
+    try { video.pause(); } catch (_) {}
+    video.removeAttribute('src');
+    video.removeAttribute('data-src');
+    video.onloadeddata = null;
+    video.oncanplay = null;
+    video.onerror = null;
+    try { video.load(); } catch (_) {}
+  };
+
+  if (!enabled || !url) {
+    deactivateVideo();
+    return;
   }
+
+  if (hero) hero.classList.add('is-video-active');
+  if (overlay) overlay.style.opacity = '1';
+
+  video.style.display = 'block';
+  video.style.objectFit = 'cover';
+  video.style.objectPosition = 'center';
+  video.style.width = '100%';
+  video.style.height = '100%';
+  video.style.zIndex = '1';
+  video.style.pointerEvents = 'none';
+  video.style.opacity = String(opacity);
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.autoplay = !reducedMotion;
+  video.preload = reducedMotion ? 'metadata' : 'auto';
+
+  video.onerror = () => {
+    deactivateVideo();
+  };
+
+  if (video.getAttribute('data-src') !== url) {
+    video.setAttribute('data-src', url);
+    video.src = url;
+    try { video.load(); } catch (_) {}
+  }
+
+  if (reducedMotion) {
+    try { video.pause(); } catch (_) {}
+    return;
+  }
+
+  const tryPlay = () => {
+    try {
+      const playRes = video.play();
+      if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
+    } catch (_) {}
+  };
+  video.onloadeddata = tryPlay;
+  video.oncanplay = tryPlay;
+  tryPlay();
 }
 
 // ── COUNTDOWN FIX ─────────────────────────────────────────────
@@ -16915,30 +17314,7 @@ function getProductImageUrls(productList) {
   ]).filter(url => typeof url === 'string' && url.trim()))];
 }
 
-function preloadProductImages(productList) {
-  const cache = window.__LUXE_IMAGE_PRELOADS__ || (window.__LUXE_IMAGE_PRELOADS__ = new Map());
-  const urls = getProductImageUrls(productList);
-  return Promise.all(urls.map(src => {
-    if (cache.has(src)) return cache.get(src);
-    const promise = new Promise(resolve => {
-      const img = new Image();
-      img.decoding = 'sync';
-      try { img.fetchPriority = 'high'; } catch (e) {}
-      let settled = false;
-      const finish = ok => {
-        if (settled) return;
-        settled = true;
-        resolve({ src, ok });
-      };
-      img.onload = () => finish(true);
-      img.onerror = () => finish(false);
-      img.src = src;
-      if (img.complete) Promise.resolve().then(() => finish(img.naturalWidth > 0));
-    });
-    cache.set(src, promise);
-    return promise;
-  }));
-}
+
 
 function renderAll() {
   try {
@@ -17022,19 +17398,15 @@ function init() {
     try {
       const headers = { Accept: 'application/json' };
       if (window.__emilAdminToken) headers.Authorization = 'Bearer ' + window.__emilAdminToken;
-      const [storeRes, reviewsRes] = await Promise.allSettled([
-        fetch(emilApiUrl('/api/store'), { headers, cache: 'no-store' }),
+      const [storeData, reviewsRes] = await Promise.allSettled([
+        window.__emilFetchBackendStoreShared(false),
         fetch(emilApiUrl('/api/reviews'), { headers, cache: 'no-store' })
       ]);
-      if (storeRes.status === 'fulfilled' && storeRes.value.ok) {
-        const payload = await storeRes.value.json().catch(() => null);
-        const storeData = payload?.data && typeof payload.data === 'object' ? payload.data : null;
-        if (storeData) {
-          Object.entries(storeData).forEach(([key, val]) => {
-            if (!key || key === 'reviews' || val === undefined || val === null) return;
-            handleKeyUpdate(key, val, 'backend');
-          });
-        }
+      if (storeData.status === 'fulfilled' && storeData.value && typeof storeData.value === 'object') {
+        Object.entries(storeData.value).forEach(([key, val]) => {
+          if (!key || key === 'reviews' || val === undefined || val === null) return;
+          handleKeyUpdate(key, val, 'backend');
+        });
       }
       if (reviewsRes.status === 'fulfilled' && reviewsRes.value.ok) {
         const revPayload = await reviewsRes.value.json().catch(() => null);
@@ -17044,7 +17416,6 @@ function init() {
       }
       if (typeof applySavedColors === 'function') applySavedColors();
       if (typeof applyAllFeatures === 'function') applyAllFeatures();
-      if (typeof renderAll === 'function') renderAll();
     } catch (_) {}
   }
 
@@ -17071,7 +17442,8 @@ function init() {
     }));
   }
 
-  // 3. FIREBASE & BACKEND STORE EN ARRIÈRE-PLAN TOTAL
+  // 3. FIREBASE, SSE TEMPS RÉEL & BACKEND STORE EN ARRIÈRE-PLAN TOTAL
+  initRealtimeEvents();
   const backgroundSync = () => {
     syncPublicNodesFromBackendStore().catch(() => {});
     if (!SYNC_CONFIG.apiKey && typeof window !== 'undefined' && window.__EMIL_FIREBASE_API_KEY__) {

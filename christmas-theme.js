@@ -131,14 +131,17 @@
 
   function readCurrentLang() {
     try {
-      if (typeof window.lang === 'string' && (window.lang === 'fr' || window.lang === 'en')) {
-        return window.lang;
+      if (typeof window.lang === 'string') {
+        const wl = window.lang.trim().toLowerCase();
+        if (wl === 'en' || wl === 'fr') return wl;
       }
-      if (typeof lang === 'string' && (lang === 'fr' || lang === 'en')) {
-        return lang;
+      if (typeof lang === 'string') {
+        const ll = lang.trim().toLowerCase();
+        if (ll === 'en' || ll === 'fr') return ll;
       }
       const raw = localStorage.getItem('lemil_lang');
-      if (raw === 'en' || raw === '"en"') return 'en';
+      const cleaned = String(raw || '').trim().replace(/^"+|"+$/g, '').toLowerCase();
+      if (cleaned === 'en') return 'en';
     } catch (_) {}
     return 'fr';
   }
@@ -1478,6 +1481,18 @@
       if (fileInput) fileInput.value = '';
     }
   };
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel('emil_realtime_sync');
+      bc.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (msg && msg.type === 'christmas_update') {
+          loadChristmasPublicTheme().catch(() => {});
+        }
+      };
+    } catch (_) {}
+  }
 
   // Initial load right away on DOM ready
   if (document.readyState === 'loading') {

@@ -36,6 +36,16 @@
   function saveLocal() { try { localStorage.setItem('lemil_favorites', JSON.stringify(favorites)); } catch (e) {} }
   function toast(msg, icon = '✦') { if (typeof window.showToast === 'function') window.showToast(msg, icon); }
 
+  function readSafeLang() {
+    try {
+      const raw = localStorage.getItem('lemil_lang');
+      const cleaned = String(raw || '').trim().replace(/^"+|"+$/g, '').toLowerCase();
+      return cleaned === 'en' ? 'en' : 'fr';
+    } catch (_) {
+      return 'fr';
+    }
+  }
+
   async function ensureCustomerSession(extraFavs) {
     try {
       const checkRes = await fetch(emilApiUrl('/api/account/session'), {
@@ -53,7 +63,7 @@
     const user = getUser();
     if (!user || !user.name || !user.phone) return null;
     try {
-      const lang = (localStorage.getItem('lemil_lang') === 'en') ? 'en' : 'fr';
+      const lang = readSafeLang();
       const res = await fetch(emilApiUrl('/api/account/session'), {
         method: 'POST',
         credentials: 'include',
