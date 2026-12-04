@@ -101,7 +101,7 @@
     },
     badges: {
       christmas_selection: { fr: 'Sélection de Noël', en: 'Christmas Selection', icon: '✦' },
-      gift_idea: { fr: 'Idée cadeau', en: 'Gift Idea', icon: '🎁' },
+      gift_idea: { fr: 'Idée cadeau', en: 'Gift Idea', icon: '◈' },
       ideal_gift: { fr: 'Cadeau idéal', en: 'Ideal Gift', icon: '✧' },
       holiday_edition: { fr: 'Édition des fêtes', en: 'Holiday Edition', icon: '★' }
     },
@@ -445,7 +445,6 @@
         setTxt('xmas-hero-subtitle', loc.subtitle);
         setTxt('xmas-hero-badge', loc.badge);
         setTxt('xmas-hero-cta-primary', loc.ctaLabel || (l === 'en' ? 'Explore Gift Selection' : 'Découvrir les idées cadeaux'));
-        setTxt('xmas-hero-cta-secondary', loc.secondaryCtaLabel || (l === 'en' ? 'Holiday Contest' : 'Jeu Concours'));
         setTxt('xmas-hero-footnote', loc.footnote);
 
         const thumb = document.getElementById('xmas-hero-card-img');
@@ -595,7 +594,7 @@
     // Automatic tasteful default highlights when no manual override disables them
     if (product.type === 'bundle') {
       const def = badgesDict.gift_idea || DEFAULT_CLIENT_THEME.badges.gift_idea;
-      return { key: 'gift_idea', icon: def.icon || '🎁', text: l === 'en' ? def.en : def.fr };
+      return { key: 'gift_idea', icon: def.icon || '◈', text: l === 'en' ? def.en : def.fr };
     }
     const idx = Number(cardIndex);
     if (Number.isFinite(idx) && idx >= 0 && idx < 4) {

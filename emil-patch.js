@@ -168,7 +168,7 @@
       if (res.ok && data && data.ok) {
         localStorage.setItem('emil_ref_processed_' + refCode, '1');
         if (data.claimed && typeof window.showToast === 'function') {
-          window.showToast(`Bienvenue ! Vous avez reçu ${Number(data.pointsAwarded || 200)} points de bienvenue.`, '🎁');
+          window.showToast(`Bienvenue ! Vous avez reçu ${Number(data.pointsAwarded || 200)} points de bienvenue.`, '✦');
         }
         return;
       }
@@ -189,9 +189,9 @@
       if (!match) return; const productId = match[1];
       const imgContainer = card.querySelector('.product-img'); if (!imgContainer || imgContainer.querySelector('.emil-fav-heart')) return;
       const heart = document.createElement('button'); heart.className = 'emil-fav-heart'; const isFav = isFavorite(productId);
-      heart.innerHTML = isFav ? `<span style="color:#e74c3c">${SVG_HEART}</span>` : `<span style="color:var(--light)">${SVG_HEART_OUTLINE}</span>`;
-      heart.style.cssText = `position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;background:rgba(10,10,10,.75);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .25s ease;z-index:5;border:1px solid rgba(201,168,76,.3);padding:0;`;
-      heart.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); const nowFav = toggleFavorite(productId); heart.innerHTML = nowFav ? `<span style="color:#e74c3c">${SVG_HEART}</span>` : `<span style="color:var(--light)">${SVG_HEART_OUTLINE}</span>`; heart.style.transform = 'scale(1.2)'; setTimeout(() => heart.style.transform = '', 200); toast(nowFav ? 'Ajouté aux favoris' : 'Retiré des favoris', nowFav ? '❤️' : '🤍'); });
+      heart.innerHTML = isFav ? `<span style="color:var(--gold)">${SVG_HEART}</span>` : `<span style="color:var(--light)">${SVG_HEART_OUTLINE}</span>`;
+      heart.style.cssText = `position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:2px;background:rgba(10,10,10,.82);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .25s ease;z-index:5;border:1px solid rgba(201,168,76,.35);padding:0;`;
+      heart.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); const nowFav = toggleFavorite(productId); heart.innerHTML = nowFav ? `<span style="color:var(--gold)">${SVG_HEART}</span>` : `<span style="color:var(--light)">${SVG_HEART_OUTLINE}</span>`; heart.style.transform = 'scale(1.08)'; setTimeout(() => heart.style.transform = '', 180); toast(nowFav ? 'Ajouté aux favoris' : 'Retiré des favoris', nowFav ? '✦' : '—'); });
       imgContainer.style.position = 'relative'; imgContainer.appendChild(heart);
     });
   }
@@ -212,7 +212,13 @@
   }
 
   function observe() { let timeout = null; const observer = new MutationObserver(() => { clearTimeout(timeout); timeout = setTimeout(() => { injectHearts(); injectNavLinks(); }, 120); }); observer.observe(document.body, { childList: true, subtree: true }); }
-  function handleProductParam() { const productId = new URLSearchParams(window.location.search).get('product'); if (productId && typeof window.openProduct === 'function') { setTimeout(() => { try { window.openProduct(productId); } catch (e) {} }, 800); } }
+  function handleProductParam() {
+    if (window.__emilHistoryBooted) return;
+    const productId = new URLSearchParams(window.location.search).get('product');
+    if (productId && typeof window.openProduct === 'function' && !document.getElementById('product-modal')?.classList.contains('open')) {
+      setTimeout(() => { try { window.openProduct(productId); } catch (e) {} }, 800);
+    }
+  }
 
   async function init() {
     initFB(); await loadFavorites(); injectHearts(); injectNavLinks(); observe(); handleProductParam();
