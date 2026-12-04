@@ -4,6 +4,8 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer } from '../backend/server.js';
 import { reconcileFirebaseProducts, reconcileProductsAcrossDbs } from '../backend/reconciliation-service.js';
 import {
@@ -13,6 +15,15 @@ import {
   migrateSingleAsset,
   sha256Hex
 } from '../backend/media-migration.js';
+import {
+  OFFICIAL_NEW_SUPABASE_HOST,
+  OFFICIAL_NEW_SUPABASE_PROJECT_ID,
+  validateBackupSourceEnv,
+  validateMigrationTargetEnv
+} from '../scripts/supabase-env-guard.mjs';
+
+const execFileAsync = promisify(execFile);
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
 const VALID_PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -68,7 +79,7 @@ test('R1. Sparse Firebase product array deduplication & cross-DB non-destructive
       price: 27000,
       stock: 6,
       category_id: 'c4',
-      images: ['https://qlddwmimgmrqnsfqrftd.supabase.co/storage/v1/object/public/product-media/serum.webp']
+      images: ['https://sampleproj.supabase.co/storage/v1/object/public/product-media/serum.webp']
     }
   ];
 
@@ -106,7 +117,7 @@ test('R2. Admin /api/admin/reconcile/products & /api/admin/media/audit non-destr
   const promoStateFile = path.join(tmpDir, 'promo-state.json');
 
   const supabaseProducts = new Map([
-    ['p_sb_unique', { id: 'p_sb_unique', title_fr: 'Bougie Ambre', price: 24000, stock: 9, category_id: 'c1', images: ['https://qlddwmimgmrqnsfqrftd.supabase.co/storage/v1/object/public/product-media/bougie.webp'] }]
+    ['p_sb_unique', { id: 'p_sb_unique', title_fr: 'Bougie Ambre', price: 24000, stock: 9, category_id: 'c1', images: ['https://sampleproj.supabase.co/storage/v1/object/public/product-media/bougie.webp'] }]
   ]);
   const fbProducts = {
     '0': null,
@@ -359,4 +370,126 @@ test('R4. Media inventory extracts all collections (lookbook videos, banners, re
   assert.ok(inventory.some((a) => a.entityType === 'concoursState'));
   assert.ok(inventory.some((a) => a.entityType === 'ft_'));
 });
+
+test('R5. CLI scripts strictly reject legacy project URL/JWTs, require explicit SUPABASE_URL, and allow guarded dry-run only for tiaejuuheqxvgxydugmn', async () => {
+  const mkJwt = (payload) => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.sig`;
+  };
+  const newAnonJwt = mkJwt({ iss: 'supabase', ref: OFFICIAL_NEW_SUPABASE_PROJECT_ID, role: 'anon' });
+  const newServiceJwt = mkJwt({ iss: 'supabase', ref: OFFICIAL_NEW_SUPABASE_PROJECT_ID, role: 'service_role' });
+  const oldAnonJwt = mkJwt({ iss: 'supabase', ref: 'qlddwmimgmrqnsfqrftd', role: 'anon' });
+  const oldServiceJwt = mkJwt({ iss: 'supabase', ref: 'qlddwmimgmrqnsfqrftd', role: 'service_role' });
+
+  // Unit guard checks
+  assert.throws(() => validateMigrationTargetEnv({ env: {} }), /SUPABASE_URL est obligatoire/);
+  assert.throws(
+    () => validateMigrationTargetEnv({
+      env: { SUPABASE_URL: 'https://qlddwmimgmrqnsfqrftd.supabase.co', SUPABASE_ANON_KEY: oldAnonJwt }
+    }),
+    /hostname Supabase 'qlddwmimgmrqnsfqrftd\.supabase\.co' refusé/
+  );
+  assert.throws(
+    () => validateMigrationTargetEnv({
+      env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: oldAnonJwt }
+    }),
+    /appartient au projet Supabase 'qlddwmimgmrqnsfqrftd'/
+  );
+  assert.throws(
+    () => validateMigrationTargetEnv({
+      env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_SERVICE_ROLE_KEY: oldServiceJwt },
+      applyMode: true
+    }),
+    /appartient au projet Supabase 'qlddwmimgmrqnsfqrftd'/
+  );
+  assert.throws(
+    () => validateMigrationTargetEnv({
+      env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: newServiceJwt }
+    }),
+    /role='service_role'/
+  );
+  assert.throws(
+    () => validateMigrationTargetEnv({
+      env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: newAnonJwt },
+      applyMode: true
+    }),
+    /requiert explicitement SUPABASE_SERVICE_ROLE_KEY/
+  );
+
+  const okDry = validateMigrationTargetEnv({
+    env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: newAnonJwt },
+    applyMode: false
+  });
+  assert.equal(okDry.hostname, OFFICIAL_NEW_SUPABASE_HOST);
+  assert.equal(okDry.projectId, OFFICIAL_NEW_SUPABASE_PROJECT_ID);
+
+  // Backup script guard checks (explicit target allowed, no hardcoded default, JWT ref mismatch rejected)
+  assert.throws(() => validateBackupSourceEnv({ env: {} }), /SUPABASE_URL doit être fourni/);
+  assert.throws(
+    () => validateBackupSourceEnv({ env: { SUPABASE_URL: 'https://qlddwmimgmrqnsfqrftd.supabase.co' } }),
+    /SUPABASE_SERVICE_ROLE_KEY ou SUPABASE_ANON_KEY doit être fourni/
+  );
+  assert.throws(
+    () => validateBackupSourceEnv({ env: { SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: oldAnonJwt } }),
+    /appartient au projet Supabase 'qlddwmimgmrqnsfqrftd'/
+  );
+  const okOldBackup = validateBackupSourceEnv({
+    env: { SUPABASE_URL: 'https://qlddwmimgmrqnsfqrftd.supabase.co', SUPABASE_ANON_KEY: oldAnonJwt }
+  });
+  assert.equal(okOldBackup.hostname, 'qlddwmimgmrqnsfqrftd.supabase.co');
+
+  // Subprocess CLI rejection tests (no network writes performed)
+  const baseEnv = { PATH: process.env.PATH, HOME: process.env.HOME };
+  const cliCases = [
+    {
+      script: 'scripts/reconcile-products.mjs',
+      args: ['--dry-run'],
+      env: { ...baseEnv },
+      expectedErr: /SUPABASE_URL est obligatoire/
+    },
+    {
+      script: 'scripts/reconcile-products.mjs',
+      args: ['--dry-run'],
+      env: { ...baseEnv, SUPABASE_URL: 'https://qlddwmimgmrqnsfqrftd.supabase.co', SUPABASE_ANON_KEY: oldAnonJwt },
+      expectedErr: /qlddwmimgmrqnsfqrftd\.supabase\.co.*refusé/
+    },
+    {
+      script: 'scripts/reconcile-products.mjs',
+      args: ['--dry-run'],
+      env: { ...baseEnv, SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_ANON_KEY: oldAnonJwt },
+      expectedErr: /appartient au projet Supabase 'qlddwmimgmrqnsfqrftd'/
+    },
+    {
+      script: 'scripts/migrate-media.mjs',
+      args: ['--dry-run'],
+      env: { ...baseEnv, SUPABASE_URL: 'https://qlddwmimgmrqnsfqrftd.supabase.co', SUPABASE_ANON_KEY: oldAnonJwt },
+      expectedErr: /qlddwmimgmrqnsfqrftd\.supabase\.co.*refusé/
+    },
+    {
+      script: 'scripts/migrate-media.mjs',
+      args: ['--apply'],
+      env: { ...baseEnv, SUPABASE_URL: `https://${OFFICIAL_NEW_SUPABASE_HOST}`, SUPABASE_SERVICE_ROLE_KEY: oldServiceJwt },
+      expectedErr: /appartient au projet Supabase 'qlddwmimgmrqnsfqrftd'/
+    },
+    {
+      script: 'scripts/backup-production.mjs',
+      args: [],
+      env: { ...baseEnv },
+      expectedErr: /SUPABASE_URL doit être fourni/
+    }
+  ];
+
+  for (const c of cliCases) {
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [path.join(ROOT_DIR, c.script), ...c.args], { env: c.env }),
+      (err) => {
+        assert.notEqual(err.code, 0, `${c.script} must exit non-zero on invalid target`);
+        assert.match(String(err.stderr || err.message), c.expectedErr, `Unexpected stderr for ${c.script}`);
+        return true;
+      }
+    );
+  }
+});
+
 

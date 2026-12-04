@@ -59,6 +59,18 @@ export function createSyncService(options = {}) {
   const maxBackoffMs = Number(options.maxBackoffMs || MAX_BACKOFF_MS);
   const maxAttemptsDefault = Number(options.maxAttempts || DEFAULT_MAX_ATTEMPTS);
 
+  const getActiveSupabaseHost = typeof options.getActiveSupabaseHost === 'function'
+    ? options.getActiveSupabaseHost
+    : () => {
+        const raw = String(process.env.SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+        if (!raw) return null;
+        try {
+          return new URL(raw).hostname.toLowerCase();
+        } catch {
+          return null;
+        }
+      };
+
   const syncStateFile = options.syncStateFile === false
     ? null
     : (options.syncStateFile || path.resolve(process.cwd(), 'backend', 'data', 'sync-state.json'));
@@ -69,7 +81,8 @@ export function createSyncService(options = {}) {
     tombstones: new Map(),
     metadata: new Map(),
     processedOpIds: new Map(),
-    lastSuccessfulSyncAt: null
+    lastSuccessfulSyncAt: null,
+    lastSupabaseHost: null
   };
 
   // Load persisted local sync state if present (cache & dev/test durability)
@@ -83,6 +96,7 @@ export function createSyncService(options = {}) {
         for (const [k, v] of Object.entries(parsed.tombstones || {})) state.tombstones.set(k, v);
         for (const [k, v] of Object.entries(parsed.metadata || {})) state.metadata.set(k, v);
         if (parsed.lastSuccessfulSyncAt) state.lastSuccessfulSyncAt = parsed.lastSuccessfulSyncAt;
+        if (parsed.lastSupabaseHost) state.lastSupabaseHost = String(parsed.lastSupabaseHost).toLowerCase();
       }
     } catch (err) {
       if (err && err.code !== 'ENOENT') {
@@ -108,7 +122,8 @@ export function createSyncService(options = {}) {
         conflicts: Object.fromEntries(state.conflicts.entries()),
         tombstones: Object.fromEntries(state.tombstones.entries()),
         metadata: Object.fromEntries(state.metadata.entries()),
-        lastSuccessfulSyncAt: state.lastSuccessfulSyncAt
+        lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,
+        lastSupabaseHost: state.lastSupabaseHost || getActiveSupabaseHost() || null
       };
       const tmp = `${syncStateFile}.${process.pid}.${Date.now()}.tmp`;
       await fs.writeFile(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
@@ -537,6 +552,10 @@ export function createSyncService(options = {}) {
     }
 
     const outboxQueued = [];
+    const activeSupabaseHost = getActiveSupabaseHost();
+    if (activeSupabaseHost) {
+      state.lastSupabaseHost = activeSupabaseHost;
+    }
     const queueFailedTarget = async (targetSystem, errMsg) => {
       const retryAt = new Date(nowMs + computeBackoffMs(1, baseBackoffMs, maxBackoffMs)).toISOString();
       const op = {
@@ -558,7 +577,12 @@ export function createSyncService(options = {}) {
         createdAt: nowIso,
         updatedAt: nowIso,
         resolvedAt: null,
-        metadata: { actor }
+        metadata: {
+          actor,
+          ...((targetSystem === 'supabase' || targetSystem === 'both') && activeSupabaseHost
+            ? { supabaseHost: activeSupabaseHost }
+            : {})
+        }
       };
       const persistedOp = await persistOutboxItem(op);
       outboxQueued.push(persistedOp);
@@ -829,13 +853,21 @@ export function createSyncService(options = {}) {
     }
   }
 
-  async function processOutboxBatch({ forceRetryOpId = null, includeDeadLetter = false, limit = 25 } = {}) {
+  async function processOutboxBatch({ forceRetryOpId = null, includeDeadLetter = false, allowQuarantined = false, limit = 25 } = {}) {
     const nowMs = getNow();
     const results = [];
 
     if (forceRetryOpId) {
       const targetOp = state.outbox.get(forceRetryOpId);
       if (!targetOp) return { processed: 0, results: [], notFound: true };
+      if (targetOp.status === 'quarantined' && !allowQuarantined) {
+        return {
+          processed: 0,
+          results: [],
+          blockedQuarantined: true,
+          error: 'Opération en quarantaine : utilisez releaseQuarantinedOutbox avant de relancer.'
+        };
+      }
       const res = await processOutboxOperation({ ...targetOp, status: 'pending' });
       return { processed: 1, results: [res] };
     }
@@ -864,16 +896,30 @@ export function createSyncService(options = {}) {
   async function recoverPendingOutbox() {
     const supa = getSupa();
     const fbDb = getFbDb();
+    const activeSupabaseHost = getActiveSupabaseHost();
+    const previousSupabaseHost = state.lastSupabaseHost ? String(state.lastSupabaseHost).toLowerCase() : null;
+    const allowLegacyReplay = Boolean(
+      options.allowLegacyOutboxReplay || process.env.SYNC_ALLOW_LEGACY_OUTBOX_REPLAY === 'true'
+    );
+    const firebaseOutboxOps = new Set();
+    const rawRecoveredStatuses = new Map();
+
+    for (const [k, existingOp] of state.outbox.entries()) {
+      if (existingOp && existingOp.status) {
+        rawRecoveredStatuses.set(k, existingOp.status);
+      }
+    }
 
     if (supa) {
       try {
         const { data } = await supa
           .from('sync_outbox')
           .select('*')
-          .in('status', ['pending', 'processing', 'dead_letter']);
+          .in('status', ['pending', 'processing', 'dead_letter', 'quarantined']);
         if (Array.isArray(data)) {
           for (const row of data) {
             const existing = state.outbox.get(row.operation_id);
+            rawRecoveredStatuses.set(row.operation_id, row.status);
             const normalized = {
               operationId: row.operation_id,
               idempotencyKey: row.idempotency_key,
@@ -914,6 +960,8 @@ export function createSyncService(options = {}) {
         const fbOutbox = outboxSnap.val() || {};
         for (const item of Object.values(fbOutbox)) {
           if (!item || !item.operationId) continue;
+          firebaseOutboxOps.add(item.operationId);
+          rawRecoveredStatuses.set(item.operationId, item.status || 'pending');
           const existing = state.outbox.get(item.operationId);
           const candidate = {
             ...item,
@@ -939,13 +987,104 @@ export function createSyncService(options = {}) {
       }
     }
 
-    // Requeue any stuck in-flight operations after crash/restart
+    // Requeue any stuck in-flight operations, BUT quarantine legacy/cross-project Supabase ops instead of blindly replaying
+    const quarantinedItems = [];
+    const nowIso = new Date(getNow()).toISOString();
     for (const [k, op] of state.outbox.entries()) {
+      if (!op) continue;
+      const originalStatus = rawRecoveredStatuses.get(k) || op.status;
+      const isPendingOrProcessing = op.status === 'pending' || op.status === 'processing';
+      const targetsSupabase = op.targetSystem === 'supabase' || op.targetSystem === 'both';
+
+      if (isPendingOrProcessing && targetsSupabase && activeSupabaseHost && !allowLegacyReplay) {
+        const opHost = op.metadata?.supabaseHost ? String(op.metadata.supabaseHost).toLowerCase() : null;
+        let quarantineReason = null;
+        if (opHost && opHost !== activeSupabaseHost) {
+          quarantineReason = `TARGET_HOST_MISMATCH (${opHost} -> ${activeSupabaseHost})`;
+        } else if (!opHost && previousSupabaseHost && previousSupabaseHost !== activeSupabaseHost) {
+          quarantineReason = `SUPABASE_PROJECT_SWITCH (${previousSupabaseHost} -> ${activeSupabaseHost})`;
+        } else if (!opHost && firebaseOutboxOps.has(op.operationId)) {
+          quarantineReason = `LEGACY_FIREBASE_OUTBOX_UNTAGGED (cible active: ${activeSupabaseHost})`;
+        }
+
+        if (quarantineReason) {
+          const quarantinedOp = {
+            ...op,
+            status: 'quarantined',
+            updatedAt: nowIso,
+            metadata: {
+              ...(op.metadata || {}),
+              quarantined: true,
+              quarantinedAt: nowIso,
+              originalStatus,
+              quarantineReason,
+              expectedSupabaseHost: activeSupabaseHost,
+              sourceSupabaseHost: opHost || previousSupabaseHost || 'legacy_untagged'
+            }
+          };
+          state.outbox.set(k, quarantinedOp);
+          quarantinedItems.push(quarantinedOp);
+          continue;
+        }
+      }
+
       if (op.status === 'processing') {
-        state.outbox.set(k, { ...op, status: 'pending', updatedAt: new Date(getNow()).toISOString() });
+        state.outbox.set(k, { ...op, status: 'pending', updatedAt: nowIso });
       }
     }
+
+    for (const qItem of quarantinedItems) {
+      await persistOutboxItem(qItem).catch(() => {});
+    }
+    if (quarantinedItems.length > 0) {
+      console.warn(
+        `[Sync] ${quarantinedItems.length} opération(s) outbox placée(s) en quarantaine réversible (aucun rejeu aveugle vers ${activeSupabaseHost}).`
+      );
+    }
+    if (activeSupabaseHost) {
+      state.lastSupabaseHost = activeSupabaseHost;
+    }
     await saveLocalState().catch(() => {});
+    return { quarantinedCount: quarantinedItems.length, activeSupabaseHost };
+  }
+
+  async function releaseQuarantinedOutbox({ operationId = null, releaseAll = false, actor = 'admin' } = {}) {
+    if (!operationId && !releaseAll) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Spécifiez operationId ou releaseAll: true pour libérer la quarantaine de façon contrôlée.'
+      };
+    }
+    const activeSupabaseHost = getActiveSupabaseHost();
+    const nowIso = new Date(getNow()).toISOString();
+    const targets = [...state.outbox.values()].filter((op) => {
+      if (!op || op.status !== 'quarantined') return false;
+      if (operationId) return op.operationId === operationId;
+      return Boolean(releaseAll);
+    });
+    if (operationId && targets.length === 0) {
+      return { ok: false, status: 404, error: 'Opération en quarantaine introuvable.' };
+    }
+    const released = [];
+    for (const op of targets) {
+      const updated = {
+        ...op,
+        status: 'pending',
+        nextRetryAt: nowIso,
+        updatedAt: nowIso,
+        metadata: {
+          ...(op.metadata || {}),
+          quarantined: false,
+          releasedFromQuarantineAt: nowIso,
+          releasedBy: actor,
+          ...(activeSupabaseHost ? { supabaseHost: activeSupabaseHost } : {})
+        }
+      };
+      await persistOutboxItem(updated);
+      released.push(updated);
+    }
+    return { ok: true, releasedCount: released.length, items: released };
   }
 
   async function resolveConflict(conflictId, { strategy = 'keep_source', mergedPayload = null, actor = 'admin' } = {}) {
@@ -1017,6 +1156,7 @@ export function createSyncService(options = {}) {
         pending: outboxList.filter((o) => o.status === 'pending').length,
         processing: outboxList.filter((o) => o.status === 'processing').length,
         deadLetter: outboxList.filter((o) => o.status === 'dead_letter').length,
+        quarantined: outboxList.filter((o) => o.status === 'quarantined').length,
         completed: outboxList.filter((o) => o.status === 'completed').length
       },
       conflicts: {
@@ -1029,6 +1169,8 @@ export function createSyncService(options = {}) {
         active: tombstoneList.filter((t) => !t.restoredAt).length,
         pendingAck: tombstoneList.filter((t) => !t.restoredAt && (!t.supabaseAcked || !t.firebaseAcked)).length
       },
+      activeSupabaseHost: getActiveSupabaseHost(),
+      lastSupabaseHost: state.lastSupabaseHost || null,
       lastSuccessfulSyncAt: state.lastSuccessfulSyncAt
     };
   }
@@ -1084,6 +1226,7 @@ export function createSyncService(options = {}) {
     registerCollectionHandler,
     processOutboxBatch,
     recoverPendingOutbox,
+    releaseQuarantinedOutbox,
     startSyncWorker,
     stopSyncWorker,
     getStatusSummary,

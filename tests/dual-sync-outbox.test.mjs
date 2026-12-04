@@ -685,3 +685,138 @@ test('D4. Security & architecture regression check: zero direct browser DB/stora
     }
   });
 });
+
+test('D5. Outbox recovery quarantines legacy/cross-project Firebase pending/processing ops without blind replay and allows reversible release', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'emil-sync-quarantine-'));
+  try {
+    const mocks = createDualMockStores();
+    const replayedToSupa = [];
+
+    // Seed legacy ops in Firebase RTDB storedData/_syncOutbox before migrating to new Supabase host
+    mocks.fbRoot.storedData._syncOutbox = {
+      op_legacy_pending: {
+        operationId: 'op_legacy_pending',
+        idempotencyKey: 'legacy:1',
+        collectionName: 'products',
+        recordId: 'p_old_1',
+        operationType: 'upsert',
+        payload: { id: 'p_old_1', nameFR: 'Ancien Produit Pending' },
+        sourceSystem: 'admin-api',
+        targetSystem: 'supabase',
+        version: 1,
+        status: 'pending',
+        attemptCount: 1,
+        maxAttempts: 8,
+        createdAt: '2026-11-30T10:00:00.000Z',
+        updatedAt: '2026-11-30T10:00:00.000Z',
+        metadata: { actor: 'admin' }
+      },
+      op_old_host_processing: {
+        operationId: 'op_old_host_processing',
+        idempotencyKey: 'legacy:2',
+        collectionName: 'products',
+        recordId: 'p_old_2',
+        operationType: 'upsert',
+        payload: { id: 'p_old_2', nameFR: 'Ancien Produit Processing' },
+        sourceSystem: 'admin-api',
+        targetSystem: 'supabase',
+        version: 2,
+        status: 'processing',
+        attemptCount: 2,
+        maxAttempts: 8,
+        createdAt: '2026-11-30T11:00:00.000Z',
+        updatedAt: '2026-11-30T11:00:00.000Z',
+        metadata: { actor: 'admin', supabaseHost: 'qlddwmimgmrqnsfqrftd.supabase.co' }
+      }
+    };
+
+    const syncStateFile = path.join(tmpDir, 'sync-state.json');
+    const svc = createSyncService({
+      getSupabaseClient: () => mocks.supabaseClient,
+      getFirebaseAdminDb: () => mocks.firebaseAdminDb,
+      getActiveSupabaseHost: () => 'tiaejuuheqxvgxydugmn.supabase.co',
+      syncStateFile
+    });
+
+    svc.registerCollectionHandler('products', {
+      async upsertSupabase(recordId, payload) {
+        replayedToSupa.push({ recordId, payload });
+        await mocks.supabaseClient.from('products').upsert({ id: recordId, title_fr: payload.nameFR });
+      }
+    });
+
+    const recovery = await svc.recoverPendingOutbox();
+    assert.equal(recovery.quarantinedCount, 2);
+    assert.equal(recovery.activeSupabaseHost, 'tiaejuuheqxvgxydugmn.supabase.co');
+
+    const summary = svc.getStatusSummary();
+    assert.equal(summary.outbox.quarantined, 2);
+    assert.equal(summary.outbox.pending, 0);
+    assert.equal(summary.outbox.processing, 0);
+
+    // Ensure automatic batch replay NEVER executes quarantined items blindly
+    const batchRes = await svc.processOutboxBatch({ includeDeadLetter: true });
+    assert.equal(batchRes.processed, 0);
+    assert.equal(replayedToSupa.length, 0);
+
+    // Direct forceRetry without explicit release must also refuse
+    const blockedForce = await svc.processOutboxBatch({ forceRetryOpId: 'op_legacy_pending' });
+    assert.equal(blockedForce.processed, 0);
+    assert.equal(blockedForce.blockedQuarantined, true);
+
+    // Non-destructive verification: payloads preserved in Firebase & sync-state
+    const quarantinedList = svc.listOutbox({ status: 'quarantined' });
+    assert.equal(quarantinedList.length, 2);
+    const oldProc = quarantinedList.find((o) => o.operationId === 'op_old_host_processing');
+    assert.equal(oldProc.metadata.originalStatus, 'processing');
+    assert.equal(oldProc.metadata.sourceSupabaseHost, 'qlddwmimgmrqnsfqrftd.supabase.co');
+    assert.equal(oldProc.payload.nameFR, 'Ancien Produit Processing');
+
+    // Reversible release via API endpoint
+    await withEnv({
+      ADMIN_PASSWORD: 'QuarantinePassword!2026',
+      ADMIN_TOKEN_SECRET: 'quarantine-secret-2026',
+      SUPABASE_URL: 'https://tiaejuuheqxvgxydugmn.supabase.co'
+    }, async () => {
+      await withDualServer({
+        supabaseClient: mocks.supabaseClient,
+        firebaseAdminDb: mocks.firebaseAdminDb,
+        syncService: svc
+      }, async ({ baseUrl }) => {
+        const login = await reqJson(baseUrl, '/api/admin/login', {
+          method: 'POST',
+          body: { password: 'QuarantinePassword!2026' }
+        });
+        assert.equal(login.status, 200);
+        const auth = { Authorization: `Bearer ${login.data.token}` };
+
+        // Attempting single-op retry while still quarantined returns HTTP 409
+        const retryBlocked = await reqJson(baseUrl, '/api/admin/sync/retry/op_legacy_pending', {
+          method: 'POST',
+          headers: auth
+        });
+        assert.equal(retryBlocked.status, 409);
+
+        // Explicit release of one quarantined item transitions it back to pending and allows execution
+        const rel = await reqJson(baseUrl, '/api/admin/sync/quarantine/release', {
+          method: 'POST',
+          headers: auth,
+          body: { operationId: 'op_legacy_pending' }
+        });
+        assert.equal(rel.status, 200);
+        assert.equal(rel.data.releasedCount, 1);
+        assert.equal(rel.data.summary.outbox.quarantined, 1);
+        assert.equal(rel.data.summary.outbox.pending, 1);
+
+        const afterRelease = await svc.processOutboxBatch();
+        assert.equal(afterRelease.processed, 1);
+        assert.equal(afterRelease.results[0].status, 'completed');
+        assert.equal(mocks.supabaseClient.getProduct('p_old_1')?.title_fr, 'Ancien Produit Pending');
+        assert.equal(mocks.supabaseClient.getProduct('p_old_2'), null);
+      });
+    });
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+

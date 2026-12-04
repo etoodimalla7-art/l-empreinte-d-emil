@@ -40,15 +40,32 @@
 <!-- Supabase SDK (catalogue hybride, optionnel tant que non configure) -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script><script>
 
-// Configuration Supabase : renseigner ces valeurs sans modifier Firebase.
-const SUPABASE_URL = "https://qlddwmimgmrqnsfqrftd.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsZGR3bWltZ21ycW5zZnFyZnRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NjExNDEsImV4cCI6MjEwNTEzNzE0MX0.wpE5jA-ssMkenHoQDp_eFB3tKFiV8WIv3jqn_USQfZo";
+// Configuration Supabase chargée dynamiquement depuis /api/supabase-config.js (aucune clé codée en dur).
+let SUPABASE_URL = String(window.__EMIL_SUPABASE_URL__ || '').trim();
+let SUPABASE_ANON_KEY = String(window.__EMIL_SUPABASE_ANON_KEY__ || '').trim();
 let supabaseClient = null;
+window.__emilApplySupabaseConfig = function(nextUrl, nextAnonKey) {
+  const cleanUrl = String(nextUrl || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+  const cleanKey = String(nextAnonKey || '').trim();
+  if (cleanUrl && cleanKey && (cleanUrl !== SUPABASE_URL || cleanKey !== SUPABASE_ANON_KEY || !supabaseClient)) {
+    SUPABASE_URL = cleanUrl;
+    SUPABASE_ANON_KEY = cleanKey;
+    window.__EMIL_SUPABASE_URL__ = cleanUrl;
+    window.__EMIL_SUPABASE_ANON_KEY__ = cleanKey;
+    supabaseClient = null;
+    window.supabaseClient = null;
+  }
+  return initSupabaseClient();
+};
 function initSupabaseClient() {
   if (supabaseClient) return supabaseClient;
   try {
-    if (window.supabase && SUPABASE_URL && SUPABASE_ANON_KEY) {
-      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const activeUrl = String(window.__EMIL_SUPABASE_URL__ || SUPABASE_URL || '').trim();
+    const activeKey = String(window.__EMIL_SUPABASE_ANON_KEY__ || SUPABASE_ANON_KEY || '').trim();
+    if (activeUrl) SUPABASE_URL = activeUrl;
+    if (activeKey) SUPABASE_ANON_KEY = activeKey;
+    if (window.supabase && activeUrl && activeKey) {
+      supabaseClient = window.supabase.createClient(activeUrl, activeKey);
       window.supabaseClient = supabaseClient;
     }
   } catch (error) { console.warn('[Supabase] Initialisation indisponible :', error); }
@@ -94,6 +111,50 @@ window.__emilCheckoutNormalDelivery = null;
     document.head.appendChild(s);
   } catch (_) {}
 })();
+
+let __emilSupabaseConfigPromise = null;
+function ensureSupabaseConfigLoaded(timeoutMs = 1800) {
+  if (window.__EMIL_SUPABASE_URL__ && window.__EMIL_SUPABASE_ANON_KEY__) {
+    initSupabaseClient();
+    return Promise.resolve(true);
+  }
+  if (__emilSupabaseConfigPromise) return __emilSupabaseConfigPromise;
+  __emilSupabaseConfigPromise = new Promise((resolve) => {
+    if (typeof document === 'undefined') {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { initSupabaseClient(); } catch (_) {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      const s = document.createElement('script');
+      s.src = emilApiUrl('/api/supabase-config.js');
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.onload = function() {
+        clearTimeout(timer);
+        finish(Boolean(window.__EMIL_SUPABASE_URL__ && window.__EMIL_SUPABASE_ANON_KEY__));
+      };
+      s.onerror = function() {
+        clearTimeout(timer);
+        finish(false);
+      };
+      document.head.appendChild(s);
+    } catch (_) {
+      clearTimeout(timer);
+      finish(false);
+    }
+  });
+  return __emilSupabaseConfigPromise;
+}
+window.ensureSupabaseConfigLoaded = ensureSupabaseConfigLoaded;
+ensureSupabaseConfigLoaded();
 
 // Utilitaire global requis par les cartes d’avis et les rendus HTML.
 function esc(str) {
@@ -17934,16 +17995,21 @@ window.enableSmartPush=enableSmartPush;
     })();
 
     const supabaseRead = (async () => {
+      if (typeof window.ensureSupabaseConfigLoaded === 'function') {
+        await window.ensureSupabaseConfigLoaded().catch(() => false);
+      }
       const client = (typeof supabaseClient !== 'undefined' ? supabaseClient : null) || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
       if (client) {
         const result = await client.from('products').select('*');
         if (result.error) throw result.error;
         return normaliseHybridProducts(result.data, 'supabase');
       }
-      if (typeof SUPABASE_URL === 'string' && typeof SUPABASE_ANON_KEY === 'string' && SUPABASE_URL && SUPABASE_ANON_KEY) {
-        const sbUrl = String(SUPABASE_URL).replace(/\/+$/, '');
+      const dynUrl = String(window.__EMIL_SUPABASE_URL__ || (typeof SUPABASE_URL === 'string' ? SUPABASE_URL : '') || '').trim();
+      const dynKey = String(window.__EMIL_SUPABASE_ANON_KEY__ || (typeof SUPABASE_ANON_KEY === 'string' ? SUPABASE_ANON_KEY : '') || '').trim();
+      if (dynUrl && dynKey) {
+        const sbUrl = dynUrl.replace(/\/+$/, '');
         const res = await fetch(`${sbUrl}/rest/v1/products?select=*`, {
-          headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' },
+          headers: { apikey: dynKey, Authorization: `Bearer ${dynKey}`, Accept: 'application/json' },
           cache: 'no-store'
         });
         if (!res.ok) throw new Error('HTTP Supabase REST ' + res.status);
@@ -18111,19 +18177,28 @@ window.enableSmartPush=enableSmartPush;
   'use strict';
   const sb = () => window.supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
   window.loadSupabaseLookbook = async function () {
+    if (typeof window.ensureSupabaseConfigLoaded === 'function') {
+      await window.ensureSupabaseConfigLoaded().catch(() => false);
+    }
     if (!sb()) return [];
     const { data, error } = await sb().from('lookbook').select('*').order('created_at', { ascending:false });
     if (error) throw error;
     return (data || []).map(r => ({ id:r.id, titleFR:r.title_fr, titleEN:r.title_en, descFR:r.description_fr, descEN:r.description_en, videoUrl:r.video_url, videoType:r.video_type, mediaUrl:r.media_url, thumbnailUrl:r.thumbnail_url, storagePath:r.storage_path, active:r.active, date:r.created_at }));
   };
   window.loadSupabaseReviews = async function () {
+    if (typeof window.ensureSupabaseConfigLoaded === 'function') {
+      await window.ensureSupabaseConfigLoaded().catch(() => false);
+    }
     if (!sb()) return [];
     const { data, error } = await sb().from('reviews').select('*').order('created_at', { ascending:false });
     if (error) throw error;
     return (data || []).map(r => ({ id:r.id, productId:r.product_id, name:r.author_name, authorName:r.author_name, rating:r.rating, stars:r.rating, comment:r.comment, textFR:r.comment, imageUrl:r.image_url, photoUrl:r.photo_url, status:r.status, approved:r.status === 'approved', pending:r.status === 'pending', verified:r.verified, date:r.created_at }));
   };
-  window.addEventListener('load', () => setTimeout(() => {
-    if (window.loadSupabaseLookbook && window.supabaseClient) {
+  window.addEventListener('load', () => setTimeout(async () => {
+    if (typeof window.ensureSupabaseConfigLoaded === 'function') {
+      await window.ensureSupabaseConfigLoaded().catch(() => false);
+    }
+    if (window.loadSupabaseLookbook && sb()) {
       window.loadSupabaseLookbook().then(items => {
         if (typeof window.reconcileLookbook === 'function') {
           window.reconcileLookbook('supabase', items);
@@ -18133,7 +18208,7 @@ window.enableSmartPush=enableSmartPush;
         }
       }).catch(error => console.warn('[Lookbook] Lecture Supabase impossible :', error));
     }
-    if (window.loadSupabaseReviews && window.supabaseClient) {
+    if (window.loadSupabaseReviews && sb()) {
       window.loadSupabaseReviews().then(items => {
         if (typeof window.reconcileReviews === 'function') {
           window.reconcileReviews('supabase', items);
@@ -18364,8 +18439,12 @@ window.enableSmartPush=enableSmartPush;
       }
     } catch (e) { console.warn('[Reviews] chargement backend impossible:', e); }
     try {
-      if (window.supabaseClient) {
-        const result = await window.supabaseClient.from('reviews').select('*').order('created_at', {ascending:false});
+      if (typeof window.ensureSupabaseConfigLoaded === 'function') {
+        await window.ensureSupabaseConfigLoaded().catch(() => false);
+      }
+      const sbClient = window.supabaseClient || (typeof window.initSupabaseClient === 'function' ? window.initSupabaseClient() : null);
+      if (sbClient) {
+        const result = await sbClient.from('reviews').select('*').order('created_at', {ascending:false});
         if (!result.error) {
           const loaded = (result.data || []).map(row => normalise({...row, productId:row.product_id || 'general', productTitle:row.product_title, authorName:row.author_name, imageUrl:row.image_url, comment:row.comment || row.review, created_at:row.created_at}));
           if (typeof window.reconcileReviews === 'function') {

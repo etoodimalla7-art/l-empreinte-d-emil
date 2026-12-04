@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * L'EMPREINTE D'EMIL — Product Catalog Reconciliation CLI
- * Default: --dry-run (reads Firebase RTDB & Supabase REST read-only, outputs report)
- * Use --apply (requires SUPABASE_SERVICE_ROLE_KEY + Firebase Admin credentials) to upsert
- * reconciled canonical products and persist conflict/audit rows into sync_conflicts & product_reconciliation_audit.
+ * Default: --dry-run (reads Firebase RTDB & Supabase REST strictly read-only, outputs report)
+ * Use --apply (requires SUPABASE_SERVICE_ROLE_KEY) to upsert reconciled canonical products and
+ * persist conflict/audit rows into sync_conflicts & product_reconciliation_audit on Supabase ONLY.
+ * Firebase RTDB remains STRICTLY READ-ONLY in both --dry-run and --apply modes.
  * NEVER auto-deletes conflicting records (such as p1788000534890).
  */
 
@@ -11,13 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { reconcileProductsAcrossDbs } from '../backend/reconciliation-service.js';
+import { validateMigrationTargetEnv } from './supabase-env-guard.mjs';
 
 const FIREBASE_DB_URL = (process.env.FIREBASE_DB_URL || 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/+$/, '');
-const EXPLICIT_SUPABASE_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const SUPABASE_URL = EXPLICIT_SUPABASE_URL || 'https://qlddwmimgmrqnsfqrftd.supabase.co';
-const SUPABASE_ANON_KEY = String(process.env.SUPABASE_ANON_KEY || '').trim() ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsZGR3bWltZ21ycW5zZnFyZnRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NjExNDEsImV4cCI6MjEwNTEzNzE0MX0.wpE5jA-ssMkenHoQDp_eFB3tKFiV8WIv3jqn_USQfZo';
-const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
 const args = process.argv.slice(2);
 const applyMode = args.includes('--apply');
@@ -59,13 +56,24 @@ function buildSupabaseProductRowSafe(prod) {
 }
 
 async function main() {
-  const fbRes = await fetch(`${FIREBASE_DB_URL}/storedData/products.json`);
+  const { supabaseUrl, hostname, serviceRoleKey, activeKey } = validateMigrationTargetEnv({
+    env: process.env,
+    applyMode
+  });
+
+  // Lecture seule stricte de Firebase RTDB (GET uniquement)
+  const fbRes = await fetch(`${FIREBASE_DB_URL}/storedData/products.json`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store'
+  });
   if (!fbRes.ok) throw new Error(`Firebase read failed HTTP ${fbRes.status}`);
   const firebaseProducts = await fbRes.json();
 
-  const key = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
-  const sbRes = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` }
+  const sbRes = await fetch(`${supabaseUrl}/rest/v1/products?select=*`, {
+    method: 'GET',
+    headers: { apikey: activeKey, Authorization: `Bearer ${activeKey}`, Accept: 'application/json' },
+    cache: 'no-store'
   });
   const supabaseProducts = sbRes.ok ? await sbRes.json() : [];
 
@@ -78,10 +86,7 @@ async function main() {
 
   let appliedStats = null;
   if (applyMode) {
-    if (!EXPLICIT_SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      throw new Error('--apply requiert EXPLICITEMENT SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY (aucune écriture sur projet par défaut).');
-    }
-    const supa = createClient(EXPLICIT_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    const supa = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false }
     });
 
@@ -143,8 +148,8 @@ async function main() {
 
   const concise = {
     mode: applyMode ? 'apply' : 'dry-run',
-    supabaseHost: new URL(SUPABASE_URL).hostname,
-    supabaseUrlExplicit: Boolean(EXPLICIT_SUPABASE_URL),
+    supabaseHost: hostname,
+    supabaseUrlExplicit: true,
     firebaseSummary: report.firebaseSummary,
     duplicateBreakdown: report.firebaseDuplicates.map((d) => ({
       productId: d.productId,

@@ -443,6 +443,19 @@ function stripEnvQuotes(raw) {
   return v;
 }
 
+function decodeJwtPayloadSafe(token) {
+  const parts = String(token || '').trim().split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const parsed = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function formatSupabaseError(error) {
   if (!error) return 'Erreur Supabase inconnue';
   const msg = String(error.message || error.details || error || 'Erreur Supabase');
@@ -2654,6 +2667,15 @@ function createServer(options = {}) {
   syncService = options.syncService || createSyncService({
     getSupabaseClient: getSupa,
     getFirebaseAdminDb: getFbDb,
+    getActiveSupabaseHost: () => {
+      const raw = stripEnvQuotes(process.env.SUPABASE_URL).replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+      if (!raw) return null;
+      try {
+        return new URL(raw).hostname.toLowerCase();
+      } catch {
+        return null;
+      }
+    },
     syncStateFile: resolvedSyncStateFile,
     getNow: options.getNow
   });
@@ -5645,6 +5667,9 @@ function createServer(options = {}) {
       if (result.notFound) {
         return response.status(404).json({ ok: false, error: 'Opération outbox introuvable.' });
       }
+      if (result.blockedQuarantined) {
+        return response.status(409).json({ ok: false, error: result.error, summary: syncService.getStatusSummary() });
+      }
       return response.json({
         ok: true,
         ...result,
@@ -5652,6 +5677,26 @@ function createServer(options = {}) {
       });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Relance opération impossible.' });
+    }
+  });
+
+  app.post('/api/admin/sync/quarantine/release', async (request, response) => {
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
+    try {
+      const operationId = cleanText(request.body?.operationId, '') || null;
+      const releaseAll = request.body?.releaseAll === true;
+      const result = await syncService.releaseQuarantinedOutbox({
+        operationId,
+        releaseAll,
+        actor: cleanText(claims.sub, 'admin')
+      });
+      if (!result.ok) {
+        return response.status(result.status || 400).json({ ...result, summary: syncService.getStatusSummary() });
+      }
+      return response.json({ ok: true, ...result, summary: syncService.getStatusSummary() });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Libération quarantaine impossible.' });
     }
   });
 
@@ -5872,6 +5917,58 @@ function createServer(options = {}) {
     response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     const apiKey = String(process.env.FIREBASE_API_KEY || '').trim();
     response.send(`window.__EMIL_FIREBASE_API_KEY__ = ${JSON.stringify(apiKey)};`);
+  });
+
+  app.get('/api/supabase-config.js', (_request, response) => {
+    response.type('application/javascript');
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+    let publicUrl = stripEnvQuotes(process.env.SUPABASE_URL)
+      .replace(/\/rest\/v1\/?$/i, '')
+      .replace(/\/+$/, '');
+    let urlHostRef = '';
+    if (publicUrl) {
+      try {
+        const parsed = new URL(publicUrl);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          publicUrl = '';
+        } else {
+          const m = parsed.hostname.toLowerCase().match(/^([a-z0-9-]+)\.supabase\.co$/);
+          if (m) urlHostRef = m[1];
+        }
+      } catch {
+        publicUrl = '';
+      }
+    }
+
+    let publicAnonKey = stripEnvQuotes(process.env.SUPABASE_ANON_KEY);
+    if (publicAnonKey) {
+      const claims = decodeJwtPayloadSafe(publicAnonKey);
+      if (claims) {
+        const role = String(claims.role || '').trim().toLowerCase();
+        const ref = String(claims.ref || '').trim().toLowerCase();
+        if (role && role !== 'anon') {
+          console.warn('[SupabaseConfig] Clé non-anon ignorée sur /api/supabase-config.js.');
+          publicAnonKey = '';
+        } else if (urlHostRef && ref && ref !== urlHostRef) {
+          console.warn('[SupabaseConfig] SUPABASE_ANON_KEY ne correspond pas au projet SUPABASE_URL.');
+          publicAnonKey = '';
+        }
+      }
+    }
+
+    if (!publicUrl) {
+      publicAnonKey = '';
+    }
+
+    response.send(
+      `window.__EMIL_SUPABASE_URL__ = ${JSON.stringify(publicUrl)};\n` +
+      `window.__EMIL_SUPABASE_ANON_KEY__ = ${JSON.stringify(publicAnonKey)};\n` +
+      `if (typeof window.__emilApplySupabaseConfig === 'function') {\n` +
+      `  window.__emilApplySupabaseConfig(window.__EMIL_SUPABASE_URL__, window.__EMIL_SUPABASE_ANON_KEY__);\n` +
+      `}\n`
+    );
   });
 
   /*

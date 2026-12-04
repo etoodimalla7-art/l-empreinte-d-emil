@@ -80,6 +80,8 @@ CREATE TABLE IF NOT EXISTS public.categories (
   id TEXT PRIMARY KEY,
   name_fr TEXT NOT NULL,
   name_en TEXT,
+  slogan_fr TEXT,
+  slogan_en TEXT,
   icon TEXT,
   image_url TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -91,6 +93,9 @@ CREATE TABLE IF NOT EXISTS public.categories (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.categories ADD COLUMN IF NOT EXISTS slogan_fr TEXT;
+ALTER TABLE public.categories ADD COLUMN IF NOT EXISTS slogan_en TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_categories_sort ON public.categories (sort_order ASC, id ASC);
 
@@ -380,7 +385,7 @@ CREATE TABLE IF NOT EXISTS public.sync_outbox (
   source_system TEXT NOT NULL,
   target_system TEXT NOT NULL CHECK (target_system IN ('supabase', 'firebase', 'both')),
   version BIGINT NOT NULL DEFAULT 1,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'completed', 'dead_letter', 'conflict')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'completed', 'dead_letter', 'conflict', 'quarantined')),
   attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   max_attempts INTEGER NOT NULL DEFAULT 8 CHECK (max_attempts >= 1),
   last_error TEXT,
@@ -390,6 +395,21 @@ CREATE TABLE IF NOT EXISTS public.sync_outbox (
   resolved_at TIMESTAMPTZ,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.sync_outbox'::regclass
+      AND conname = 'sync_outbox_status_check'
+      AND pg_get_constraintdef(oid) NOT LIKE '%quarantined%'
+  ) THEN
+    ALTER TABLE public.sync_outbox DROP CONSTRAINT sync_outbox_status_check;
+    ALTER TABLE public.sync_outbox
+      ADD CONSTRAINT sync_outbox_status_check
+      CHECK (status IN ('pending', 'processing', 'completed', 'dead_letter', 'conflict', 'quarantined'));
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_status_next_retry
   ON public.sync_outbox (status, next_retry_at ASC);

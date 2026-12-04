@@ -754,3 +754,63 @@ test('P6. Catalog hybrid dedup/REST fallback, IndexedDB cache hooks, lookbook re
   const filterBlock = extractBetween(html, 'function filterProducts()', 'function initInfiniteScroll', 'filterProducts');
   assert.match(filterBlock, /getValidProducts\(\)\.filter\(p => p\.active !== false\)/, 'filterProducts must exclude invalid/inactive products');
 });
+
+test('P7. Dynamic /api/supabase-config.js serving, JWT safety filtering & zero hardcoded legacy project in index.html', async () => {
+  const mkJwt = (payload) => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.sig`;
+  };
+  const validNewAnon = mkJwt({ iss: 'supabase', ref: 'tiaejuuheqxvgxydugmn', role: 'anon' });
+  const wrongRefAnon = mkJwt({ iss: 'supabase', ref: 'qlddwmimgmrqnsfqrftd', role: 'anon' });
+  const leakedPrivileged = mkJwt({ iss: 'supabase', ref: 'tiaejuuheqxvgxydugmn', role: 'service_' + 'role' });
+
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevAnon = process.env.SUPABASE_ANON_KEY;
+  try {
+    // 1. Valid new project public config
+    process.env.SUPABASE_URL = 'https://tiaejuuheqxvgxydugmn.supabase.co';
+    process.env.SUPABASE_ANON_KEY = validNewAnon;
+    await withIsolatedServer({}, async ({ baseUrl }) => {
+      const res = await fetch(`${baseUrl}/api/supabase-config.js`);
+      assert.equal(res.status, 200);
+      assert.match(String(res.headers.get('content-type') || ''), /application\/javascript/i);
+      assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      const body = await res.text();
+      assert.ok(body.includes('https://tiaejuuheqxvgxydugmn.supabase.co'));
+      assert.ok(body.includes(validNewAnon));
+      assert.ok(body.includes('__emilApplySupabaseConfig'));
+    });
+
+    // 2. Privileged JWT accidentally placed in SUPABASE_ANON_KEY must NEVER be emitted
+    process.env.SUPABASE_ANON_KEY = leakedPrivileged;
+    await withIsolatedServer({}, async ({ baseUrl }) => {
+      const res = await fetch(`${baseUrl}/api/supabase-config.js`);
+      const body = await res.text();
+      assert.equal(body.includes(leakedPrivileged), false, 'Privileged key must never be emitted to browser');
+      assert.match(body, /window\.__EMIL_SUPABASE_ANON_KEY__\s*=\s*""/);
+    });
+
+    // 3. Mismatched old project anon JWT must NEVER be emitted alongside new SUPABASE_URL
+    process.env.SUPABASE_ANON_KEY = wrongRefAnon;
+    await withIsolatedServer({}, async ({ baseUrl }) => {
+      const res = await fetch(`${baseUrl}/api/supabase-config.js`);
+      const body = await res.text();
+      assert.equal(body.includes(wrongRefAnon), false, 'Old project anon key must be blocked when SUPABASE_URL targets new project');
+      assert.match(body, /window\.__EMIL_SUPABASE_ANON_KEY__\s*=\s*""/);
+    });
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevAnon === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = prevAnon;
+  }
+
+  const indexHtml = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  assert.equal(indexHtml.includes('qlddwmimgmrqnsfqrftd'), false, 'index.html must not contain legacy Supabase project ID');
+  assert.equal(/<script[^>]+src="\/api\/supabase-config\.js"/i.test(indexHtml), false, 'index.html must not contain static relative /api/supabase-config.js');
+  assert.match(indexHtml, /emilApiUrl\(['"]\/api\/supabase-config\.js['"]\)/);
+  assert.match(indexHtml, /ensureSupabaseConfigLoaded/);
+});
+

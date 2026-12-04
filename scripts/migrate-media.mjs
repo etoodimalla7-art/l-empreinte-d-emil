@@ -15,12 +15,9 @@ import {
   migrateSingleAsset
 } from '../backend/media-migration.js';
 
+import { validateMigrationTargetEnv } from './supabase-env-guard.mjs';
+
 const FIREBASE_DB_URL = (process.env.FIREBASE_DB_URL || 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/+$/, '');
-const EXPLICIT_SUPABASE_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const SUPABASE_URL = EXPLICIT_SUPABASE_URL || 'https://qlddwmimgmrqnsfqrftd.supabase.co';
-const SUPABASE_ANON_KEY = String(process.env.SUPABASE_ANON_KEY || '').trim() ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsZGR3bWltZ21ycW5zZnFyZnRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NjExNDEsImV4cCI6MjEwNTEzNzE0MX0.wpE5jA-ssMkenHoQDp_eFB3tKFiV8WIv3jqn_USQfZo';
-const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
 const args = process.argv.slice(2);
 const applyMode = args.includes('--apply');
@@ -29,14 +26,31 @@ const outIdx = args.indexOf('--out');
 const outPath = outIdx >= 0 && args[outIdx + 1] ? path.resolve(args[outIdx + 1]) : null;
 
 async function main() {
-  const fbRes = await fetch(`${FIREBASE_DB_URL}/storedData.json`);
+  const { supabaseUrl, hostname, serviceRoleKey, activeKey } = validateMigrationTargetEnv({
+    env: process.env,
+    applyMode
+  });
+
+  // Lecture seule stricte de Firebase RTDB (GET uniquement)
+  const fbRes = await fetch(`${FIREBASE_DB_URL}/storedData.json`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store'
+  });
   if (!fbRes.ok) throw new Error(`Firebase storedData read failed HTTP ${fbRes.status}`);
   const storedData = await fbRes.json();
 
-  const key = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
   const [prodRes, lookRes] = await Promise.all([
-    fetch(`${SUPABASE_URL}/rest/v1/products?select=id,images,videos,legacy_data`, { headers: { apikey: key, Authorization: `Bearer ${key}` } }),
-    fetch(`${SUPABASE_URL}/rest/v1/lookbook?select=*`, { headers: { apikey: key, Authorization: `Bearer ${key}` } })
+    fetch(`${supabaseUrl}/rest/v1/products?select=id,images,videos,legacy_data`, {
+      method: 'GET',
+      headers: { apikey: activeKey, Authorization: `Bearer ${activeKey}`, Accept: 'application/json' },
+      cache: 'no-store'
+    }),
+    fetch(`${supabaseUrl}/rest/v1/lookbook?select=*`, {
+      method: 'GET',
+      headers: { apikey: activeKey, Authorization: `Bearer ${activeKey}`, Accept: 'application/json' },
+      cache: 'no-store'
+    })
   ]);
   const supabaseProducts = prodRes.ok ? await prodRes.json() : [];
   const supabaseLookbook = lookRes.ok ? await lookRes.json() : [];
@@ -45,15 +59,11 @@ async function main() {
     storedData,
     supabaseProducts,
     supabaseLookbook,
-    activeSupabaseUrl: SUPABASE_URL
+    activeSupabaseUrl: supabaseUrl
   });
 
-  if (applyMode && (!EXPLICIT_SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY)) {
-    throw new Error('--apply requiert EXPLICITEMENT SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY (aucune écriture sur projet par défaut).');
-  }
-
   const supaClient = applyMode
-    ? createClient(EXPLICIT_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+    ? createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
     : null;
 
   const results = [];
@@ -155,8 +165,8 @@ async function main() {
 
   const summary = {
     mode: applyMode ? 'apply' : 'dry-run',
-    supabaseHost: new URL(SUPABASE_URL).hostname,
-    supabaseUrlExplicit: Boolean(EXPLICIT_SUPABASE_URL),
+    supabaseHost: hostname,
+    supabaseUrlExplicit: true,
     totalReferences: inventory.length,
     byKind: {
       base64: inventory.filter((a) => a.kind === 'base64').length,

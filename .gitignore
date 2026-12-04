@@ -5,6 +5,9 @@ node_modules/
 backend/data/
 backups/
 *.tar.gz
+*.zip
+*-service-account*.json
+firebase-adminsdk*.json
 *.log
 .DS_Store
 
