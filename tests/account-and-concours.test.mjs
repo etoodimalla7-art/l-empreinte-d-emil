@@ -8,10 +8,10 @@ import { csvCell } from '../backend/account-contest-service.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
-async function startIsolatedServer() {
+async function startIsolatedServer(extraOpts = {}) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'emil-acct-conc-'));
   const stateFile = path.join(tempDir, 'promo-state.json');
-  const app = createServer({ promoStateFile: stateFile, disableRateLimit: true });
+  const app = createServer({ promoStateFile: stateFile, disableRateLimit: true, ...extraOpts });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -38,10 +38,22 @@ async function setupAdminAndLogin(baseUrl, password = 'TestAdminPassword!2026') 
   return setupData.token;
 }
 
-test('Mon Compte: client authentication, cookie persistence, profile isolation, order ownership & status sync', async () => {
-  const srv = await startIsolatedServer();
+test('Mon Compte: OTP login, cookie persistence, token revocation, profile isolation, order ownership & 409 status sync', async () => {
+  const sentOtps = [];
+  const srv = await startIsolatedServer({
+    otpProvider: {
+      name: 'test-capture',
+      async sendOtp(msg) {
+        sentOtps.push(msg);
+      }
+    }
+  });
   try {
     const adminToken = await setupAdminAndLogin(srv.baseUrl);
+
+    // Public config reflects OTP availability
+    const pubCfg = await (await fetch(`${srv.baseUrl}/api/account/public-config`)).json();
+    assert.equal(pubCfg.otpConfigured, true);
 
     // Seed products and two orders belonging to different customers via admin endpoints / promo reservation
     await fetch(`${srv.baseUrl}/api/store/products`, {
@@ -91,15 +103,57 @@ test('Mon Compte: client authentication, cookie persistence, profile isolation, 
     const unauthMe = await fetch(`${srv.baseUrl}/api/account/me`);
     assert.equal(unauthMe.status, 401);
 
+    // Passwordless POST /api/account/session bypass must be rejected
+    const bypassRes = await fetch(`${srv.baseUrl}/api/account/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Alice Ndongo', phone: '699112233' })
+    });
+    assert.equal(bypassRes.status, 401);
+
     // Store keys with PII must be blocked from anonymous read
     const leakRes = await fetch(`${srv.baseUrl}/api/store/clientProfiles`);
     assert.equal(leakRes.status, 401);
 
-    // Login Alice
-    const loginRes = await fetch(`${srv.baseUrl}/api/account/session`, {
+    // Step 1: Request OTP for Alice (code must NOT appear in HTTP response)
+    const otpReqRes = await fetch(`${srv.baseUrl}/api/account/otp/request`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Alice Ndongo', phone: '699112233', favorites: ['p-oud', 'p-zero'] })
+      body: JSON.stringify({ name: 'Alice Ndongo', phone: '699112233', preferredLang: 'fr' })
+    });
+    assert.equal(otpReqRes.status, 200);
+    const otpReqData = await otpReqRes.json();
+    assert.equal(otpReqData.ok, true);
+    assert.ok(otpReqData.challengeId);
+    assert.equal(otpReqData.code, undefined, 'OTP code must never be returned in HTTP response');
+    assert.equal(sentOtps.length, 1);
+
+    // Wrong OTP code fails with 401
+    const badOtpRes = await fetch(`${srv.baseUrl}/api/account/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: otpReqData.challengeId,
+        code: sentOtps[0].code === '000000' ? '111111' : '000000',
+        name: 'Alice Ndongo',
+        phone: '699112233'
+      })
+    });
+    assert.equal(badOtpRes.status, 401);
+    const badOtpData = await badOtpRes.json();
+    assert.equal(badOtpData.remainingAttempts, 4);
+
+    // Step 2: Verify real OTP code -> sets HttpOnly cookie & returns authenticated dashboard
+    const loginRes = await fetch(`${srv.baseUrl}/api/account/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: otpReqData.challengeId,
+        code: sentOtps[0].code,
+        name: 'Alice Ndongo',
+        phone: '699112233',
+        favorites: ['p-oud', 'p-zero']
+      })
     });
     assert.equal(loginRes.status, 200);
     const setCookie = loginRes.headers.get('set-cookie') || '';
@@ -152,13 +206,26 @@ test('Mon Compte: client authentication, cookie persistence, profile isolation, 
     });
     assert.equal(crossOrderRes.status, 404);
 
-    // Admin updates Alice's order status -> reflected immediately in client /api/account/orders/:id
+    // Admin updates Alice's order status -> reflected immediately in client /api/account/orders/:id + optimistic lock version
     const statusUpdateRes = await fetch(`${srv.baseUrl}/api/admin/orders/ORD-ALICE-1/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({ status: 'shipped' })
+      body: JSON.stringify({ status: 'shipped', expectedVersion: 1 })
     });
     assert.equal(statusUpdateRes.status, 200);
+    const statusUpdateJson = await statusUpdateRes.json();
+    assert.equal(statusUpdateJson.version, 2);
+
+    // Stale expectedVersion=1 on same order status must return HTTP 409 Conflict
+    const staleStatusRes = await fetch(`${srv.baseUrl}/api/admin/orders/ORD-ALICE-1/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'cancelled', expectedVersion: 1 })
+    });
+    assert.equal(staleStatusRes.status, 409);
+    const staleStatusJson = await staleStatusRes.json();
+    assert.equal(staleStatusJson.conflict, true);
+    assert.equal(staleStatusJson.currentVersion, 2);
 
     const ownOrderRes = await fetch(`${srv.baseUrl}/api/account/orders/ORD-ALICE-1`, {
       headers: { Authorization: `Bearer ${loginData.token}` }
@@ -191,6 +258,43 @@ test('Mon Compte: client authentication, cookie persistence, profile isolation, 
       assert.equal(c.passwordHash, undefined);
       assert.equal(c.token, undefined);
     });
+
+    // Logout revokes token jti immediately (subsequent requests with old Bearer token must return 401)
+    const logoutRes = await fetch(`${srv.baseUrl}/api/account/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${loginData.token}` }
+    });
+    assert.equal(logoutRes.status, 200);
+    const afterLogoutMe = await fetch(`${srv.baseUrl}/api/account/me`, {
+      headers: { Authorization: `Bearer ${loginData.token}` }
+    });
+    assert.equal(afterLogoutMe.status, 401);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Mon Compte OTP fails closed (HTTP 503) when no OTP provider is configured', async () => {
+  const srv = await startIsolatedServer();
+  try {
+    const pubCfg = await (await fetch(`${srv.baseUrl}/api/account/public-config`)).json();
+    assert.equal(pubCfg.otpConfigured, false);
+
+    const otpReq = await fetch(`${srv.baseUrl}/api/account/otp/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Marie Test', phone: '699001122' })
+    });
+    assert.equal(otpReq.status, 503);
+    const otpReqJson = await otpReq.json();
+    assert.equal(otpReqJson.code, 'otp_provider_not_configured');
+
+    const sessRes = await fetch(`${srv.baseUrl}/api/account/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Marie Test', phone: '699001122' })
+    });
+    assert.equal(sessRes.status, 503);
   } finally {
     await srv.close();
   }
@@ -367,6 +471,9 @@ test('Frontend HTML contracts: no alert/confirm dialogs, no localStorage tokens,
   assert.match(acctHtml, /id="lang-fr"/);
   assert.match(acctHtml, /id="lang-en"/);
   assert.match(acctHtml, /id="order-modal"/);
+  assert.match(acctHtml, /\/api\/account\/otp\/request/);
+  assert.match(acctHtml, /\/api\/account\/otp\/verify/);
+  assert.equal(/apiJson\(['"]\/api\/account\/session['"],\s*['"]POST['"]/.test(acctHtml), false, 'mon-compte.html must not post passwordlessly to /api/account/session');
   assert.match(concHtml, /id="c-countdown"/);
   assert.match(concHtml, /id="winners-container"/);
   assert.match(indexHtml, /id="admin-account-admin"/);

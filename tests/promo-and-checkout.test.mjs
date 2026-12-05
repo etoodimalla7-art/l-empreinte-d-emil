@@ -817,3 +817,114 @@ test('11. Upload magic-bytes validation & static security regression checks', as
   const legacyMatches = indexHtml.match(/function\s+legacyWhatsAppFlow\s*\(/g) || [];
   assert.equal(legacyMatches.length, 0, 'index.html should not contain legacyWhatsAppFlow');
 });
+
+test('12. Promo slot release requires signed single-use releaseToken/auth, rejects confirmed orders with 409, and enforces 409 campaign version locks', async () => {
+  await withEnv({ ADMIN_PASSWORD: 'StrongTestPassword!2026' }, async () => {
+    await withIsolatedServer({}, async ({ baseUrl }) => {
+      const loginRes = await jsonReq(baseUrl, '/api/admin/login', {
+        method: 'POST',
+        body: { password: 'StrongTestPassword!2026' }
+      });
+      assert.equal(loginRes.status, 200);
+      const authHeaders = { Authorization: `Bearer ${loginRes.data.token}` };
+
+      // 1. Reserve a promo slot -> issues releaseToken
+      const resv1 = await jsonReq(baseUrl, '/api/promo/free-delivery/reserve', {
+        method: 'POST',
+        body: {
+          orderId: 'EMIL-REL-1',
+          name: 'Client Release 1',
+          phone: '+237690010101',
+          city: 'Douala',
+          quartier: 'Akwa',
+          address: 'Akwa',
+          subtotal: 30000
+        }
+      });
+      assert.equal(resv1.status, 200);
+      assert.equal(resv1.data.eligible, true);
+      assert.ok(resv1.data.releaseToken);
+
+      // Unauthenticated release WITHOUT releaseToken is rejected (401)
+      const unauthRel = await jsonReq(baseUrl, '/api/promo/free-delivery/release', {
+        method: 'POST',
+        body: { orderId: 'EMIL-REL-1', reason: 'sabotage' }
+      });
+      assert.equal(unauthRel.status, 401);
+
+      // Valid single-use releaseToken releases the slot cleanly (200)
+      const tokenRel = await jsonReq(baseUrl, '/api/promo/free-delivery/release', {
+        method: 'POST',
+        body: { orderId: 'EMIL-REL-1', reason: 'checkout_abandoned', releaseToken: resv1.data.releaseToken }
+      });
+      assert.equal(tokenRel.status, 200);
+      assert.equal(tokenRel.data.released, true);
+
+      // Replaying same single-use releaseToken is rejected (403)
+      const replayRel = await jsonReq(baseUrl, '/api/promo/free-delivery/release', {
+        method: 'POST',
+        body: { orderId: 'EMIL-REL-1', reason: 'replay', releaseToken: resv1.data.releaseToken }
+      });
+      assert.equal(replayRel.status, 403);
+
+      // 2. Confirmed order cannot be released via public /release (409 already_confirmed)
+      const ord2 = await jsonReq(baseUrl, '/api/orders', {
+        method: 'POST',
+        body: {
+          orderId: 'EMIL-REL-2',
+          name: 'Client Confirmed 2',
+          phone: '+237690020202',
+          city: 'Douala',
+          quartier: 'Bonapriso',
+          address: 'Bonapriso',
+          subtotal: 35000
+        }
+      });
+      assert.equal(ord2.status, 201);
+      assert.ok(ord2.data.releaseToken);
+
+      const conf2 = await jsonReq(baseUrl, '/api/admin/promo/free-delivery/confirm', {
+        method: 'POST',
+        headers: authHeaders,
+        body: { orderId: 'EMIL-REL-2' }
+      });
+      assert.equal(conf2.status, 200);
+
+      const confRelAttempt = await jsonReq(baseUrl, '/api/promo/free-delivery/release', {
+        method: 'POST',
+        body: { orderId: 'EMIL-REL-2', reason: 'late_cancel', releaseToken: ord2.data.releaseToken }
+      });
+      assert.equal(confRelAttempt.status, 409);
+      assert.equal(confRelAttempt.data.reason, 'already_confirmed');
+
+      // 3. Campaign config & toggle enforce optimistic expectedVersion 409 conflicts
+      const overview = await jsonReq(baseUrl, '/api/admin/promo/free-delivery', { headers: authHeaders });
+      const v1 = Number(overview.data.campaign.version || 1);
+
+      const updOk = await jsonReq(baseUrl, '/api/admin/promo/free-delivery/config', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: { expectedVersion: v1, minOrderAmount: 15000 }
+      });
+      assert.equal(updOk.status, 200);
+      assert.equal(updOk.data.campaign.version, v1 + 1);
+
+      const updStale = await jsonReq(baseUrl, '/api/admin/promo/free-delivery/config', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: { expectedVersion: v1, minOrderAmount: 0 }
+      });
+      assert.equal(updStale.status, 409);
+      assert.equal(updStale.data.conflict, true);
+
+      const toggleStale = await jsonReq(baseUrl, '/api/admin/promo/free-delivery/toggle', {
+        method: 'POST',
+        headers: authHeaders,
+        body: { enabled: false, expectedVersion: v1 }
+      });
+      assert.equal(toggleStale.status, 409);
+      assert.equal(toggleStale.data.conflict, true);
+    });
+  });
+});
+

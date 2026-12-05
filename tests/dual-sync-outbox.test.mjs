@@ -820,3 +820,106 @@ test('D5. Outbox recovery quarantines legacy/cross-project Firebase pending/proc
   }
 });
 
+test('D6. Per-entity lock serializes concurrent dual-writes and suppresses stale outbox replays', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'emil-sync-d6-'));
+  try {
+    const mocks = createDualMockStores();
+    const syncStateFile = path.join(tmpDir, 'sync-state.json');
+    const svc = createSyncService({
+      getSupabaseClient: () => mocks.supabaseClient,
+      getFirebaseAdminDb: () => mocks.firebaseAdminDb,
+      syncStateFile
+    });
+
+    const supaApplied = [];
+    svc.registerCollectionHandler('products', {
+      async upsertSupabase(recordId, payload, meta) {
+        supaApplied.push({ recordId, name: payload.nameFR, version: meta.version });
+      }
+    });
+
+    // Simulate concurrent expectedVersion=null writes -> per-entity mutex serializes v1 -> v2 -> v3 cleanly
+    const concurrentWrites = await Promise.all([
+      svc.executeDualWrite({
+        collectionName: 'products',
+        recordId: 'p_mutex_1',
+        operationType: 'upsert',
+        payload: { id: 'p_mutex_1', nameFR: 'Write A' },
+        applySupabase: async () => {},
+        applyFirebase: async () => {}
+      }),
+      svc.executeDualWrite({
+        collectionName: 'products',
+        recordId: 'p_mutex_1',
+        operationType: 'upsert',
+        payload: { id: 'p_mutex_1', nameFR: 'Write B' },
+        applySupabase: async () => {},
+        applyFirebase: async () => {}
+      }),
+      svc.executeDualWrite({
+        collectionName: 'products',
+        recordId: 'p_mutex_1',
+        operationType: 'upsert',
+        payload: { id: 'p_mutex_1', nameFR: 'Write C' },
+        applySupabase: async () => {},
+        applyFirebase: async () => {}
+      })
+    ]);
+    const versions = concurrentWrites.map(r => r.version).sort((a, b) => a - b);
+    assert.deepEqual(versions, [1, 2, 3]);
+
+    // Queue an outbox operation whose version=1 is strictly older than supabaseVersion=3
+    const svcStale = createSyncService({
+      getSupabaseClient: () => mocks.supabaseClient,
+      getFirebaseAdminDb: () => mocks.firebaseAdminDb,
+      syncStateFile
+    });
+    const staleReplayed = [];
+    svcStale.registerCollectionHandler('products', {
+      async upsertSupabase(recordId, payload) {
+        staleReplayed.push({ recordId, payload });
+      }
+    });
+    const staleOp = {
+      operationId: 'op_stale_v1',
+      idempotencyKey: 'products:p_mutex_1:v1',
+      collectionName: 'products',
+      recordId: 'p_mutex_1',
+      operationType: 'upsert',
+      payload: { id: 'p_mutex_1', nameFR: 'Stale v1' },
+      sourceSystem: 'backend',
+      targetSystem: 'supabase',
+      version: 1,
+      status: 'pending',
+      attemptCount: 0,
+      maxAttempts: 5,
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+      updatedAt: new Date(Date.now() - 60_000).toISOString(),
+      metadata: {}
+    };
+    mocks.fbRoot.storedData._syncOutbox = { op_stale_v1: staleOp };
+    await svcStale.recoverPendingOutbox();
+    // Explicitly seed pending stale op without legacy quarantine so processOutboxOperation evaluates version guard
+    const svcDirect = createSyncService({
+      getSupabaseClient: () => mocks.supabaseClient,
+      getFirebaseAdminDb: () => mocks.firebaseAdminDb,
+      allowLegacyOutboxReplay: true,
+      syncStateFile
+    });
+    svcDirect.registerCollectionHandler('products', {
+      async upsertSupabase(recordId, payload) {
+        staleReplayed.push({ recordId, payload });
+      }
+    });
+    await svcDirect.recoverPendingOutbox();
+    const res = await svcDirect.processOutboxBatch({ forceRetryOpId: 'op_stale_v1', allowQuarantined: true });
+    assert.equal(res.processed, 1);
+    assert.equal(res.results[0].status, 'completed');
+    assert.equal(res.results[0].metadata.superseded, true);
+    assert.equal(staleReplayed.length, 0, 'Stale v1 outbox item must NOT overwrite target already at v3');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

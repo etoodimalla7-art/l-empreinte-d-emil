@@ -186,11 +186,29 @@ test('B1. Promo banner admin API enforces auth, validates/sanitizes FR/EN, persi
       assert.equal(afterRestart.banner.en.title, 'COMPLIMENTARY VIP DELIVERY');
       assert.equal(afterRestart.banner.en.counterLabel, 'SPOTS LEFT');
 
-      // Toggle visible: false and enabled: false via admin banner endpoint
+      // Toggle visible: false and enabled: false via admin banner endpoint (with current expectedVersion)
+      const bannerV = Number(afterRestart.banner.version || 1);
+      const staleBannerRes = await fetch(`${base2}/api/admin/promo/free-delivery/banner`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          expectedVersion: Math.max(1, bannerV - 1),
+          visible: false,
+          fr: afterRestart.banner.fr,
+          en: afterRestart.banner.en
+        })
+      });
+      if (bannerV > 1) {
+        assert.equal(staleBannerRes.status, 409);
+        const staleBannerJson = await staleBannerRes.json();
+        assert.equal(staleBannerJson.conflict, true);
+      }
+
       const hideRes = await fetch(`${base2}/api/admin/promo/free-delivery/banner`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
+          expectedVersion: bannerV,
           visible: false,
           enabled: false,
           fr: afterRestart.banner.fr,
@@ -200,6 +218,7 @@ test('B1. Promo banner admin API enforces auth, validates/sanitizes FR/EN, persi
       assert.equal(hideRes.status, 200);
       const hideData = await hideRes.json();
       assert.equal(hideData.banner.visible, false);
+      assert.equal(hideData.banner.version, bannerV + 1);
       assert.equal(hideData.campaign.enabled, false);
       assert.equal(hideData.campaign.status, 'disabled');
     } finally {

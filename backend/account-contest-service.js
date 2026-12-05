@@ -4,6 +4,8 @@ export const ACCOUNT_CONFIG_KEY = 'accountConfig';
 export const CLIENT_PROFILES_KEY = 'clientProfiles';
 export const CONCOURS_STATE_KEY = 'concoursState';
 export const REFERRALS_DATA_KEY = 'referralsData';
+export const CUSTOMER_REVOKED_TOKENS_KEY = '_revokedCustomerTokens';
+export const ORDER_STATUS_META_KEY = 'orderStatusMeta';
 export const CUSTOMER_SESSION_COOKIE = 'lemil_customer_session';
 
 export const STATUS_CATALOG = {
@@ -349,12 +351,20 @@ export function maskWinnerDisplayName(fullName) {
   return `${first} ${lastInitial}`.trim();
 }
 
+export function maskPhoneDisplay(phone) {
+  const digits = normalizePhoneDigits(phone);
+  if (!digits) return '***';
+  if (digits.length <= 4) return `***${digits}`;
+  return `${digits.slice(0, Math.min(3, digits.length - 4))}***${digits.slice(-2)}`;
+}
+
 export function createAccountContestService({
   readStoreValue,
   writeStoreValue,
   promoEngine,
   getFirebaseAdminDbSafe = () => null,
   queueSyncMirror = null,
+  otpProvider = null,
   getNow = () => Date.now()
 }) {
   let stateMutex = Promise.resolve();
@@ -362,6 +372,135 @@ export function createAccountContestService({
     const next = stateMutex.then(() => fn());
     stateMutex = next.catch(() => {});
     return next;
+  }
+
+  const otpChallenges = new Map();
+  const otpPhoneCooldowns = new Map();
+  let revokedTokensCache = null;
+
+  function resolveEffectiveOtpProvider() {
+    if (typeof otpProvider === 'function') {
+      return { name: 'custom', sendOtp: otpProvider };
+    }
+    if (otpProvider && typeof otpProvider === 'object' && typeof otpProvider.sendOtp === 'function') {
+      return { name: cleanStr(otpProvider.name, 40, 'custom'), sendOtp: otpProvider.sendOtp };
+    }
+    const mode = String(process.env.OTP_PROVIDER || '').trim().toLowerCase();
+    if (!mode || mode === 'none' || mode === 'disabled') {
+      return null;
+    }
+    if (mode === 'twilio') {
+      const sid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+      const token = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+      const from = String(process.env.TWILIO_FROM_NUMBER || '').trim();
+      const messagingServiceSid = String(process.env.TWILIO_MESSAGING_SERVICE_SID || '').trim();
+      if (!sid || !token || (!from && !messagingServiceSid)) return null;
+      return {
+        name: 'twilio',
+        async sendOtp({ phone, code, lang }) {
+          const body = new URLSearchParams({
+            To: phone.startsWith('+') ? phone : `+${normalizePhoneDigits(phone)}`,
+            Body: lang === 'en'
+              ? `L'Empreinte D'Emil verification code: ${code}. Valid for 5 minutes.`
+              : `Code de verification L'Empreinte D'Emil : ${code}. Valable 5 minutes.`,
+            ...(messagingServiceSid ? { MessagingServiceSid: messagingServiceSid } : { From: from })
+          });
+          const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+              'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body
+          });
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => '');
+            throw new Error(`Twilio HTTP ${res.status}: ${errTxt.slice(0, 120)}`);
+          }
+        }
+      };
+    }
+    if (mode === 'whatsapp_cloud' || mode === 'whatsapp') {
+      const accessToken = String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || '').trim();
+      const phoneNumberId = String(process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID || '').trim();
+      const templateName = String(process.env.WHATSAPP_OTP_TEMPLATE_NAME || '').trim();
+      if (!accessToken || !phoneNumberId) return null;
+      return {
+        name: 'whatsapp_cloud',
+        async sendOtp({ phone, code, lang }) {
+          const to = normalizePhoneDigits(phone);
+          const payload = templateName
+            ? {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'template',
+                template: {
+                  name: templateName,
+                  language: { code: lang === 'en' ? 'en_US' : 'fr' },
+                  components: [{ type: 'body', parameters: [{ type: 'text', text: code }] }]
+                }
+              }
+            : {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'text',
+                text: {
+                  body: lang === 'en'
+                    ? `L'Empreinte D'Emil verification code: ${code}. Valid for 5 minutes.`
+                    : `Votre code L'Empreinte D'Emil : ${code}. Valable 5 minutes.`
+                }
+              };
+          const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => '');
+            throw new Error(`WhatsApp Cloud HTTP ${res.status}: ${errTxt.slice(0, 120)}`);
+          }
+        }
+      };
+    }
+    if (mode === 'webhook') {
+      const webhookUrl = String(process.env.OTP_WEBHOOK_URL || '').trim();
+      if (!webhookUrl) return null;
+      const webhookSecret = String(process.env.OTP_WEBHOOK_SECRET || '').trim();
+      return {
+        name: 'webhook',
+        async sendOtp({ phone, code, name, lang, challengeId, expiresInSeconds }) {
+          const headers = { 'Content-Type': 'application/json' };
+          if (webhookSecret) headers['X-OTP-Webhook-Secret'] = webhookSecret;
+          const res = await fetch(webhookUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ phone, code, name, lang, challengeId, expiresInSeconds })
+          });
+          if (!res.ok) {
+            throw new Error(`OTP webhook HTTP ${res.status}`);
+          }
+        }
+      };
+    }
+    return null;
+  }
+
+  async function ensureRevokedTokensLoaded() {
+    if (revokedTokensCache) return revokedTokensCache;
+    const raw = await readStoreValue(CUSTOMER_REVOKED_TOKENS_KEY).catch(() => null);
+    revokedTokensCache = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+    return revokedTokensCache;
+  }
+
+  async function isTokenRevoked(jti) {
+    if (!jti) return true;
+    const map = await ensureRevokedTokensLoaded();
+    const expMs = map[String(jti)];
+    if (!expMs) return false;
+    return Number(expMs) >= getNow() - 60_000;
   }
 
   function assertOptimisticVersion(payload, currentVersion, currentUpdatedAt, currentSnapshot, label = 'données') {
@@ -414,6 +553,8 @@ export function createAccountContestService({
   }
 
   async function getCustomerSecret() {
+    const dedicated = String(process.env.CUSTOMER_TOKEN_SECRET || '').trim();
+    if (dedicated) return dedicated;
     if (typeof promoEngine?.getSigningSecret === 'function') {
       const baseSecret = await promoEngine.getSigningSecret();
       return crypto.createHmac('sha256', baseSecret).update('lemil-customer-session-v1').digest('hex');
@@ -509,15 +650,19 @@ export function createAccountContestService({
   }
 
   async function loadAllNormalizedOrders() {
-    const [promoOrders, storedOrdersRaw, orderStatusesRaw, productsRaw] = await Promise.all([
+    const [promoOrders, storedOrdersRaw, orderStatusesRaw, orderStatusMetaRaw, productsRaw] = await Promise.all([
       promoEngine?.listOrders ? promoEngine.listOrders().catch(() => []) : [],
       readStoreValue('orders').catch(() => []),
       readStoreValue('orderStatuses').catch(() => ({})),
+      readStoreValue(ORDER_STATUS_META_KEY).catch(() => ({})),
       readStoreValue('products').catch(() => [])
     ]);
 
     const orderStatuses = orderStatusesRaw && typeof orderStatusesRaw === 'object' && !Array.isArray(orderStatusesRaw)
       ? orderStatusesRaw
+      : {};
+    const orderStatusMeta = orderStatusMetaRaw && typeof orderStatusMetaRaw === 'object' && !Array.isArray(orderStatusMetaRaw)
+      ? orderStatusMetaRaw
       : {};
     const productsList = Array.isArray(productsRaw)
       ? productsRaw
@@ -623,6 +768,8 @@ export function createAccountContestService({
           statusLabelEN: statusInfo.en,
           statusTone: statusInfo.tone,
           statusStep: statusInfo.step,
+          statusVersion: Number(orderStatusMeta[o.id]?.version || 1),
+          statusUpdatedAt: orderStatusMeta[o.id]?.updatedAt || null,
           date: dateIso,
           updatedAt: cleanStr(o.updatedAt || dateIso, 48, dateIso)
         };
@@ -976,7 +1123,73 @@ export function createAccountContestService({
     };
   }
 
+  async function issueVerifiedCustomerSession({ name, phone, preferredLang = 'fr', favorites = [] }) {
+    const cleanName = cleanStr(name, 120);
+    const cleanPhone = cleanStr(phone, 40);
+    const authObj = await withStateLock(async () => {
+      const profilesMap = await loadProfilesMap();
+      const { key, profile } = findProfileEntryByPhone(profilesMap, cleanPhone);
+      const nowIso = new Date(getNow()).toISOString();
+      const incomingFavs = Array.isArray(favorites) ? favorites.map(String).filter(Boolean).slice(0, 100) : [];
+
+      let updated;
+      if (profile) {
+        const mergedFavs = Array.from(new Set([...(Array.isArray(profile.favorites) ? profile.favorites.map(String) : []), ...incomingFavs])).slice(0, 100);
+        updated = {
+          ...profile,
+          id: profile.id || key,
+          fullName: profile.profileEdited && profile.fullName ? profile.fullName : (cleanName || profile.fullName || 'Client Maison'),
+          phone: profile.phone || cleanPhone,
+          favorites: mergedFavs,
+          preferredLang: profile.preferredLang || (preferredLang === 'en' ? 'en' : 'fr'),
+          lastLoginAt: nowIso,
+          updatedAt: nowIso
+        };
+      } else {
+        updated = {
+          id: key,
+          fullName: cleanName || 'Client Maison',
+          phone: cleanPhone,
+          email: '',
+          address: '',
+          city: 'Douala',
+          quartier: '',
+          preferredLang: preferredLang === 'en' ? 'en' : 'fr',
+          favorites: incomingFavs,
+          profileEdited: false,
+          createdAt: nowIso,
+          lastLoginAt: nowIso,
+          updatedAt: nowIso
+        };
+      }
+      profilesMap[key] = updated;
+      await writeStoreValue(CLIENT_PROFILES_KEY, profilesMap, 'set');
+      return { customerId: updated.id, phone: updated.phone };
+    });
+
+    const secret = await getCustomerSecret();
+    const exp = getNow() + 7 * 24 * 3600_000;
+    const jti = `cust_${crypto.randomUUID()}`;
+    const token = signToken(
+      {
+        scope: 'customer',
+        sub: authObj.customerId,
+        customerId: authObj.customerId,
+        phone: authObj.phone,
+        jti,
+        exp
+      },
+      secret
+    );
+    const dashboard = await buildCustomerDashboardPayload(authObj);
+    return { ...dashboard, token, expiresAt: new Date(exp).toISOString(), authenticated: true };
+  }
+
   return {
+    isOtpConfigured() {
+      return Boolean(resolveEffectiveOtpProvider());
+    },
+
     async verifyCustomerRequest(request) {
       const auth = String(request.get?.('Authorization') || request.headers?.authorization || '');
       const match = auth.match(/^Bearer\s+(.+)$/i);
@@ -984,15 +1197,46 @@ export function createAccountContestService({
       const token = (match && match[1].trim()) || cookies[CUSTOMER_SESSION_COOKIE] || '';
       if (!token) return null;
       const secret = await getCustomerSecret();
-      return verifyToken(token, secret, getNow());
+      const claims = verifyToken(token, secret, getNow());
+      if (!claims) return null;
+      if (await isTokenRevoked(claims.jti)) return null;
+      return {
+        ...claims,
+        authMethod: match ? 'bearer' : 'cookie'
+      };
+    },
+
+    async revokeCustomerToken(claims) {
+      if (!claims || !claims.jti) return { ok: false };
+      return withStateLock(async () => {
+        const map = await ensureRevokedTokensLoaded();
+        const nowMs = getNow();
+        map[String(claims.jti)] = Number(claims.exp || nowMs + 7 * 24 * 3600_000);
+        for (const [k, exp] of Object.entries(map)) {
+          if (Number(exp || 0) < nowMs - 60_000) {
+            delete map[k];
+          }
+        }
+        revokedTokensCache = map;
+        await writeStoreValue(CUSTOMER_REVOKED_TOKENS_KEY, map, 'set');
+        return { ok: true };
+      });
     },
 
     async getAccountPublicConfig() {
       const config = await loadAccountConfig();
-      return { ok: true, config };
+      return { ok: true, config, otpConfigured: Boolean(resolveEffectiveOtpProvider()) };
     },
 
-    async loginOrResumeCustomer({ name, phone, preferredLang = 'fr', favorites = [] }) {
+    async requestCustomerOtp({ name, phone, preferredLang = 'fr' } = {}) {
+      const provider = resolveEffectiveOtpProvider();
+      if (!provider) {
+        const err = new Error('Vérification OTP indisponible : aucun fournisseur OTP configuré sur le serveur.');
+        err.status = 503;
+        err.code = 'otp_provider_not_configured';
+        throw err;
+      }
+
       const cleanName = cleanStr(name, 120);
       const cleanPhone = cleanStr(phone, 40);
       const digits = normalizePhoneDigits(cleanPhone);
@@ -1007,61 +1251,171 @@ export function createAccountContestService({
         throw err;
       }
 
-      const authObj = await withStateLock(async () => {
-        const profilesMap = await loadProfilesMap();
-        const { key, profile } = findProfileEntryByPhone(profilesMap, cleanPhone);
-        const nowIso = new Date(getNow()).toISOString();
-        const incomingFavs = Array.isArray(favorites) ? favorites.map(String).filter(Boolean).slice(0, 100) : [];
+      const nowMs = getNow();
+      const phoneKey = canonicalPhoneKey(cleanPhone) || digits;
+      const ttlMs = Math.max(60_000, Number(process.env.OTP_TTL_SECONDS || 300) * 1000);
+      const cooldownMs = Math.max(1_000, Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 30) * 1000);
+      const lastSent = Number(otpPhoneCooldowns.get(phoneKey) || 0);
+      if (lastSent > 0 && nowMs - lastSent < cooldownMs) {
+        const waitSec = Math.ceil((cooldownMs - (nowMs - lastSent)) / 1000);
+        const err = new Error(`Veuillez patienter ${waitSec}s avant de demander un nouveau code.`);
+        err.status = 429;
+        err.code = 'otp_cooldown';
+        err.retryAfterSeconds = waitSec;
+        throw err;
+      }
 
-        let updated;
-        if (profile) {
-          const mergedFavs = Array.from(new Set([...(Array.isArray(profile.favorites) ? profile.favorites.map(String) : []), ...incomingFavs])).slice(0, 100);
-          updated = {
-            ...profile,
-            id: profile.id || key,
-            fullName: profile.profileEdited && profile.fullName ? profile.fullName : cleanName,
-            phone: profile.phone || cleanPhone,
-            favorites: mergedFavs,
-            preferredLang: profile.preferredLang || (preferredLang === 'en' ? 'en' : 'fr'),
-            lastLoginAt: nowIso,
-            updatedAt: nowIso
-          };
-        } else {
-          updated = {
-            id: key,
-            fullName: cleanName,
-            phone: cleanPhone,
-            email: '',
-            address: '',
-            city: 'Douala',
-            quartier: '',
-            preferredLang: preferredLang === 'en' ? 'en' : 'fr',
-            favorites: incomingFavs,
-            profileEdited: false,
-            createdAt: nowIso,
-            lastLoginAt: nowIso,
-            updatedAt: nowIso
-          };
+      for (const [cid, ch] of otpChallenges.entries()) {
+        if (!ch || ch.expiresAtMs <= nowMs || ch.phoneKey === phoneKey) {
+          otpChallenges.delete(cid);
         }
-        profilesMap[key] = updated;
-        await writeStoreValue(CLIENT_PROFILES_KEY, profilesMap, 'set');
-        return { customerId: updated.id, phone: updated.phone };
-      });
+      }
 
-      const secret = await getCustomerSecret();
-      const exp = getNow() + 7 * 24 * 3600_000;
-      const token = signToken(
-        {
-          scope: 'customer',
-          sub: authObj.customerId,
-          customerId: authObj.customerId,
-          phone: authObj.phone,
-          exp
-        },
-        secret
-      );
-      const dashboard = await buildCustomerDashboardPayload(authObj);
-      return { ...dashboard, token, expiresAt: new Date(exp).toISOString() };
+      const code = String(crypto.randomInt(100000, 999999));
+      const salt = crypto.randomBytes(16).toString('hex');
+      const codeHash = crypto.createHmac('sha256', salt).update(code).digest('hex');
+      const challengeId = `OTP-${crypto.randomUUID()}`;
+      const expiresAtMs = nowMs + ttlMs;
+
+      const challenge = {
+        challengeId,
+        phoneKey,
+        phone: cleanPhone,
+        name: cleanName,
+        lang: preferredLang === 'en' ? 'en' : 'fr',
+        salt,
+        codeHash,
+        expiresAtMs,
+        attempts: 0,
+        maxAttempts: 5
+      };
+      otpChallenges.set(challengeId, challenge);
+      otpPhoneCooldowns.set(phoneKey, nowMs);
+
+      try {
+        await provider.sendOtp({
+          phone: cleanPhone,
+          code,
+          name: cleanName,
+          lang: challenge.lang,
+          challengeId,
+          expiresInSeconds: Math.round(ttlMs / 1000)
+        });
+      } catch (sendErr) {
+        otpChallenges.delete(challengeId);
+        otpPhoneCooldowns.delete(phoneKey);
+        const err = new Error('Impossible d’envoyer le code de vérification pour le moment.');
+        err.status = 502;
+        err.code = 'otp_delivery_failed';
+        err.cause = sendErr;
+        throw err;
+      }
+
+      return {
+        ok: true,
+        challengeId,
+        maskedPhone: maskPhoneDisplay(cleanPhone),
+        expiresAt: new Date(expiresAtMs).toISOString(),
+        expiresInSeconds: Math.round(ttlMs / 1000),
+        resendAfterSeconds: Math.round(cooldownMs / 1000)
+      };
+    },
+
+    async verifyCustomerOtp({ challengeId, code, name, phone, preferredLang = 'fr', favorites = [] } = {}) {
+      const provider = resolveEffectiveOtpProvider();
+      if (!provider) {
+        const err = new Error('Vérification OTP indisponible : aucun fournisseur OTP configuré sur le serveur.');
+        err.status = 503;
+        err.code = 'otp_provider_not_configured';
+        throw err;
+      }
+
+      const cid = cleanStr(challengeId, 120);
+      const rawCode = cleanStr(code, 16).replace(/\s+/g, '');
+      if (!cid || !/^\d{6}$/.test(rawCode)) {
+        const err = new Error('Code de vérification à 6 chiffres ou session OTP manquant.');
+        err.status = 400;
+        err.code = 'otp_invalid_input';
+        throw err;
+      }
+
+      const ch = otpChallenges.get(cid);
+      const nowMs = getNow();
+      if (!ch) {
+        const err = new Error('Session de vérification introuvable ou expirée. Demandez un nouveau code.');
+        err.status = 401;
+        err.code = 'otp_not_found';
+        throw err;
+      }
+      if (ch.expiresAtMs <= nowMs) {
+        otpChallenges.delete(cid);
+        const err = new Error('Ce code de vérification a expiré. Veuillez en demander un nouveau.');
+        err.status = 401;
+        err.code = 'otp_expired';
+        throw err;
+      }
+      if (phone && !phoneMatches(phone, ch.phone)) {
+        const err = new Error('Le numéro ne correspond pas à la demande de vérification.');
+        err.status = 401;
+        err.code = 'otp_phone_mismatch';
+        throw err;
+      }
+      if (ch.attempts >= ch.maxAttempts) {
+        otpChallenges.delete(cid);
+        const err = new Error('Nombre maximal de tentatives atteint. Veuillez demander un nouveau code.');
+        err.status = 429;
+        err.code = 'otp_too_many_attempts';
+        throw err;
+      }
+
+      ch.attempts += 1;
+      const candHash = crypto.createHmac('sha256', ch.salt).update(rawCode).digest('hex');
+      const candBuf = Buffer.from(candHash, 'hex');
+      const expBuf = Buffer.from(ch.codeHash, 'hex');
+      const valid = candBuf.length === expBuf.length && crypto.timingSafeEqual(candBuf, expBuf);
+
+      if (!valid) {
+        if (ch.attempts >= ch.maxAttempts) {
+          otpChallenges.delete(cid);
+          const err = new Error('Code incorrect — trop de tentatives. Demandez un nouveau code.');
+          err.status = 429;
+          err.code = 'otp_too_many_attempts';
+          throw err;
+        }
+        const err = new Error('Code de vérification incorrect.');
+        err.status = 401;
+        err.code = 'otp_invalid_code';
+        err.remainingAttempts = Math.max(0, ch.maxAttempts - ch.attempts);
+        throw err;
+      }
+
+      otpChallenges.delete(cid);
+      return issueVerifiedCustomerSession({
+        name: name || ch.name,
+        phone: ch.phone,
+        preferredLang: preferredLang || ch.lang,
+        favorites
+      });
+    },
+
+    async loginOrResumeCustomer(payload = {}, existingAuth = null) {
+      if (payload && payload.challengeId && payload.code) {
+        return this.verifyCustomerOtp(payload);
+      }
+      if (existingAuth && existingAuth.customerId && existingAuth.phone) {
+        const dashboard = await buildCustomerDashboardPayload(existingAuth);
+        return { ...dashboard, authenticated: true };
+      }
+      if (!resolveEffectiveOtpProvider()) {
+        const err = new Error('Authentification client indisponible : aucun fournisseur OTP configuré sur le serveur.');
+        err.status = 503;
+        err.code = 'otp_provider_not_configured';
+        throw err;
+      }
+      const err = new Error('Vérification par code OTP obligatoire pour ouvrir votre session.');
+      err.status = 401;
+      err.code = 'otp_required';
+      throw err;
     },
 
     async getCustomerDashboard(customerAuth) {
@@ -1345,28 +1699,55 @@ export function createAccountContestService({
       });
     },
 
-    async updateAdminOrderFulfillmentStatus(orderId, statusInput) {
+    async updateAdminOrderFulfillmentStatus(orderId, statusInput, meta = {}) {
       const targetId = cleanStr(orderId, 80);
       if (!targetId) {
         const err = new Error('Identifiant de commande manquant.');
         err.status = 400;
         throw err;
       }
-      const resolved = resolveOrderStatus(statusInput, null, statusInput);
-      const rawStatuses = await readStoreValue('orderStatuses').catch(() => ({}));
-      const statusesMap = rawStatuses && typeof rawStatuses === 'object' && !Array.isArray(rawStatuses) ? { ...rawStatuses } : {};
-      statusesMap[targetId] = resolved.key;
-      await writeStoreValue('orderStatuses', statusesMap, 'set');
-      if (typeof promoEngine?.updateOrderStatus === 'function') {
-        await promoEngine.updateOrderStatus(targetId, resolved.fr).catch(() => {});
-      }
-      return {
-        ok: true,
-        orderId: targetId,
-        statusKey: resolved.key,
-        statusLabelFR: resolved.fr,
-        statusLabelEN: resolved.en
-      };
+      return withStateLock(async () => {
+        const resolved = resolveOrderStatus(statusInput, null, statusInput);
+        const [rawStatuses, rawMeta] = await Promise.all([
+          readStoreValue('orderStatuses').catch(() => ({})),
+          readStoreValue(ORDER_STATUS_META_KEY).catch(() => ({}))
+        ]);
+        const statusesMap = rawStatuses && typeof rawStatuses === 'object' && !Array.isArray(rawStatuses) ? { ...rawStatuses } : {};
+        const statusMetaMap = rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta) ? { ...rawMeta } : {};
+        const currentMeta = statusMetaMap[targetId] && typeof statusMetaMap[targetId] === 'object'
+          ? statusMetaMap[targetId]
+          : { statusKey: statusesMap[targetId] || null, version: 1, updatedAt: null };
+        const currentVersion = Math.max(1, Number(currentMeta.version || 1));
+
+        assertOptimisticVersion(
+          meta,
+          currentVersion,
+          currentMeta.updatedAt || null,
+          currentMeta,
+          'statut de la commande'
+        );
+
+        const nowIso = new Date(getNow()).toISOString();
+        const nextVersion = statusMetaMap[targetId] ? currentVersion + 1 : 2;
+        statusesMap[targetId] = resolved.key;
+        statusMetaMap[targetId] = { statusKey: resolved.key, version: nextVersion, updatedAt: nowIso };
+        await Promise.all([
+          writeStoreValue('orderStatuses', statusesMap, 'set'),
+          writeStoreValue(ORDER_STATUS_META_KEY, statusMetaMap, 'set')
+        ]);
+        if (typeof promoEngine?.updateOrderStatus === 'function') {
+          await promoEngine.updateOrderStatus(targetId, resolved.fr).catch(() => {});
+        }
+        return {
+          ok: true,
+          orderId: targetId,
+          statusKey: resolved.key,
+          statusLabelFR: resolved.fr,
+          statusLabelEN: resolved.en,
+          version: nextVersion,
+          updatedAt: nowIso
+        };
+      });
     },
 
     async updateAdminReferralConfig(payload = {}) {

@@ -312,7 +312,15 @@ test('F4. Promo codes single-use consumption & referral claim sync', async () =>
   const prevAdminPwd = process.env.ADMIN_PASSWORD;
   delete process.env.ADMIN_PASSWORD;
 
-  const srv = await startServerWithTempState();
+  const sentOtps = [];
+  const srv = await startServerWithTempState({
+    otpProvider: {
+      name: 'test-capture',
+      async sendOtp(msg) {
+        sentOtps.push(msg);
+      }
+    }
+  });
   try {
     const token = await setupOrLoginAdmin(srv.baseUrl);
 
@@ -345,22 +353,28 @@ test('F4. Promo codes single-use consumption & referral claim sync', async () =>
     });
     assert.equal(use2.status, 400);
 
-    // Referral claim sync across two customer accounts
-    const parrainRes = await fetch(`${srv.baseUrl}/api/account/session`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Jean Parrain', phone: '690111222' })
-    });
-    const parrainData = await parrainRes.json();
-    assert.equal(parrainRes.status, 200);
+    const loginViaOtp = async (name, phone) => {
+      const reqRes = await fetch(`${srv.baseUrl}/api/account/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, phone })
+      });
+      assert.equal(reqRes.status, 200);
+      const reqData = await reqRes.json();
+      const otpMsg = sentOtps.find(m => m.challengeId === reqData.challengeId);
+      assert.ok(otpMsg);
+      const verRes = await fetch(`${srv.baseUrl}/api/account/otp/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: reqData.challengeId, code: otpMsg.code, name, phone })
+      });
+      assert.equal(verRes.status, 200);
+      return verRes.json();
+    };
 
-    const filleulRes = await fetch(`${srv.baseUrl}/api/account/session`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Paul Filleul', phone: '690333444' })
-    });
-    const filleulData = await filleulRes.json();
-    assert.equal(filleulRes.status, 200);
+    // Referral claim sync across two OTP-verified customer accounts
+    const parrainData = await loginViaOtp('Jean Parrain', '690111222');
+    const filleulData = await loginViaOtp('Paul Filleul', '690333444');
 
     const claimRes = await fetch(`${srv.baseUrl}/api/account/referral-claim`, {
       method: 'POST',

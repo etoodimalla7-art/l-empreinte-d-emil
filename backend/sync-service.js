@@ -112,6 +112,125 @@ export function createSyncService(options = {}) {
     return run;
   }
 
+  const instanceLockId = `inst_${process.pid}_${crypto.randomBytes(4).toString('hex')}`;
+  const entityLocks = new Map();
+  function withEntityLock(eKey, fn) {
+    const key = String(eKey || 'global');
+    const prev = entityLocks.get(key) || Promise.resolve();
+    const next = prev.then(() => fn());
+    const tail = next.catch(() => {});
+    entityLocks.set(key, tail);
+    tail.finally(() => {
+      if (entityLocks.get(key) === tail) {
+        entityLocks.delete(key);
+      }
+    });
+    return next;
+  }
+
+  async function withDistributedEntityLock(eKey, fn) {
+    const fbDb = getFbDb();
+    if (!fbDb || typeof fbDb.ref !== 'function') {
+      return fn();
+    }
+    const lockPath = `storedData/_syncLocks/${sanitizeFirebaseKey(eKey)}`;
+    const lockRef = fbDb.ref(lockPath);
+    const lockUntil = getNow() + 15_000;
+    let acquired = false;
+    try {
+      if (typeof lockRef.transaction === 'function') {
+        const res = await lockRef.transaction((current) => {
+          const now = getNow();
+          if (current && current.holder && current.holder !== instanceLockId && Number(current.expiresAt || 0) > now) {
+            return undefined; // Abort transaction when held by another live worker
+          }
+          return { holder: instanceLockId, expiresAt: lockUntil, acquiredAt: now };
+        }).catch(() => null);
+        acquired = Boolean(res?.committed);
+      } else if (typeof lockRef.once === 'function' && typeof lockRef.set === 'function') {
+        const snap = await lockRef.once('value').catch(() => null);
+        const current = snap?.val?.();
+        const now = getNow();
+        if (!current || !current.holder || current.holder === instanceLockId || Number(current.expiresAt || 0) <= now) {
+          await lockRef.set({ holder: instanceLockId, expiresAt: lockUntil, acquiredAt: now }).catch(() => {});
+          acquired = true;
+        }
+      }
+    } catch {
+      // Non-fatal: proceed under local entity lock if Firebase lock endpoint is down
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if (acquired) {
+        try {
+          if (typeof lockRef.remove === 'function') {
+            await lockRef.remove().catch(() => {});
+          } else if (typeof lockRef.set === 'function') {
+            await lockRef.set(null).catch(() => {});
+          }
+        } catch {
+          // Best-effort lock release
+        }
+      }
+    }
+  }
+
+  async function hydrateEntityMetadata(eKey, collectionName, recordId, fallbackMeta) {
+    let best = { ...fallbackMeta };
+    const supa = getSupa();
+    const fbDb = getFbDb();
+
+    const mergeRemote = (remote) => {
+      if (!remote || typeof remote !== 'object') return;
+      const remoteSupa = Number(remote.supabaseVersion ?? remote.supabase_version ?? 0) || 0;
+      const remoteFb = Number(remote.firebaseVersion ?? remote.firebase_version ?? 0) || 0;
+      const remoteVer = Number(remote.version ?? Math.max(remoteSupa, remoteFb)) || 0;
+      best = {
+        ...best,
+        supabaseVersion: Math.max(Number(best.supabaseVersion || 0), remoteSupa),
+        firebaseVersion: Math.max(Number(best.firebaseVersion || 0), remoteFb),
+        version: Math.max(Number(best.version || 0), remoteVer, remoteSupa, remoteFb),
+        lastOpId: best.lastOpId || remote.lastOpId || remote.last_op_id || null,
+        lastSource: best.lastSource || remote.lastSource || remote.last_source || null,
+        contentHash: best.contentHash || remote.contentHash || remote.content_hash || null,
+        lastSyncedAt: best.lastSyncedAt || remote.lastSyncedAt || remote.last_synced_at || null
+      };
+    };
+
+    if (fbDb && typeof fbDb.ref === 'function') {
+      try {
+        const snap = await fbDb.ref(`storedData/${SYNC_STORAGE_KEYS.METADATA}/${sanitizeFirebaseKey(eKey)}`).once('value');
+        mergeRemote(snap?.val?.());
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    if (supa && typeof supa.from === 'function') {
+      try {
+        const q = supa.from('sync_metadata').select('*');
+        if (q && typeof q.eq === 'function') {
+          const eqQ = q.eq('entity_key', eKey);
+          if (eqQ && typeof eqQ.maybeSingle === 'function') {
+            const { data } = await eqQ.maybeSingle();
+            mergeRemote(data);
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    best.collectionName = String(collectionName);
+    best.recordId = String(recordId);
+    if (best.version > Number(fallbackMeta.version || 0)) {
+      state.metadata.set(eKey, best);
+    }
+    return best;
+  }
+
   async function saveLocalState() {
     if (!syncStateFile) return false;
     await withPersistLock(async () => {
@@ -393,7 +512,7 @@ export function createSyncService(options = {}) {
    * prevents sync loops, checks version conflicts, and persists durable outbox
    * entries whenever one target fails.
    */
-  async function executeDualWrite({
+  async function executeDualWriteLocked({
     collectionName,
     recordId,
     operationType = 'upsert',
@@ -412,7 +531,7 @@ export function createSyncService(options = {}) {
     const nowMs = getNow();
     const nowIso = new Date(nowMs).toISOString();
     const eKey = entityKeyFor(collectionName, recordId);
-    const currentMeta = state.metadata.get(eKey) || {
+    const localMeta = state.metadata.get(eKey) || {
       entityKey: eKey,
       collectionName: String(collectionName),
       recordId: String(recordId),
@@ -425,6 +544,7 @@ export function createSyncService(options = {}) {
       lastSyncedAt: null,
       updatedAt: nowIso
     };
+    const currentMeta = await hydrateEntityMetadata(eKey, collectionName, recordId, localMeta);
 
     const incomingOpId = syncMeta?.syncOpId || null;
     const incomingHash = computeContentHash(payload);
@@ -669,6 +789,11 @@ export function createSyncService(options = {}) {
     };
   }
 
+  async function executeDualWrite(params) {
+    const eKey = entityKeyFor(params.collectionName, params.recordId);
+    return withEntityLock(eKey, () => withDistributedEntityLock(eKey, () => executeDualWriteLocked(params)));
+  }
+
   async function executeDualDelete({
     collectionName,
     recordId,
@@ -679,45 +804,48 @@ export function createSyncService(options = {}) {
     applyFirebaseDelete = null,
     applyLocalDelete = null
   }) {
-    const nowIso = new Date(getNow()).toISOString();
-    const tombstoneId = `tmb_${getNow()}_${crypto.randomBytes(4).toString('hex')}`;
-    const tombstone = {
-      id: tombstoneId,
-      collectionName: String(collectionName),
-      recordId: String(recordId),
-      deletedBy: String(deletedBy),
-      reason: String(reason),
-      snapshot: snapshot ?? {},
-      supabaseAcked: false,
-      firebaseAcked: false,
-      deletedAt: nowIso,
-      restoredAt: null,
-      restoredBy: null
-    };
+    const eKey = entityKeyFor(collectionName, recordId);
+    return withEntityLock(eKey, () => withDistributedEntityLock(eKey, async () => {
+      const nowIso = new Date(getNow()).toISOString();
+      const tombstoneId = `tmb_${getNow()}_${crypto.randomBytes(4).toString('hex')}`;
+      const tombstone = {
+        id: tombstoneId,
+        collectionName: String(collectionName),
+        recordId: String(recordId),
+        deletedBy: String(deletedBy),
+        reason: String(reason),
+        snapshot: snapshot ?? {},
+        supabaseAcked: false,
+        firebaseAcked: false,
+        deletedAt: nowIso,
+        restoredAt: null,
+        restoredBy: null
+      };
 
-    await persistTombstoneItem(tombstone);
+      await persistTombstoneItem(tombstone);
 
-    const result = await executeDualWrite({
-      collectionName,
-      recordId,
-      operationType: 'delete',
-      payload: { tombstoneId, reason, snapshot },
-      sourceSystem: 'backend',
-      actor: deletedBy,
-      allowTombstoneOverride: true,
-      applySupabase: applySupabaseDelete,
-      applyFirebase: applyFirebaseDelete,
-      applyLocal: applyLocalDelete
-    });
+      const result = await executeDualWriteLocked({
+        collectionName,
+        recordId,
+        operationType: 'delete',
+        payload: { tombstoneId, reason, snapshot },
+        sourceSystem: 'backend',
+        actor: deletedBy,
+        allowTombstoneOverride: true,
+        applySupabase: applySupabaseDelete,
+        applyFirebase: applyFirebaseDelete,
+        applyLocal: applyLocalDelete
+      });
 
-    tombstone.supabaseAcked = Boolean(result.persistence?.supabase?.ok || !result.persistence?.supabase?.attempted);
-    tombstone.firebaseAcked = Boolean(result.persistence?.firebase?.ok || !result.persistence?.firebase?.attempted);
-    await persistTombstoneItem(tombstone);
+      tombstone.supabaseAcked = Boolean(result.persistence?.supabase?.ok || !result.persistence?.supabase?.attempted);
+      tombstone.firebaseAcked = Boolean(result.persistence?.firebase?.ok || !result.persistence?.firebase?.attempted);
+      await persistTombstoneItem(tombstone);
 
-    return {
-      ...result,
-      tombstone
-    };
+      return {
+        ...result,
+        tombstone
+      };
+    }));
   }
 
   async function restoreTombstone(collectionName, recordId, { actor = 'admin' } = {}) {
@@ -750,44 +878,81 @@ export function createSyncService(options = {}) {
   }
 
   async function processOutboxOperation(op) {
-    const handler = collectionHandlers.get(String(op.collectionName));
-    if (!handler) {
-      const errMsg = `Aucun handler enregistré pour la collection '${op.collectionName}'.`;
-      const attempts = Number(op.attemptCount || 0) + 1;
-      const isDead = attempts >= Number(op.maxAttempts || maxAttemptsDefault);
-      const updated = {
+    const eKey = entityKeyFor(op.collectionName, op.recordId);
+    return withEntityLock(eKey, () => withDistributedEntityLock(eKey, async () => {
+      const handler = collectionHandlers.get(String(op.collectionName));
+      if (!handler) {
+        const errMsg = `Aucun handler enregistré pour la collection '${op.collectionName}'.`;
+        const attempts = Number(op.attemptCount || 0) + 1;
+        const isDead = attempts >= Number(op.maxAttempts || maxAttemptsDefault);
+        const updated = {
+          ...op,
+          attemptCount: attempts,
+          status: isDead ? 'dead_letter' : 'pending',
+          lastError: errMsg,
+          nextRetryAt: isDead ? null : new Date(getNow() + computeBackoffMs(attempts, baseBackoffMs, maxBackoffMs)).toISOString(),
+          updatedAt: new Date(getNow()).toISOString()
+        };
+        await persistOutboxItem(updated);
+        return updated;
+      }
+
+      const localMeta = state.metadata.get(eKey) || {
+        entityKey: eKey,
+        collectionName: op.collectionName,
+        recordId: op.recordId,
+        supabaseVersion: 0,
+        firebaseVersion: 0,
+        version: 0
+      };
+      const currentMeta = await hydrateEntityMetadata(eKey, op.collectionName, op.recordId, localMeta);
+      const targetCurrentVersion = op.targetSystem === 'supabase'
+        ? Number(currentMeta.supabaseVersion || 0)
+        : (op.targetSystem === 'firebase'
+            ? Number(currentMeta.firebaseVersion || 0)
+            : Number(currentMeta.version || 0));
+      const opVersion = Number(op.version || 1);
+
+      if (targetCurrentVersion >= opVersion && opVersion > 0) {
+        const doneIso = new Date(getNow()).toISOString();
+        const superseded = {
+          ...op,
+          status: 'completed',
+          lastError: null,
+          resolvedAt: doneIso,
+          updatedAt: doneIso,
+          metadata: {
+            ...(op.metadata || {}),
+            superseded: true,
+            supersededAt: doneIso,
+            targetVersion: targetCurrentVersion
+          }
+        };
+        await persistOutboxItem(superseded);
+        return superseded;
+      }
+
+      const processingOp = {
         ...op,
-        attemptCount: attempts,
-        status: isDead ? 'dead_letter' : 'pending',
-        lastError: errMsg,
-        nextRetryAt: isDead ? null : new Date(getNow() + computeBackoffMs(attempts, baseBackoffMs, maxBackoffMs)).toISOString(),
+        status: 'processing',
         updatedAt: new Date(getNow()).toISOString()
       };
-      await persistOutboxItem(updated);
-      return updated;
-    }
+      await persistOutboxItem(processingOp);
 
-    const processingOp = {
-      ...op,
-      status: 'processing',
-      updatedAt: new Date(getNow()).toISOString()
-    };
-    await persistOutboxItem(processingOp);
-
-    try {
-      if (op.operationType === 'delete') {
-        if (op.targetSystem === 'supabase' && handler.deleteSupabase) {
-          await handler.deleteSupabase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
-        } else if (op.targetSystem === 'firebase' && handler.deleteFirebase) {
-          await handler.deleteFirebase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
+      try {
+        if (op.operationType === 'delete') {
+          if (op.targetSystem === 'supabase' && handler.deleteSupabase) {
+            await handler.deleteSupabase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
+          } else if (op.targetSystem === 'firebase' && handler.deleteFirebase) {
+            await handler.deleteFirebase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
+          }
+        } else {
+          if (op.targetSystem === 'supabase' && handler.upsertSupabase) {
+            await handler.upsertSupabase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
+          } else if (op.targetSystem === 'firebase' && handler.upsertFirebase) {
+            await handler.upsertFirebase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
+          }
         }
-      } else {
-        if (op.targetSystem === 'supabase' && handler.upsertSupabase) {
-          await handler.upsertSupabase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
-        } else if (op.targetSystem === 'firebase' && handler.upsertFirebase) {
-          await handler.upsertFirebase(op.recordId, op.payload, { operationId: op.operationId, version: op.version });
-        }
-      }
 
       const doneIso = new Date(getNow()).toISOString();
       const completed = {
@@ -851,6 +1016,7 @@ export function createSyncService(options = {}) {
       await persistOutboxItem(failed);
       return failed;
     }
+    }));
   }
 
   async function processOutboxBatch({ forceRetryOpId = null, includeDeadLetter = false, allowQuarantined = false, limit = 25 } = {}) {

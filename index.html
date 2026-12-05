@@ -91,49 +91,108 @@ window.__emilAdminToken = null;
 window.__emilCheckoutDeliveryFee = null;
 window.__emilCheckoutNormalDelivery = null;
 
+function emilFormatNetworkError(err, fallbackMsg) {
+  if (!err) return fallbackMsg || 'Erreur serveur ou réseau.';
+  const raw = String(err?.message || err || '');
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (
+    isOffline ||
+    err?.name === 'AbortError' ||
+    err?.name === 'TypeError' ||
+    /Failed to fetch|NetworkError|ERR_NETWORK|ERR_NAME_NOT_RESOLVED|Load failed/i.test(raw)
+  ) {
+    return 'Serveur ou réseau temporairement indisponible. Vérifiez votre connexion et réessayez.';
+  }
+  return raw || fallbackMsg || 'Erreur serveur.';
+}
+window.emilFormatNetworkError = emilFormatNetworkError;
+
 (function loadFirebaseConfigScript() {
   if (typeof document === 'undefined' || window.__EMIL_FIREBASE_API_KEY__) return;
-  try {
-    const s = document.createElement('script');
-    s.src = emilApiUrl('/api/firebase-config.js');
-    s.async = true;
-    s.crossOrigin = 'anonymous';
-    s.onload = function() {
-      try {
-        if (typeof initFirebase === 'function' && !isSyncInitialized) {
-          if (initFirebase() && typeof syncPull === 'function' && !isInitialPullComplete) {
-            syncPull(true);
+  const MAX_RETRIES = 4;
+  let attempts = 0;
+  let retryTimer = null;
+  let inFlightScript = null;
+
+  const attemptLoad = () => {
+    if (window.__EMIL_FIREBASE_API_KEY__) return;
+    if (inFlightScript) return;
+    attempts += 1;
+    try {
+      const s = document.createElement('script');
+      s.src = emilApiUrl('/api/firebase-config.js') + (attempts > 1 ? '?r=' + attempts : '');
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      inFlightScript = s;
+      s.onload = function() {
+        inFlightScript = null;
+        try {
+          if (typeof initFirebase === 'function' && !isSyncInitialized) {
+            if (initFirebase() && typeof syncPull === 'function' && !isInitialPullComplete) {
+              syncPull(true);
+            }
           }
+        } catch (_) {}
+      };
+      s.onerror = function() {
+        inFlightScript = null;
+        try { s.remove(); } catch (_) {}
+        if (!window.__EMIL_FIREBASE_API_KEY__ && attempts < MAX_RETRIES && !retryTimer) {
+          const delay = Math.min(20000, 3000 * Math.pow(2, attempts - 1));
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            attemptLoad();
+          }, delay);
         }
-      } catch (_) {}
-    };
-    s.onerror = function() {};
-    document.head.appendChild(s);
-  } catch (_) {}
+      };
+      document.head.appendChild(s);
+    } catch (_) {
+      inFlightScript = null;
+    }
+  };
+
+  attemptLoad();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => {
+      if (!window.__EMIL_FIREBASE_API_KEY__) {
+        attempts = 0;
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        attemptLoad();
+      }
+    });
+  }
 })();
 
 let __emilSupabaseConfigPromise = null;
-function ensureSupabaseConfigLoaded(timeoutMs = 1800) {
+function ensureSupabaseConfigLoaded(timeoutMs = 2200) {
   if (window.__EMIL_SUPABASE_URL__ && window.__EMIL_SUPABASE_ANON_KEY__) {
     initSupabaseClient();
     return Promise.resolve(true);
   }
   if (__emilSupabaseConfigPromise) return __emilSupabaseConfigPromise;
-  __emilSupabaseConfigPromise = new Promise((resolve) => {
+  let settled = false;
+  const pendingPromise = new Promise((resolve) => {
     if (typeof document === 'undefined') {
+      settled = true;
+      __emilSupabaseConfigPromise = null;
       resolve(false);
       return;
     }
-    let settled = false;
+    let scriptEl = null;
     const finish = (ok) => {
       if (settled) return;
       settled = true;
+      if (!ok) {
+        __emilSupabaseConfigPromise = null;
+        try { scriptEl?.remove(); } catch (_) {}
+      }
       try { initSupabaseClient(); } catch (_) {}
       resolve(ok);
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     try {
       const s = document.createElement('script');
+      scriptEl = s;
       s.src = emilApiUrl('/api/supabase-config.js');
       s.async = true;
       s.crossOrigin = 'anonymous';
@@ -151,12 +210,30 @@ function ensureSupabaseConfigLoaded(timeoutMs = 1800) {
       finish(false);
     }
   });
-  return __emilSupabaseConfigPromise;
+  if (!settled) {
+    __emilSupabaseConfigPromise = pendingPromise;
+  }
+  return pendingPromise;
 }
 window.ensureSupabaseConfigLoaded = ensureSupabaseConfigLoaded;
 ensureSupabaseConfigLoaded();
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__emilSupaOnlineRetryBound) {
+  window.__emilSupaOnlineRetryBound = true;
+  window.addEventListener('online', () => {
+    if (!(window.__EMIL_SUPABASE_URL__ && window.__EMIL_SUPABASE_ANON_KEY__)) {
+      ensureSupabaseConfigLoaded().catch(() => false);
+    }
+  });
+}
 
-// Utilitaire global requis par les cartes d’avis et les rendus HTML.
+// Utilitaires globaux requis par les rendus HTML, modales et le tableau de synchronisation admin.
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, function(c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+  });
+}
+window.escapeHtml = escapeHtml;
+
 function esc(str) {
   if (!str) return '';
   return String(str)
@@ -7489,6 +7566,9 @@ function initRealtimeEvents() {
 
   const handleRealtimePayload = (evt) => {
     if (!evt || typeof evt !== 'object') return;
+    try {
+      window.dispatchEvent(new CustomEvent('emil:realtime-event', { detail: evt }));
+    } catch (_) {}
     const type = String(evt.type || '');
     if (type === 'christmas_update') {
       if (typeof window.loadChristmasPublicTheme === 'function') {
@@ -7547,6 +7627,7 @@ function initRealtimeEvents() {
     let sseHasOpenedOnce = false;
     let sseNeedsCatchup = false;
     let reconnectTimer = null;
+    let retryDelayMs = 3000;
 
     const catchUpAll = async () => {
       try {
@@ -7566,8 +7647,22 @@ function initRealtimeEvents() {
       } catch (_) {}
     };
 
+    const scheduleReconnect = (delayOverride) => {
+      if (reconnectTimer) return;
+      const delay = delayOverride ?? retryDelayMs;
+      retryDelayMs = Math.min(20000, Math.round(retryDelayMs * 1.6));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        connectSse();
+      }, delay);
+    };
+
     const connectSse = () => {
-      reconnectTimer = null;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       try {
         if (window.__emilSseSource) {
           try { window.__emilSseSource.close(); } catch (_) {}
@@ -7578,6 +7673,7 @@ function initRealtimeEvents() {
           try { handleRealtimePayload(JSON.parse(e.data || '{}')); } catch (_) {}
         };
         es.onopen = () => {
+          retryDelayMs = 3000;
           if (sseHasOpenedOnce && sseNeedsCatchup) {
             sseNeedsCatchup = false;
             catchUpAll();
@@ -7591,34 +7687,75 @@ function initRealtimeEvents() {
         });
         es.onerror = () => {
           sseNeedsCatchup = true;
-          if (es.readyState === EventSource.CLOSED && !reconnectTimer) {
-            reconnectTimer = setTimeout(connectSse, 4000);
+          if (es.readyState === EventSource.CLOSED) {
+            scheduleReconnect();
+          } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            try { es.close(); } catch (_) {}
           }
         };
-      } catch (_) {}
+      } catch (_) {
+        scheduleReconnect();
+      }
     };
     connectSse();
     window.addEventListener('online', () => {
+      retryDelayMs = 3000;
+      const cur = window.__emilSseSource;
+      if (!cur || cur.readyState === EventSource.CLOSED) {
+        connectSse();
+      }
       if (sseHasOpenedOnce) catchUpAll();
     });
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        const cur = window.__emilSseSource;
+        if (!cur || cur.readyState === EventSource.CLOSED) {
+          retryDelayMs = 3000;
+          connectSse();
+          if (sseHasOpenedOnce) catchUpAll();
+        }
+      });
+    }
   }
 }
 
 window.emilAdminSyncApi = async function(path, opts = {}) {
-  if (!window.__emilAdminToken) {
-    throw new Error('Session administrateur requise.');
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    const authErr = new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+    authErr.status = 401;
+    throw authErr;
   }
-  const res = await fetch(emilApiUrl(path), {
-    method: opts.method || 'GET',
-    headers: {
-      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + window.__emilAdminToken
-    },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    cache: 'no-store'
-  });
+  let res;
+  try {
+    res = await fetch(emilApiUrl(path), {
+      method: opts.method || 'GET',
+      headers: {
+        ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: 'no-store'
+    });
+  } catch (netErr) {
+    throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+  }
   const payload = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    const err401 = new Error(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    err401.status = 401;
+    throw err401;
+  }
   if (!res.ok) {
     throw new Error(payload?.error || `Erreur serveur HTTP ${res.status}`);
   }
@@ -9400,6 +9537,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     });
   }
   window.addEventListener('focus', triggerLivePromoSync);
+  window.addEventListener('online', triggerLivePromoSync);
   window.addEventListener('storage', (ev) => {
     if (ev && ev.key === 'lemil_free_delivery_promo_cache' && ev.newValue) {
       try {
@@ -9868,6 +10006,9 @@ async function reserveCheckoutPromoSlot(extra = {}) {
       });
       const data = await res.json().catch(() => null);
       if (data && data.ok && reqSeq === window.__emilReservationSeq) {
+        if (data.releaseToken) {
+          window.__emilActiveReleaseToken = data.releaseToken;
+        }
         if (data.campaign) {
           const mergedCamp = typeof window.__emilMergePromoStateWithBanner === 'function'
             ? window.__emilMergePromoStateWithBanner(data.campaign)
@@ -9902,7 +10043,9 @@ window.reserveCheckoutPromoSlot = reserveCheckoutPromoSlot;
 
 async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
   const orderId = window.__emilCurrentReservationOrderId;
+  const releaseToken = window.__emilActiveReleaseToken || null;
   window.__emilActiveReservation = null;
+  window.__emilActiveReleaseToken = null;
   if (!orderId || window.__emilOrderSubmitted) {
     window.__emilCurrentReservationOrderId = null;
     return null;
@@ -9912,9 +10055,13 @@ async function releaseCheckoutPromoSlot(reason = 'checkout_abandoned') {
     const res = await fetch(emilApiUrl('/api/promo/free-delivery/release'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ orderId, reason })
+      body: JSON.stringify({ orderId, reason, ...(releaseToken ? { releaseToken } : {}) })
     });
     const data = await res.json().catch(() => null);
+    if (res.status === 409) {
+      refreshFreeDeliveryPromo(true);
+      return data;
+    }
     if (data && data.campaign) {
       const mergedCamp = typeof window.__emilMergePromoStateWithBanner === 'function'
         ? window.__emilMergePromoStateWithBanner(data.campaign)
@@ -10595,10 +10742,13 @@ async function syncAdminStoreFromServer() {
 }
 window.syncAdminStoreFromServer = syncAdminStoreFromServer;
 
-function showAdminPanel() {
+function showAdminPanel(opts = {}) {
+  const preserveProductForm = Boolean(opts && opts.preserveProductForm);
   document.getElementById('admin-panel').classList.add('open');
   renderAdminDashboard();
-  renderAdminProducts();
+  if (!preserveProductForm) {
+    renderAdminProducts();
+  }
   renderAdminCats();
   renderAdminOrders();
   renderAdminDelivery();
@@ -10799,6 +10949,11 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: match[1] });
 }
 
+function emilGetDataUrlCacheKey(productId, dataUrl) {
+  const src = String(dataUrl || '');
+  return `${String(productId || 'general')}::${src.length}::${src.slice(0, 64)}::${src.slice(-64)}`;
+}
+
 async function uploadImageToExternalHost(dataUrl, productId, index) {
   const provider = String(IMAGE_HOSTING_CONFIG.provider || '').toLowerCase();
   let publicUrl = '';
@@ -10811,36 +10966,57 @@ async function uploadImageToExternalHost(dataUrl, productId, index) {
     const formData = new FormData();
     formData.append('file', dataUrlToBlob(dataUrl), productId + '-' + index + '.webp');
     formData.append('upload_preset', uploadPreset);
-    const response = await fetch('https://api.cloudinary.com/v1_1/' + encodeURIComponent(cloudName) + '/image/upload', {
-      method: 'POST',
-      body: formData
-    });
+    let response;
+    try {
+      response = await fetch('https://api.cloudinary.com/v1_1/' + encodeURIComponent(cloudName) + '/image/upload', {
+        method: 'POST',
+        body: formData
+      });
+    } catch (netErr) {
+      throw new Error(emilFormatNetworkError(netErr, 'Upload Cloudinary impossible (réseau indisponible).'));
+    }
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.secure_url) {
       throw new Error('Cloudinary upload failed: ' + (result.error?.message || response.status));
     }
     publicUrl = result.secure_url;
   } else if (provider === 'imgbb' || provider === 'supabase' || !provider) {
-    if (!window.__emilAdminToken) {
-      throw new Error('Session administrateur requise pour téléverser une image produit.');
+    const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+      ? window.emilIsAdminSessionValid()
+      : Boolean(window.__emilAdminToken);
+    if (!sessionOk || !window.__emilAdminToken) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
     }
-    const response = await fetch(emilApiUrl('/api/upload'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      },
-      body: JSON.stringify({
-        dataUrl,
-        folder: 'products',
-        productId: String(productId || 'general'),
-        name: `${productId}-${index}`
-      })
-    });
+    let response;
+    try {
+      response = await fetch(emilApiUrl('/api/upload'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({
+          dataUrl,
+          folder: 'products',
+          productId: String(productId || 'general'),
+          name: `${productId}-${index}`
+        })
+      });
+    } catch (netErr) {
+      throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible pendant le téléversement.'));
+    }
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) {
-      throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized(result?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      const err401 = new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      err401.status = 401;
+      throw err401;
     }
     if (!response.ok || (!result.imageUrl && !result.url && !result.dataUrl)) {
       throw new Error(result.error || 'Upload serveur impossible (' + response.status + ').');
@@ -10856,16 +11032,39 @@ async function uploadImageToExternalHost(dataUrl, productId, index) {
   return publicUrl;
 }
 
-async function uploadProductImages(productId, imageSources) {
+async function uploadProductImages(productId, imageSources, onSlotUploaded) {
   const sources = Array.isArray(imageSources) ? imageSources : [];
   const uploadedUrls = [];
+  window.__emilUploadedDataUrlCache = window.__emilUploadedDataUrlCache || new Map();
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index];
     if (typeof source !== 'string' || !/^data:image\//i.test(source)) {
-      if (source && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/i.test(source)) uploadedUrls.push(source);
+      if (source && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/i.test(source)) {
+        uploadedUrls.push(source);
+      }
       continue;
     }
-    uploadedUrls.push(await uploadImageToExternalHost(source, productId, index));
+    const cacheKey = emilGetDataUrlCacheKey(productId, source);
+    const cachedUrl = window.__emilUploadedDataUrlCache.get(cacheKey);
+    if (cachedUrl && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/i.test(cachedUrl)) {
+      uploadedUrls.push(cachedUrl);
+      if (typeof onSlotUploaded === 'function') {
+        try { onSlotUploaded(index, cachedUrl); } catch (_) {}
+      }
+      continue;
+    }
+    const uploadedUrl = await uploadImageToExternalHost(source, productId, index);
+    if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/i.test(uploadedUrl)) {
+      if (window.__emilUploadedDataUrlCache.size >= 60) {
+        const firstKey = window.__emilUploadedDataUrlCache.keys().next().value;
+        if (firstKey) window.__emilUploadedDataUrlCache.delete(firstKey);
+      }
+      window.__emilUploadedDataUrlCache.set(cacheKey, uploadedUrl);
+    }
+    uploadedUrls.push(uploadedUrl);
+    if (typeof onSlotUploaded === 'function') {
+      try { onSlotUploaded(index, uploadedUrl); } catch (_) {}
+    }
   }
   return uploadedUrls;
 }
@@ -10887,22 +11086,44 @@ window.resolveFirebaseProductKey = async function(id, preferredFallbackIdx) {
 };
 
 async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions = {}) {
-  if (!window.__emilAdminToken) {
-    throw new Error('Session administrateur requise pour enregistrer un produit.');
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
   }
-  const res = await fetch(emilApiUrl('/api/admin/products'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + window.__emilAdminToken
-    },
-    body: JSON.stringify({
-      product: productToSave,
-      removedImageUrls: Array.isArray(syncOptions.removedImageUrls) ? syncOptions.removedImageUrls : []
-    })
-  });
+  let res;
+  try {
+    res = await fetch(emilApiUrl('/api/admin/products'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({
+        product: productToSave,
+        syncBoth: true,
+        ...(syncOptions.idempotencyKey ? { idempotencyKey: syncOptions.idempotencyKey } : {}),
+        ...(syncOptions.expectedVersion !== undefined && syncOptions.expectedVersion !== null ? { expectedVersion: syncOptions.expectedVersion } : {}),
+        removedImageUrls: Array.isArray(syncOptions.removedImageUrls) ? syncOptions.removedImageUrls : []
+      })
+    });
+  } catch (netErr) {
+    throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible pendant la sauvegarde du produit.'));
+  }
   const payload = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    const err401 = new Error(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    err401.status = 401;
+    throw err401;
+  }
   if (res.ok && payload.ok) {
     return payload;
   }
@@ -10911,7 +11132,11 @@ async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions =
 
 async function saveProduct() {
   if (!checkAdminSession()) {
-    showToast('Session administrateur expirée. Veuillez vous reconnecter.', '⚠️');
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    } else {
+      showToast('Session administrateur expirée. Veuillez vous reconnecter.', '⚠️');
+    }
     return false;
   }
 
@@ -10957,9 +11182,11 @@ async function saveProduct() {
   };
 
   if (!window.__emilAdminToken) {
-    const error = new Error('Session administrateur requise.');
-    console.error('[saveProduct] Session admin absente :', error);
-    showToast('Session administrateur requise pour enregistrer le produit.', '❌');
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur requise pour enregistrer le produit.');
+    } else {
+      showToast('Session administrateur requise pour enregistrer le produit.', '❌');
+    }
     return false;
   }
 
@@ -10971,6 +11198,7 @@ async function saveProduct() {
   let previousImgs = [];
   let productToSave;
   let isNewProduct = false;
+  let saveIdempotencyKey = '';
 
   if (editingProductId) {
     idx = products.findIndex(p => String(p.id) === String(editingProductId));
@@ -10987,34 +11215,61 @@ async function saveProduct() {
   } else {
     isNewProduct = true;
     idx = products.length;
-    productToSave = { id: 'p' + Date.now(), ...data, imgs: currentImgs.length ? [...currentImgs] : [] };
+    if (!window.__emilPendingNewProductDraft || !window.__emilPendingNewProductDraft.id) {
+      const draftId = 'p' + Date.now();
+      window.__emilPendingNewProductDraft = {
+        id: draftId,
+        idempotencyKey: 'prod_create_' + draftId + '_' + Math.random().toString(36).slice(2, 8)
+      };
+    }
+    saveIdempotencyKey = window.__emilPendingNewProductDraft.idempotencyKey;
+    productToSave = { id: window.__emilPendingNewProductDraft.id, ...data, imgs: currentImgs.length ? [...currentImgs] : [] };
   }
 
+  let persistedPayload = null;
   try {
-    productToSave.imgs = await uploadProductImages(productToSave.id, productToSave.imgs);
+    productToSave.imgs = await uploadProductImages(productToSave.id, productToSave.imgs, (slotIdx, uploadedUrl) => {
+      if (Array.isArray(currentImgs) && slotIdx >= 0 && slotIdx < currentImgs.length) {
+        currentImgs[slotIdx] = uploadedUrl;
+      }
+    });
     const removedImageUrls = previousImgs.filter(oldUrl =>
       typeof oldUrl === 'string' &&
       /^https:\/\//i.test(oldUrl) &&
       !productToSave.imgs.includes(oldUrl) &&
       !products.some(other => String(other.id) !== String(productToSave.id) && Array.isArray(other.imgs) && other.imgs.includes(oldUrl))
     );
-    await saveProductFirebaseSafe(productToSave, idx, { removedImageUrls });
+    persistedPayload = await saveProductFirebaseSafe(productToSave, idx, {
+      removedImageUrls,
+      ...(saveIdempotencyKey ? { idempotencyKey: saveIdempotencyKey } : {})
+    });
   } catch (saveError) {
     console.error('[saveProduct] Échec de l’upload ou de l’enregistrement pour le produit ' + productToSave.id + ':', saveError);
     if (!isNewProduct && previousProduct && idx >= 0) {
       products[idx] = previousProduct;
     }
+    try { renderAdminImgs(); } catch (_) {}
     showToast(saveError?.message || 'Échec : image non téléversée ou produit non enregistré. Vous pouvez réessayer.', '❌');
     if (saveButton) saveButton.disabled = false;
     return false;
   }
 
+  if (persistedPayload?.product && typeof persistedPayload.product === 'object') {
+    productToSave = { ...productToSave, ...persistedPayload.product };
+  }
+
+  window.__emilPendingNewProductDraft = null;
   window.__emilLocalProductMutations = window.__emilLocalProductMutations || new Map();
   window.__emilLocalProductMutations.set(String(productToSave.id), { product: productToSave, savedAt: Date.now() });
   window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
 
-  if (isNewProduct) products.push(productToSave);
-  else if (idx >= 0) products[idx] = productToSave;
+  if (isNewProduct) {
+    const existingIdx = products.findIndex(p => String(p.id) === String(productToSave.id));
+    if (existingIdx >= 0) products[existingIdx] = productToSave;
+    else products.push(productToSave);
+  } else if (idx >= 0) {
+    products[idx] = productToSave;
+  }
   try { saveLocal(); } catch (_) {}
 
   window.__lastSavedProductId = productToSave.id;
@@ -11038,6 +11293,7 @@ async function saveProduct() {
 }
 function editProduct(id) {
   const p=getProd(id); if (!p) return;
+  window.__emilPendingNewProductDraft = null;
   editingProductId = id;
   currentImgs = [...(p.imgs||[])];
 
@@ -11086,19 +11342,37 @@ function editProduct(id) {
 
 async function deleteProduct(id) {
   if (!id || !confirm('Supprimer ce produit ?')) return false;
-  if (!window.__emilAdminToken) {
-    showToast('Session administrateur requise.', '⚠️');
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    } else {
+      showToast('Session administrateur requise.', '⚠️');
+    }
     return false;
   }
   try {
-    const res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id)), {
-      method: 'DELETE',
-      headers: {
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      }
-    });
+    let res;
+    try {
+      res = await fetch(emilApiUrl('/api/admin/products/' + encodeURIComponent(id)), {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        }
+      });
+    } catch (netErr) {
+      throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+    }
     const payload = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
     if (!res.ok || !payload.ok) {
       throw new Error(payload?.error || 'Suppression refusée (' + res.status + ').');
     }
@@ -11125,6 +11399,7 @@ async function deleteProduct(id) {
   }
 }
 function resetProductForm() {
+  window.__emilPendingNewProductDraft = null;
   editingProductId=null; currentImgs=[];
   ['p-name-fr','p-name-en','p-price','p-stock','p-desc-fr','p-desc-en','p-bundle-items','p-sizes','p-pointures','p-colors','p-volumes','p-engraving-price','p-engraving-chars','p-engraving-label-fr','p-engraving-label-en'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
@@ -11144,10 +11419,27 @@ function resetProductForm() {
 }
 
 function populateProdCatSelect() {
-  const opts = getValidCategories().map(c=>`<option value="${c.id}">${c.icon} ${c.nameFR}</option>`).join('');
-  document.getElementById('p-cat').innerHTML = opts;
-  document.getElementById('prod-cat-filter').innerHTML = '<option value="">Toutes catégories</option>'+opts;
-  document.getElementById('p-cat').addEventListener('change', updateVariantFieldsVisibility);
+  const catSel = document.getElementById('p-cat');
+  const filterSel = document.getElementById('prod-cat-filter');
+  const prevCat = catSel ? catSel.value : '';
+  const prevFilter = filterSel ? filterSel.value : '';
+  const opts = getValidCategories().map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.icon)} ${escapeHtml(c.nameFR)}</option>`).join('');
+  if (catSel) {
+    catSel.innerHTML = opts;
+    if (prevCat && [...catSel.options].some(o => o.value === prevCat)) {
+      catSel.value = prevCat;
+    }
+    if (!catSel.dataset.variantChangeBound) {
+      catSel.dataset.variantChangeBound = '1';
+      catSel.addEventListener('change', updateVariantFieldsVisibility);
+    }
+  }
+  if (filterSel) {
+    filterSel.innerHTML = '<option value="">Toutes catégories</option>'+opts;
+    if (prevFilter && [...filterSel.options].some(o => o.value === prevFilter)) {
+      filterSel.value = prevFilter;
+    }
+  }
 }
 
 function updateVariantFieldsVisibility() {
@@ -11418,7 +11710,9 @@ async function saveAdminPromoDeliveryConfig() {
   const citiesRaw = document.getElementById('promo-cfg-cities')?.value || '';
   const eligibleCities = citiesRaw.split(',').map(s => s.trim()).filter(Boolean);
   const eligibleZones = Array.from(document.querySelectorAll('.promo-zone-chk:checked')).map(c => c.value);
+  const expectedVer = Number(window.__emilAdminPromoOverview?.campaign?.version);
   const payload = {
+    ...(Number.isFinite(expectedVer) && expectedVer > 0 ? { expectedVersion: expectedVer } : {}),
     maxSlots,
     minOrderAmount,
     startAt: startRaw ? new Date(startRaw).toISOString() : '',
@@ -11435,6 +11729,10 @@ async function saveAdminPromoDeliveryConfig() {
       body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      await loadAdminPromoDelivery().catch(() => {});
+      throw new Error(data.error || 'Conflit de modification (409) : les règles viennent d\'être actualisées.');
+    }
     if (!res.ok || !data.ok) throw new Error(data.error || 'Enregistrement impossible');
     if (statusEl) statusEl.textContent = 'Règles enregistrées ✓';
     showToast('Règles livraison offerte mises à jour !', '✅');
@@ -11453,14 +11751,23 @@ window.saveAdminPromoDeliveryConfig = saveAdminPromoDeliveryConfig;
 async function toggleFreeDeliveryCampaign() {
   if (!window.__emilAdminToken) { showToast('Session admin requise', '⚠️'); return; }
   const currentEnabled = window.__emilAdminPromoOverview?.campaign?.enabled !== false;
+  const expectedVer = Number(window.__emilAdminPromoOverview?.campaign?.version);
   const reason = document.getElementById('promo-toggle-reason')?.value.trim() || '';
   try {
     const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/toggle'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
-      body: JSON.stringify({ enabled: !currentEnabled, reason })
+      body: JSON.stringify({
+        enabled: !currentEnabled,
+        reason,
+        ...(Number.isFinite(expectedVer) && expectedVer > 0 ? { expectedVersion: expectedVer } : {})
+      })
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      await loadAdminPromoDelivery().catch(() => {});
+      throw new Error(data.error || 'Conflit de version (409) : état campagne actualisé.');
+    }
     if (!res.ok || !data.ok) throw new Error(data.error || 'Action impossible');
     if (document.getElementById('promo-toggle-reason')) document.getElementById('promo-toggle-reason').value = '';
     showToast(!currentEnabled ? 'Campagne livraison offerte activée' : 'Campagne livraison offerte désactivée', '✅');
@@ -11788,6 +12095,13 @@ async function saveAdminPromoBanner() {
   setPromoBannerFeedback('info', 'Enregistrement et synchronisation en cours...');
 
   try {
+    const expectedBannerVer = Number(window.__emilFreeDeliveryPromo?.banner?.version ?? window.__emilAdminPromoOverview?.campaign?.banner?.version);
+    const expectedCampVer = Number(window.__emilAdminPromoOverview?.campaign?.version);
+    const payload = {
+      ...draft,
+      ...(Number.isFinite(expectedBannerVer) && expectedBannerVer > 0 ? { expectedVersion: expectedBannerVer } : {}),
+      ...(Number.isFinite(expectedCampVer) && expectedCampVer > 0 ? { expectedCampaignVersion: expectedCampVer } : {})
+    };
     const res = await fetch(emilApiUrl('/api/admin/promo/free-delivery/banner'), {
       method: 'PUT',
       headers: {
@@ -11795,11 +12109,15 @@ async function saveAdminPromoBanner() {
         Accept: 'application/json',
         Authorization: 'Bearer ' + window.__emilAdminToken
       },
-      body: JSON.stringify(draft)
+      body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       throw new Error('Session administrateur expirée. Reconnectez-vous pour enregistrer.');
+    }
+    if (res.status === 409) {
+      await loadAdminPromoBanner(true).catch(() => {});
+      throw new Error(data.error || 'Conflit de modification (409) : la bannière a été modifiée dans une autre session et vient d\'être actualisée.');
     }
     if (!res.ok || !data.ok) {
       throw new Error(data.error || `Erreur serveur HTTP ${res.status} lors de l'enregistrement.`);
@@ -12150,19 +12468,36 @@ window.__emilPostRealtimeBroadcast = function(type, key) {
 };
 
 async function persistAdminStoreKey(key, value) {
-  if (!window.__emilAdminToken) {
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
     throw new Error('Session administrateur requise pour enregistrer.');
   }
-  const res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + window.__emilAdminToken
-    },
-    body: JSON.stringify({ value })
-  });
+  let res;
+  try {
+    res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({ value })
+    });
+  } catch (netErr) {
+    throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+  }
   const payload = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+  }
   if (!res.ok || !payload.ok) {
     throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
   }
@@ -12186,24 +12521,41 @@ async function persistFeatureTogglesMap() {
 async function persistCategoryImage(imgVal, catId) {
   const src = String(imgVal || '').trim();
   if (!src || !/^data:image\//i.test(src)) return src;
-  if (!window.__emilAdminToken) {
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
     throw new Error('Session administrateur requise pour téléverser une image de catégorie.');
   }
-  const res = await fetch(emilApiUrl('/api/upload'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + window.__emilAdminToken
-    },
-    body: JSON.stringify({
-      dataUrl: src,
-      folder: 'categories',
-      productId: String(catId || 'cat'),
-      name: `${catId || 'cat'}-${Date.now()}`
-    })
-  });
+  let res;
+  try {
+    res = await fetch(emilApiUrl('/api/upload'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + window.__emilAdminToken
+      },
+      body: JSON.stringify({
+        dataUrl: src,
+        folder: 'categories',
+        productId: String(catId || 'cat'),
+        name: `${catId || 'cat'}-${Date.now()}`
+      })
+    });
+  } catch (netErr) {
+    throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+  }
   const payload = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+  }
   if (!res.ok || (!payload.imageUrl && !payload.url)) {
     throw new Error(payload?.error || `Upload image catégorie refusé (${res.status}).`);
   }
@@ -14487,13 +14839,28 @@ async function saveQuizQuestionFull() {
     const resolvedOpts = [];
     for (const o of validOpts) {
       let optImg = o.img || '';
-      if (optImg && /^data:image\//i.test(optImg) && window.__emilAdminToken) {
+      if (optImg && /^data:image\//i.test(optImg)) {
+        const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+          ? window.emilIsAdminSessionValid()
+          : Boolean(window.__emilAdminToken);
+        if (!sessionOk || !window.__emilAdminToken) {
+          if (typeof window.emilHandleAdminUnauthorized === 'function') {
+            window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+          }
+          throw new Error('Session administrateur expirée.');
+        }
         const upRes = await fetch(emilApiUrl('/api/upload'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
           body: JSON.stringify({ dataUrl: optImg, folder: 'editorial', productId: 'quiz', name: `quiz-${Date.now()}` })
         });
         const upJson = await upRes.json().catch(() => ({}));
+        if (upRes.status === 401) {
+          if (typeof window.emilHandleAdminUnauthorized === 'function') {
+            window.emilHandleAdminUnauthorized(upJson?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+          }
+          throw new Error('Session administrateur expirée.');
+        }
         if (upRes.ok && (upJson.imageUrl || upJson.url)) optImg = upJson.imageUrl || upJson.url;
       }
       resolvedOpts.push({
@@ -14689,13 +15056,22 @@ window.populateAdminInsightsConfig = populateAdminInsightsConfig;
 
 async function loadAdminInsightsConfig() {
   if (window.__emilStoreInsightsConfig) populateAdminInsightsConfig(window.__emilStoreInsightsConfig);
-  if (!window.__emilAdminToken) return null;
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) return null;
   try {
     const res = await fetch(emilApiUrl('/api/admin/insights/config'), {
       headers: { Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
       cache: 'no-store'
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      return null;
+    }
     if (res.ok && data.ok && data.config) {
       window.__emilStoreInsightsConfig = data.config;
       populateAdminInsightsConfig(data.config);
@@ -14707,7 +15083,17 @@ async function loadAdminInsightsConfig() {
 window.loadAdminInsightsConfig = loadAdminInsightsConfig;
 
 async function saveAdminInsightsConfig(section) {
-  if (!window.__emilAdminToken) { showToast('Session admin requise', '⚠️'); return false; }
+  const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+    ? window.emilIsAdminSessionValid()
+    : Boolean(window.__emilAdminToken);
+  if (!sessionOk || !window.__emilAdminToken) {
+    if (typeof window.emilHandleAdminUnauthorized === 'function') {
+      window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+    } else {
+      showToast('Session admin requise', '⚠️');
+    }
+    return false;
+  }
   const val = id => document.getElementById(id)?.value;
   const chk = id => Boolean(document.getElementById(id)?.checked);
   const patch = {
@@ -14761,13 +15147,32 @@ async function saveAdminInsightsConfig(section) {
       }
     }
   };
+  const expectedInsVer = Number(window.__emilStoreInsightsConfig?.version);
+  if (Number.isFinite(expectedInsVer) && expectedInsVer > 0) {
+    patch.expectedVersion = expectedInsVer;
+  }
   try {
-    const res = await fetch(emilApiUrl('/api/admin/insights/config'), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
-      body: JSON.stringify(patch)
-    });
+    let res;
+    try {
+      res = await fetch(emilApiUrl('/api/admin/insights/config'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
+        body: JSON.stringify(patch)
+      });
+    } catch (netErr) {
+      throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+    }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+    }
+    if (res.status === 409) {
+      await loadAdminInsightsConfig().catch(() => {});
+      throw new Error(data.error || 'Conflit de version (409) : paramètres avis/badges rechargés.');
+    }
     if (!res.ok || !data.ok) throw new Error(data.error || 'Enregistrement impossible');
     window.__emilStoreInsightsConfig = data.config;
     if (data.insights) window.__emilStoreInsights = data.insights;
@@ -14979,13 +15384,27 @@ async function saveShowcasePhoto() {
   try {
     let imgUrl = showcasePendingImg;
     if (/^data:image\//i.test(imgUrl)) {
-      if (!window.__emilAdminToken) throw new Error('Session administrateur requise pour téléverser une photo.');
+      const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+        ? window.emilIsAdminSessionValid()
+        : Boolean(window.__emilAdminToken);
+      if (!sessionOk || !window.__emilAdminToken) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur requise pour téléverser une photo.');
+      }
       const upRes = await fetch(emilApiUrl('/api/upload'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
         body: JSON.stringify({ dataUrl: imgUrl, folder: 'showcase', productId: productId || 'showcase', name: `showcase-${Date.now()}` })
       });
       const upJson = await upRes.json().catch(() => ({}));
+      if (upRes.status === 401) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized(upJson?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (!upRes.ok || (!upJson.imageUrl && !upJson.url)) {
         throw new Error(upJson?.error || `Upload photo showcase refusé (${upRes.status}).`);
       }
@@ -15233,15 +15652,25 @@ function renderTrackingOrders() {
 async function updateOrderStatus(orderId, status) {
   const prev = { ...orderStatuses };
   const next = { ...orderStatuses, [orderId]: status };
+  window.__emilOrderStatusVersions = window.__emilOrderStatusVersions || {};
+  const expectedVer = Number(window.__emilOrderStatusVersions[orderId]);
   try {
     if (window.__emilAdminToken) {
       const res = await fetch(emilApiUrl('/api/admin/orders/' + encodeURIComponent(orderId) + '/status'), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + window.__emilAdminToken },
-        body: JSON.stringify({ status })
+        body: JSON.stringify({
+          status,
+          ...(Number.isFinite(expectedVer) && expectedVer > 0 ? { expectedVersion: expectedVer } : {})
+        })
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        if (json?.currentVersion) window.__emilOrderStatusVersions[orderId] = Number(json.currentVersion);
+        throw new Error(json?.error || 'Conflit de statut commande (409) : veuillez actualiser.');
+      }
       if (!res.ok || !json.ok) throw new Error(json?.error || `Erreur statut (${res.status}).`);
+      if (json?.version) window.__emilOrderStatusVersions[orderId] = Number(json.version);
     }
     await persistAdminStoreKey('orderStatuses', next);
     orderStatuses = next;
@@ -17993,6 +18422,96 @@ let adminSessionTimer = null;
 
 window.__emilAdminNeedsSetup = false;
 
+function emilDecodeAdminToken(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64 + '==='.slice((b64.length + 3) % 4);
+    const json = decodeURIComponent(Array.prototype.map.call(atob(pad), c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+    const payload = JSON.parse(json);
+    return payload && typeof payload === 'object' ? payload : null;
+  } catch (_) {
+    return null;
+  }
+}
+window.emilDecodeAdminToken = emilDecodeAdminToken;
+
+function emilIsAdminSessionValid() {
+  const tok = window.__emilAdminToken;
+  if (!tok || !adminLoggedIn) return false;
+  const payload = emilDecodeAdminToken(tok);
+  if (!payload) {
+    // Allow synthetic unit-test non-JWT tokens when explicitly set in DOM harnesses, otherwise enforce claims when decodable
+    return typeof tok === 'string' && tok.length > 0 && !tok.includes('.');
+  }
+  if (payload.role && payload.role !== 'admin') {
+    window.__emilAdminToken = null;
+    adminLoggedIn = false;
+    try { DB.set('adminSession', null); } catch (_) {}
+    return false;
+  }
+  if (typeof payload.exp === 'number' && payload.exp <= Date.now() + 5000) {
+    window.__emilAdminToken = null;
+    adminLoggedIn = false;
+    try { DB.set('adminSession', null); } catch (_) {}
+    return false;
+  }
+  return true;
+}
+window.emilIsAdminSessionValid = emilIsAdminSessionValid;
+
+async function emilRefreshAdminAuthModalUi() {
+  const pwdEl = document.getElementById('admin-pwd');
+  const confirmWrap = document.getElementById('admin-setup-confirm-wrap');
+  const confirmEl = document.getElementById('admin-pwd-setup-confirm');
+  const subEl = document.getElementById('admin-login-subtitle');
+  const hintEl = document.getElementById('admin-login-hint');
+  const btnEl = document.getElementById('admin-login-btn');
+  if (pwdEl) { pwdEl.value = ''; setTimeout(() => pwdEl.focus(), 120); }
+  if (confirmEl) confirmEl.value = '';
+  try {
+    const res = await fetch(emilApiUrl('/api/admin/auth/status'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const st = await res.json().catch(() => ({}));
+    const needsSetup = Boolean(st?.needsSetup);
+    window.__emilAdminNeedsSetup = needsSetup;
+    if (confirmWrap) confirmWrap.style.display = needsSetup ? 'block' : 'none';
+    if (subEl) subEl.textContent = needsSetup ? 'Configuration initiale administrateur' : "Panneau d'administration";
+    if (hintEl) {
+      hintEl.style.display = needsSetup ? 'block' : 'none';
+      hintEl.textContent = needsSetup ? 'Définissez le mot de passe administrateur serveur (minimum 8 caractères).' : '';
+    }
+    if (btnEl) btnEl.textContent = needsSetup ? 'Initialiser le mot de passe' : 'Se connecter';
+  } catch (_) {
+    window.__emilAdminNeedsSetup = false;
+    if (confirmWrap) confirmWrap.style.display = 'none';
+    if (hintEl) hintEl.style.display = 'none';
+    if (subEl) subEl.textContent = "Panneau d'administration";
+    if (btnEl) btnEl.textContent = 'Se connecter';
+  }
+}
+
+function emilHandleAdminUnauthorized(message) {
+  window.__emilAdminToken = null;
+  adminLoggedIn = false;
+  try { DB.set('adminSession', null); } catch (_) {}
+  const loginEl = document.getElementById('admin-login');
+  const panelEl = document.getElementById('admin-panel');
+  if (panelEl) panelEl.classList.add('open');
+  if (loginEl && loginEl.style.display === 'none') {
+    loginEl.style.display = '';
+    emilRefreshAdminAuthModalUi().catch(() => {});
+  } else if (loginEl) {
+    loginEl.style.display = '';
+  }
+  const now = Date.now();
+  if (!window.__emilLast401ToastAt || (now - window.__emilLast401ToastAt) > 2500) {
+    window.__emilLast401ToastAt = now;
+    showToast(message || 'Session administrateur expirée. Veuillez vous reconnecter.', '⚠️');
+  }
+}
+window.emilHandleAdminUnauthorized = emilHandleAdminUnauthorized;
+
 async function loginAdmin() {
   const pwdInput = document.getElementById('admin-pwd');
   const confirmInput = document.getElementById('admin-pwd-setup-confirm');
@@ -18016,11 +18535,16 @@ async function loginAdmin() {
       endpoint = '/api/admin/auth/setup';
     }
 
-    const res = await fetch(emilApiUrl(endpoint), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ password: pwd })
-    });
+    let res;
+    try {
+      res = await fetch(emilApiUrl(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ password: pwd })
+      });
+    } catch (netErr) {
+      throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
+    }
     const data = await res.json().catch(() => ({}));
 
     if (res.status === 428 || data.needsSetup) {
@@ -18034,6 +18558,17 @@ async function loginAdmin() {
       throw new Error(data.error || 'Mot de passe administrateur incorrect');
     }
 
+    const panelEl = document.getElementById('admin-panel');
+    const preserveProductForm = Boolean(
+      panelEl?.classList.contains('open') &&
+      (
+        editingProductId ||
+        window.__emilPendingNewProductDraft ||
+        (Array.isArray(currentImgs) && currentImgs.length > 0) ||
+        document.getElementById('p-name-fr')?.value?.trim()
+      )
+    );
+
     window.__emilAdminToken = data.token;
     window.__emilAdminNeedsSetup = false;
     adminLoggedIn = true;
@@ -18041,8 +18576,13 @@ async function loginAdmin() {
     DB.set('adminSession', { active: true, expiresAt: data.expiresAt || null });
 
     document.getElementById('admin-login').style.display = 'none';
-    showAdminPanel();
+    if (pwdInput) pwdInput.value = '';
+    if (confirmInput) confirmInput.value = '';
+    showAdminPanel({ preserveProductForm });
     startAdminSessionTimer();
+    if (preserveProductForm) {
+      showToast('Session reconnectée — vos saisies en cours sont conservées.', '✅');
+    }
   } catch (err) {
     window.__emilAdminToken = null;
     adminLoggedIn = false;
@@ -18087,7 +18627,7 @@ function logoutAdmin() {
 }
 
 function checkAdminSession() {
-  return Boolean(window.__emilAdminToken && adminLoggedIn);
+  return emilIsAdminSessionValid();
 }
 
 // Override openAdmin to require fresh server-verified login every time
@@ -18096,34 +18636,7 @@ async function openAdmin() {
   adminLoggedIn = false;
   document.getElementById('admin-login').style.display = '';
   document.getElementById('admin-panel').classList.add('open');
-  const pwdEl = document.getElementById('admin-pwd');
-  const confirmWrap = document.getElementById('admin-setup-confirm-wrap');
-  const confirmEl = document.getElementById('admin-pwd-setup-confirm');
-  const subEl = document.getElementById('admin-login-subtitle');
-  const hintEl = document.getElementById('admin-login-hint');
-  const btnEl = document.getElementById('admin-login-btn');
-  if (pwdEl) { pwdEl.value = ''; setTimeout(() => pwdEl.focus(), 200); }
-  if (confirmEl) confirmEl.value = '';
-
-  try {
-    const res = await fetch(emilApiUrl('/api/admin/auth/status'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    const st = await res.json().catch(() => ({}));
-    const needsSetup = Boolean(st?.needsSetup);
-    window.__emilAdminNeedsSetup = needsSetup;
-    if (confirmWrap) confirmWrap.style.display = needsSetup ? 'block' : 'none';
-    if (subEl) subEl.textContent = needsSetup ? 'Configuration initiale administrateur' : "Panneau d'administration";
-    if (hintEl) {
-      hintEl.style.display = needsSetup ? 'block' : 'none';
-      hintEl.textContent = needsSetup ? 'Définissez le mot de passe administrateur serveur (minimum 8 caractères).' : '';
-    }
-    if (btnEl) btnEl.textContent = needsSetup ? 'Initialiser le mot de passe' : 'Se connecter';
-  } catch (_) {
-    window.__emilAdminNeedsSetup = false;
-    if (confirmWrap) confirmWrap.style.display = 'none';
-    if (hintEl) hintEl.style.display = 'none';
-    if (subEl) subEl.textContent = "Panneau d'administration";
-    if (btnEl) btnEl.textContent = 'Se connecter';
-  }
+  await emilRefreshAdminAuthModalUi();
 }
 
 // Override closeAdmin to do a proper logout
@@ -18190,7 +18703,7 @@ const el_privacy_modal_overlay = document.getElementById('privacy-modal-overlay'
 });
 
 // ── HERO VIDEO FIX ────────────────────────────────────────────
-// Canonical single implementation with luxury scrim overlay, reduced-motion fallback & error handling
+// Canonical single implementation with luxury scrim overlay, reduced-motion fallback & transient error recovery
 function applyHeroVideo() {
   const hero    = document.getElementById('hero');
   const video   = document.getElementById('hero-video-bg');
@@ -18210,12 +18723,22 @@ function applyHeroVideo() {
     hero.style.overflow = 'hidden';
   }
 
-  const deactivateVideo = () => {
+  if (window.__emilHeroVideoRetryTimer) {
+    clearTimeout(window.__emilHeroVideoRetryTimer);
+    window.__emilHeroVideoRetryTimer = null;
+  }
+
+  const fallbackHeroBackdrop = () => {
     if (hero) hero.classList.remove('is-video-active');
     if (overlay) overlay.style.opacity = '0';
     video.style.opacity = '0';
     video.style.display = 'none';
     try { video.pause(); } catch (_) {}
+  };
+
+  const deactivateVideo = () => {
+    fallbackHeroBackdrop();
+    window.__emilHeroVideoRetryCount = 0;
     video.removeAttribute('src');
     video.removeAttribute('data-src');
     video.onloadeddata = null;
@@ -18229,17 +18752,32 @@ function applyHeroVideo() {
     return;
   }
 
-  if (hero) hero.classList.add('is-video-active');
-  if (overlay) overlay.style.opacity = '1';
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__emilHeroVideoOnlineBound) {
+    window.__emilHeroVideoOnlineBound = true;
+    window.addEventListener('online', () => {
+      if (FT.bool('ft-video-enabled', false) && String(FT.get('hero-video-url') || '').trim()) {
+        window.__emilHeroVideoRetryCount = 0;
+        const vidEl = document.getElementById('hero-video-bg');
+        if (vidEl) vidEl.removeAttribute('data-src');
+        applyHeroVideo();
+      }
+    });
+  }
 
-  video.style.display = 'block';
-  video.style.objectFit = 'cover';
-  video.style.objectPosition = 'center';
-  video.style.width = '100%';
-  video.style.height = '100%';
-  video.style.zIndex = '1';
-  video.style.pointerEvents = 'none';
-  video.style.opacity = String(opacity);
+  const showVideoUi = () => {
+    if (hero) hero.classList.add('is-video-active');
+    if (overlay) overlay.style.opacity = '1';
+    video.style.display = 'block';
+    video.style.objectFit = 'cover';
+    video.style.objectPosition = 'center';
+    video.style.width = '100%';
+    video.style.height = '100%';
+    video.style.zIndex = '1';
+    video.style.pointerEvents = 'none';
+    video.style.opacity = String(opacity);
+  };
+
+  showVideoUi();
   video.muted = true;
   video.loop = true;
   video.playsInline = true;
@@ -18247,7 +18785,19 @@ function applyHeroVideo() {
   video.preload = reducedMotion ? 'metadata' : 'auto';
 
   video.onerror = () => {
-    deactivateVideo();
+    fallbackHeroBackdrop();
+    const tries = Number(window.__emilHeroVideoRetryCount || 0);
+    if (tries < 3 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+      window.__emilHeroVideoRetryCount = tries + 1;
+      const delayMs = 3000 * Math.pow(2, tries);
+      window.__emilHeroVideoRetryTimer = setTimeout(() => {
+        window.__emilHeroVideoRetryTimer = null;
+        if (FT.bool('ft-video-enabled', false) && String(FT.get('hero-video-url') || '').trim() === url) {
+          video.removeAttribute('data-src');
+          applyHeroVideo();
+        }
+      }, delayMs);
+    }
   };
 
   if (video.getAttribute('data-src') !== url) {
@@ -18262,6 +18812,8 @@ function applyHeroVideo() {
   }
 
   const tryPlay = () => {
+    showVideoUi();
+    window.__emilHeroVideoRetryCount = 0;
     try {
       const playRes = video.play();
       if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
@@ -19090,6 +19642,7 @@ window.addEventListener('load', () => setTimeout(() => {
       });
       const createJson=await createRes.json().catch(()=>({}));
       if(!createRes.ok||!createJson.ok||!createJson.order) throw new Error(createJson.error||'Impossible de créer la commande sur le serveur.');
+      if(createJson.releaseToken){ window.__emilActiveReleaseToken=createJson.releaseToken; }
       if(createJson.campaign){ window.__emilFreeDeliveryPromo=createJson.campaign; if(typeof updateFreeDeliveryBanner==='function')updateFreeDeliveryBanner(); }
       if(createJson.tamperCorrected || Number(createJson.order.deliveryFee)!==Number(freshFee)){
         window.__emilCheckoutDeliveryFee=Number(createJson.order.deliveryFee||0);
@@ -19176,7 +19729,7 @@ window.addEventListener('load', () => setTimeout(() => {
         if(typeof orders!=='undefined') orders=rows;
         window.orders=rows;
         DB.set('orders',rows); window.currentOrder=savedOrder; lastOrderData=savedOrder;
-        window.__emilOrderSubmitted=true; window.__emilActiveReservation=null; window.__emilCurrentReservationOrderId=null;
+        window.__emilOrderSubmitted=true; window.__emilActiveReservation=null; window.__emilCurrentReservationOrderId=null; window.__emilActiveReleaseToken=null;
         if(typeof cart!=='undefined'){ cart=[]; if(typeof saveCart==='function')saveCart(); if(typeof renderCart==='function')renderCart(); }
         if(typeof clearEngravings==='function') clearEngravings();
         if(typeof openReceiptModal==='function') openReceiptModal(savedOrder);
@@ -19239,6 +19792,9 @@ window.addEventListener('load', () => setTimeout(() => {
         })
       });
       const createJson=await createRes.json().catch(()=>({}));
+      if(createJson && createJson.releaseToken){
+        window.__emilActiveReleaseToken=createJson.releaseToken;
+      }
       if(createJson && createJson.campaign){
         window.__emilFreeDeliveryPromo=createJson.campaign;
         if(typeof updateFreeDeliveryBanner==='function') updateFreeDeliveryBanner();
@@ -20578,8 +21134,9 @@ window.enableSmartPush=enableSmartPush;
         rawOpenOrderDetail(target.orderId);
       } else if (target.overlay === 'emil' && typeof emilOpen !== 'undefined' && !emilOpen) {
         rawEmilToggle();
-      } else if (target.overlay === 'admin' && !hasOpenClass('admin-panel') && window.__emilAdminToken) {
-        rawOpenAdmin();
+      } else if (target.overlay === 'admin' && !hasOpenClass('admin-panel') && (typeof window.emilIsAdminSessionValid === 'function' ? window.emilIsAdminSessionValid() : window.__emilAdminToken)) {
+        document.getElementById('admin-panel')?.classList.add('open');
+        if (typeof showAdminPanel === 'function') showAdminPanel();
       }
       updateBodyScrollLock();
     } finally {

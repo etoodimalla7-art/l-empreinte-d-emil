@@ -209,6 +209,7 @@ function defaultState() {
       id: CAMPAIGN_ID,
       slug: CAMPAIGN_ID,
       name: 'Livraison offerte',
+      version: 1,
       enabled: true,
       maxSlots: DEFAULT_MAX_SLOTS,
       startAt: null,
@@ -223,6 +224,7 @@ function defaultState() {
     reservations: [],
     orders: [],
     auditLogs: [],
+    consumedReleaseTokens: {},
     adminAuth: {
       passwordHash: null,
       tokenSecret: crypto.randomBytes(32).toString('hex')
@@ -283,6 +285,7 @@ function verifyToken(token, secret, nowMs = Date.now()) {
 export function createPromoEngine({
   stateFile = path.resolve(process.cwd(), 'backend', 'data', 'promo-state.json'),
   getSupabaseClient = () => null,
+  getFirebaseAdminDb = () => null,
   getPricingOverrides = null,
   getNow = () => Date.now(),
   reservationTtlMs = DEFAULT_RESERVATION_TTL_MS,
@@ -303,46 +306,180 @@ export function createPromoEngine({
     return run;
   }
 
+  function hydrateNormalizedState(parsed, base) {
+    const next = {
+      ...base,
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      campaign: {
+        ...base.campaign,
+        ...(parsed?.campaign || {}),
+        version: Math.max(1, Number(parsed?.campaign?.version || 1))
+      },
+      reservations: Array.isArray(parsed?.reservations) ? parsed.reservations : [],
+      orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
+      auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
+      consumedReleaseTokens: parsed?.consumedReleaseTokens && typeof parsed.consumedReleaseTokens === 'object' && !Array.isArray(parsed.consumedReleaseTokens)
+        ? { ...parsed.consumedReleaseTokens }
+        : {},
+      adminAuth: {
+        ...base.adminAuth,
+        ...(parsed?.adminAuth || {})
+      }
+    };
+    if (!next.adminAuth.tokenSecret) {
+      next.adminAuth.tokenSecret = base.adminAuth.tokenSecret;
+    }
+    return next;
+  }
+
+  const SUPABASE_STORE_TABLE = String(process.env.SUPABASE_TABLE || 'store_data').trim() || 'store_data';
+  const INTERNAL_ADMIN_AUTH_KEY = '_serverAdminAuth';
+
+  async function readSupabaseAdminAuthFallback() {
+    const client = getSupabaseClient?.();
+    if (!client || typeof client.from !== 'function') return null;
+    try {
+      const selectRes = client.from(SUPABASE_STORE_TABLE)?.select?.('value');
+      if (!selectRes || typeof selectRes.eq !== 'function') return null;
+      const { data, error } = await selectRes.eq('key', INTERNAL_ADMIN_AUTH_KEY).maybeSingle();
+      if (error || !data?.value || typeof data.value !== 'object') return null;
+      return data.value;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeSupabaseAdminAuthFallback(adminAuth) {
+    const client = getSupabaseClient?.();
+    if (!client || typeof client.from !== 'function' || !adminAuth || typeof adminAuth !== 'object') return false;
+    try {
+      const tableApi = client.from(SUPABASE_STORE_TABLE);
+      if (!tableApi || typeof tableApi.upsert !== 'function') return false;
+      const { error } = await tableApi.upsert(
+        {
+          key: INTERNAL_ADMIN_AUTH_KEY,
+          value: {
+            ...(adminAuth.passwordHash ? { passwordHash: adminAuth.passwordHash } : {}),
+            ...(adminAuth.tokenSecret ? { tokenSecret: adminAuth.tokenSecret } : {}),
+            updatedAt: new Date(getNow()).toISOString()
+          },
+          updated_at: new Date(getNow()).toISOString()
+        },
+        { onConflict: 'key' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+
+  async function persistAdminAuthMirrors(adminAuth) {
+    if (!adminAuth || typeof adminAuth !== 'object') return;
+    const tasks = [];
+    const fbDb = getFirebaseAdminDb?.();
+    if (fbDb && typeof fbDb.ref === 'function') {
+      tasks.push(fbDb.ref('promoEngine/adminAuth').set(adminAuth).catch(() => {}));
+    }
+    tasks.push(writeSupabaseAdminAuthFallback(adminAuth).catch(() => false));
+    if (tasks.length) {
+      await Promise.all(tasks).catch(() => {});
+    }
+  }
+
   async function ensureLoaded() {
     if (state) return state;
+    const base = defaultState();
+    let localParsed = null;
     if (stateFile) {
       try {
         const raw = await fs.readFile(stateFile, 'utf8');
-        const parsed = JSON.parse(raw);
-        const base = defaultState();
-        state = {
-          ...base,
-          ...parsed,
-          campaign: { ...base.campaign, ...(parsed?.campaign || {}) },
-          reservations: Array.isArray(parsed?.reservations) ? parsed.reservations : [],
-          orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
-          auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
-          adminAuth: {
-            ...base.adminAuth,
-            ...(parsed?.adminAuth || {})
-          }
-        };
-        if (!state.adminAuth.tokenSecret) {
-          state.adminAuth.tokenSecret = base.adminAuth.tokenSecret;
-        }
-        return state;
+        localParsed = JSON.parse(raw);
       } catch (err) {
         if (err && err.code !== 'ENOENT') {
-          console.warn('[PromoEngine] State read warning, reinitializing defaults:', err.message);
+          console.warn('[PromoEngine] State read warning, checking Firebase/defaults:', err.message);
         }
       }
     }
-    state = defaultState();
+
+    let fbAuth = null;
+    const fbDb = getFirebaseAdminDb?.();
+    if (fbDb && typeof fbDb.ref === 'function') {
+      try {
+        const [fbStateSnap, fbAuthSnap] = await Promise.all([
+          fbDb.ref('promoEngine/state').once('value').catch(() => null),
+          fbDb.ref('promoEngine/adminAuth').once('value').catch(() => null)
+        ]);
+        const fbState = fbStateSnap?.val?.();
+        fbAuth = fbAuthSnap?.val?.();
+        if (!localParsed && fbState && typeof fbState === 'object') {
+          localParsed = fbState;
+        }
+        if (fbAuth && typeof fbAuth === 'object') {
+          localParsed = localParsed || {};
+          localParsed.adminAuth = {
+            ...(localParsed.adminAuth || {}),
+            ...(fbAuth.passwordHash && !localParsed.adminAuth?.passwordHash ? { passwordHash: fbAuth.passwordHash } : {}),
+            ...(fbAuth.tokenSecret && !localParsed.adminAuth?.tokenSecret ? { tokenSecret: fbAuth.tokenSecret } : {})
+          };
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+
+    let sbAuth = null;
+    if (!localParsed?.adminAuth?.tokenSecret || !localParsed?.adminAuth?.passwordHash) {
+      sbAuth = await readSupabaseAdminAuthFallback();
+      if (sbAuth && typeof sbAuth === 'object') {
+        localParsed = localParsed || {};
+        localParsed.adminAuth = {
+          ...(localParsed.adminAuth || {}),
+          ...(sbAuth.passwordHash && !localParsed.adminAuth?.passwordHash ? { passwordHash: sbAuth.passwordHash } : {}),
+          ...(sbAuth.tokenSecret && !localParsed.adminAuth?.tokenSecret ? { tokenSecret: sbAuth.tokenSecret } : {})
+        };
+      }
+    }
+
+    const hadSavedTokenSecret = Boolean(localParsed?.adminAuth?.tokenSecret);
+    if (localParsed) {
+      state = hydrateNormalizedState(localParsed, base);
+    } else {
+      state = base;
+    }
+
+    if (!hadSavedTokenSecret && !String(process.env.ADMIN_TOKEN_SECRET || '').trim()) {
+      await persistAdminAuthMirrors(state.adminAuth);
+    }
     return state;
   }
 
   async function persistState() {
-    if (!stateFile || !state) return;
-    const dir = path.dirname(stateFile);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpFile, JSON.stringify(state, null, 2), 'utf8');
-    await fs.rename(tmpFile, stateFile);
+    if (!state) return;
+    // Prune expired consumed release tokens
+    const nowMs = getNow();
+    if (state.consumedReleaseTokens && typeof state.consumedReleaseTokens === 'object') {
+      for (const [jti, expMs] of Object.entries(state.consumedReleaseTokens)) {
+        if (Number(expMs || 0) < nowMs - 3600_000) {
+          delete state.consumedReleaseTokens[jti];
+        }
+      }
+    }
+    if (stateFile) {
+      const dir = path.dirname(stateFile);
+      await fs.mkdir(dir, { recursive: true });
+      const tmpFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(tmpFile, JSON.stringify(state, null, 2), 'utf8');
+      await fs.rename(tmpFile, stateFile);
+    }
+    const fbDb = getFirebaseAdminDb?.();
+    const mirrorTasks = [writeSupabaseAdminAuthFallback(state.adminAuth).catch(() => false)];
+    if (fbDb && typeof fbDb.ref === 'function') {
+      mirrorTasks.push(
+        fbDb.ref('promoEngine/state').set(state).catch(() => {}),
+        fbDb.ref('promoEngine/adminAuth').set(state.adminAuth).catch(() => {})
+      );
+    }
+    await Promise.all(mirrorTasks).catch(() => {});
   }
 
   function appendAudit(action, actor, details = {}) {
@@ -433,6 +570,7 @@ export function createPromoEngine({
     return {
       campaignId: c.id,
       name: c.name,
+      version: Math.max(1, Number(c.version || 1)),
       enabled: Boolean(c.enabled),
       status,
       eligibleNow,
@@ -450,6 +588,7 @@ export function createPromoEngine({
       eligibleCities,
       eligibleZones,
       timezone: c.timezone || CAMPAIGN_TIMEZONE,
+      updatedAt: c.updatedAt || null,
       serverNow: new Date(nowMs).toISOString()
     };
   }
@@ -529,6 +668,7 @@ export function createPromoEngine({
       return {
         campaignId: camp.id,
         name: camp.name,
+        version: Math.max(1, Number(state?.campaign?.version || 1)),
         enabled: Boolean(camp.enabled),
         status,
         eligibleNow: Boolean(camp.enabled && !isNotStarted && !isExpired && remainingSlots > 0),
@@ -546,6 +686,7 @@ export function createPromoEngine({
         eligibleCities: normalizeStringList(state?.campaign?.eligibleCities),
         eligibleZones: normalizeStringList(state?.campaign?.eligibleZones, { uppercase: true }),
         timezone: camp.timezone || CAMPAIGN_TIMEZONE,
+        updatedAt: camp.updated_at || state?.campaign?.updatedAt || null,
         serverNow: new Date(nowMs).toISOString(),
         _supabaseReservations: list
       };
@@ -556,6 +697,40 @@ export function createPromoEngine({
 
   function getSigningSecretLocked() {
     return String(process.env.ADMIN_TOKEN_SECRET || '').trim() || state.adminAuth.tokenSecret;
+  }
+
+  function issueReleaseTokenLocked(orderId) {
+    const cleanOrderId = String(orderId || '').trim();
+    if (!cleanOrderId) return null;
+    const secret = getSigningSecretLocked();
+    const exp = getNow() + Math.max(2 * 3600_000, Number(effectivePendingTtlMs || 3600_000));
+    const jti = `rel_${crypto.randomUUID()}`;
+    return signToken({ scope: 'promo-release', orderId: cleanOrderId, jti, exp }, secret);
+  }
+
+  function assertCampaignOptimisticLockLocked(input = {}) {
+    const currentVersion = Math.max(1, Number(state.campaign.version || 1));
+    const rawExpectedVer = input?.expectedVersion;
+    if (rawExpectedVer !== undefined && rawExpectedVer !== null && rawExpectedVer !== '') {
+      const parsed = Number(rawExpectedVer);
+      if (Number.isFinite(parsed) && parsed > 0 && parsed !== currentVersion) {
+        const err = new Error(`Conflit de modification sur la campagne promo (v${rawExpectedVer} vs v${currentVersion}).`);
+        err.status = 409;
+        err.conflict = true;
+        err.currentVersion = currentVersion;
+        err.currentUpdatedAt = state.campaign.updatedAt || null;
+        throw err;
+      }
+    }
+    const rawExpectedTs = input?.expectedUpdatedAt;
+    if (rawExpectedTs && state.campaign.updatedAt && String(rawExpectedTs).trim() !== String(state.campaign.updatedAt).trim()) {
+      const err = new Error('Conflit temporel sur la campagne promo.');
+      err.status = 409;
+      err.conflict = true;
+      err.currentVersion = currentVersion;
+      err.currentUpdatedAt = state.campaign.updatedAt || null;
+      throw err;
+    }
   }
 
   function getAdminAuthModeLocked() {
@@ -659,7 +834,9 @@ export function createPromoEngine({
         const match = auth.match(/^Bearer\s+(.+)$/i);
         if (!match) return null;
         const token = match[1].trim();
-        return verifyToken(token, getSigningSecretLocked(), getNow());
+        const decoded = verifyToken(token, getSigningSecretLocked(), getNow());
+        if (!decoded || decoded.role !== 'admin') return null;
+        return decoded;
       });
     },
 
@@ -744,9 +921,10 @@ export function createPromoEngine({
       });
     },
 
-    async setCampaignEnabled({ enabled, actor = 'admin', reason = '' } = {}) {
+    async setCampaignEnabled({ enabled, actor = 'admin', reason = '', expectedVersion = null, expectedUpdatedAt = null } = {}) {
       return withLock(async () => {
         await ensureLoaded();
+        assertCampaignOptimisticLockLocked({ expectedVersion, expectedUpdatedAt });
         const nextEnabled = Boolean(enabled);
         const nowIso = new Date(getNow()).toISOString();
 
@@ -770,6 +948,7 @@ export function createPromoEngine({
         }
 
         state.campaign.enabled = nextEnabled;
+        state.campaign.version = Math.max(1, Number(state.campaign.version || 1)) + 1;
         state.campaign.updatedAt = nowIso;
         state.campaign.updatedBy = actor;
         appendAudit(nextEnabled ? 'campaign_enabled' : 'campaign_disabled', actor, { reason });
@@ -788,6 +967,7 @@ export function createPromoEngine({
     async updateCampaignConfig(patch = {}, actor = 'admin') {
       return withLock(async () => {
         await ensureLoaded();
+        assertCampaignOptimisticLockLocked(patch);
         const nowIso = new Date(getNow()).toISOString();
         const c = state.campaign;
         if (patch.enabled !== undefined) c.enabled = Boolean(patch.enabled);
@@ -840,6 +1020,7 @@ export function createPromoEngine({
         if (patch.eligibleZones !== undefined) {
           c.eligibleZones = normalizeStringList(patch.eligibleZones, { uppercase: true });
         }
+        c.version = Math.max(1, Number(c.version || 1)) + 1;
         c.updatedAt = nowIso;
         c.updatedBy = actor;
         appendAudit('campaign_config_updated', actor, {
@@ -1001,6 +1182,7 @@ export function createPromoEngine({
               eligible: isFree,
               freeDelivery: isFree,
               orderId,
+              releaseToken: isFree ? issueReleaseTokenLocked(orderId) : null,
               deliveryFee: appliedFee,
               appliedDeliveryFee: appliedFee,
               normalDeliveryFee,
@@ -1037,6 +1219,7 @@ export function createPromoEngine({
             status: existing.status,
             reservationId: existing.id,
             orderId: existing.orderId,
+            releaseToken: existing.status === 'reserved' ? issueReleaseTokenLocked(existing.orderId) : null,
             deliveryFee: 0,
             appliedDeliveryFee: 0,
             normalDeliveryFee: existing.normalDeliveryFee,
@@ -1126,6 +1309,7 @@ export function createPromoEngine({
           status: 'reserved',
           reservationId: reservation.id,
           orderId,
+          releaseToken: issueReleaseTokenLocked(orderId),
           expiresAt,
           deliveryFee: 0,
           appliedDeliveryFee: 0,
@@ -1325,6 +1509,7 @@ export function createPromoEngine({
               tamperCorrected: sbTamperCorrected,
               promoFreeDelivery: sbFree,
               promoReason: sbReason,
+              releaseToken: !markConfirmed && sbFree ? issueReleaseTokenLocked(orderId) : null,
               order: orderRecord,
               campaign
             };
@@ -1554,6 +1739,7 @@ export function createPromoEngine({
           tamperCorrected,
           promoFreeDelivery,
           promoReason,
+          releaseToken: !markConfirmed && promoFreeDelivery ? issueReleaseTokenLocked(orderId) : null,
           order: orderRecord,
           campaign: computeStatusLocked()
         };
@@ -1781,6 +1967,50 @@ export function createPromoEngine({
       return withLock(async () => {
         await ensureLoaded();
         return getSigningSecretLocked();
+      });
+    },
+
+    async verifyAndConsumeReleaseToken(token, orderId) {
+      const targetOrderId = String(orderId || '').trim();
+      const rawToken = String(token || '').trim();
+      if (!targetOrderId || !rawToken) {
+        return { ok: false, status: 401, reason: 'missing_token' };
+      }
+      return withLock(async () => {
+        await ensureLoaded();
+        const claims = verifyToken(rawToken, getSigningSecretLocked(), getNow());
+        if (!claims || claims.scope !== 'promo-release') {
+          return { ok: false, status: 403, reason: 'invalid_token' };
+        }
+        if (String(claims.orderId || '').trim() !== targetOrderId) {
+          return { ok: false, status: 403, reason: 'order_mismatch' };
+        }
+        const jti = String(claims.jti || '').trim();
+        if (!jti || state.consumedReleaseTokens[jti]) {
+          return { ok: false, status: 403, reason: 'token_already_used' };
+        }
+        const existingRes = state.reservations.find(r => r.orderId === targetOrderId || r.paymentRef === targetOrderId);
+        const existingOrder = state.orders.find(o => o.id === targetOrderId || o.reference === targetOrderId || o.paymentRef === targetOrderId);
+        if (existingRes?.status === 'confirmed' || existingOrder?.paymentStatus === 'complete') {
+          return { ok: false, status: 409, reason: 'already_confirmed' };
+        }
+        state.consumedReleaseTokens[jti] = Number(claims.exp || getNow() + 3600_000);
+        await persistState();
+        return { ok: true, jti, orderId: targetOrderId };
+      });
+    },
+
+    async getOrderReleaseContext(orderId) {
+      const targetOrderId = String(orderId || '').trim();
+      return withLock(async () => {
+        await ensureLoaded();
+        const reservation = state.reservations.find(r => r.orderId === targetOrderId || r.paymentRef === targetOrderId) || null;
+        const order = state.orders.find(o => o.id === targetOrderId || o.reference === targetOrderId || o.paymentRef === targetOrderId) || null;
+        return {
+          found: Boolean(reservation || order),
+          alreadyConfirmed: Boolean(reservation?.status === 'confirmed' || order?.paymentStatus === 'complete'),
+          customerPhone: order?.phone || reservation?.customerPhone || ''
+        };
       });
     },
 

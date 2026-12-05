@@ -52,7 +52,13 @@
   }
 
   async function adminJson(path, method = 'GET', body = null) {
-    if (!window.__emilAdminToken) {
+    const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+      ? window.emilIsAdminSessionValid()
+      : Boolean(window.__emilAdminToken);
+    if (!sessionOk || !window.__emilAdminToken) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       throw new Error('Connexion administrateur requise.');
     }
     const opts = {
@@ -61,8 +67,25 @@
       cache: 'no-store'
     };
     if (body !== null) opts.body = JSON.stringify(body);
-    const res = await fetch(apiUrl(path), opts);
+    let res;
+    try {
+      res = await fetch(apiUrl(path), opts);
+    } catch (netErr) {
+      throw new Error(
+        typeof window.emilFormatNetworkError === 'function'
+          ? window.emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.')
+          : 'Serveur ou réseau temporairement indisponible.'
+      );
+    }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      }
+      const err401 = new Error(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+      err401.status = 401;
+      throw err401;
+    }
     if (!res.ok || data.ok === false) {
       const err = new Error(data.error || `Erreur serveur (${res.status})`);
       err.status = res.status;
@@ -192,7 +215,11 @@
       } catch (_) {}
     }
 
-    if (typeof EventSource === 'function') {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('emil:realtime-event', (e) => handleEvent(e?.detail));
+    }
+
+    if (typeof EventSource === 'function' && typeof window.initRealtimeEvents !== 'function') {
       const attachEs = () => {
         const existingEs = window.__emilSseSource;
         if (existingEs && existingEs.__emilAdminAcctHooked) return;
@@ -212,23 +239,45 @@
   async function uploadAdminAsset(fileInput, targetInputId, folder) {
     const file = fileInput?.files?.[0];
     if (!file) return;
-    if (!window.__emilAdminToken) {
-      toastMsg('Session admin requise pour téléverser.', '⚠️');
+    const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
+      ? window.emilIsAdminSessionValid()
+      : Boolean(window.__emilAdminToken);
+    if (!sessionOk || !window.__emilAdminToken) {
+      if (typeof window.emilHandleAdminUnauthorized === 'function') {
+        window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
+      } else {
+        toastMsg('Session admin requise pour téléverser.', '⚠️');
+      }
       return;
     }
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const res = await fetch(apiUrl('/api/upload'), {
-          method: 'POST',
-          headers: adminHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            dataUrl: String(reader.result || ''),
-            folder: folder || 'editorial',
-            name: `${folder || 'asset'}-${Date.now()}`
-          })
-        });
+        let res;
+        try {
+          res = await fetch(apiUrl('/api/upload'), {
+            method: 'POST',
+            headers: adminHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              dataUrl: String(reader.result || ''),
+              folder: folder || 'editorial',
+              name: `${folder || 'asset'}-${Date.now()}`
+            })
+          });
+        } catch (netErr) {
+          throw new Error(
+            typeof window.emilFormatNetworkError === 'function'
+              ? window.emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.')
+              : 'Serveur ou réseau temporairement indisponible.'
+          );
+        }
         const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          if (typeof window.emilHandleAdminUnauthorized === 'function') {
+            window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+          }
+          throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+        }
         if (!res.ok || (!data.url && !data.imageUrl && !data.dataUrl)) {
           throw new Error(data.error || 'Téléversement refusé.');
         }
@@ -358,13 +407,28 @@
   }
 
   async function adminSyncOrderStatus(orderId, statusKey) {
+    const existing = (acctOverview?.orders || []).find(o => o.id === orderId);
+    const expectedVersion = existing && Number.isFinite(Number(existing.statusVersion))
+      ? Number(existing.statusVersion)
+      : undefined;
     try {
-      await adminJson(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, 'PATCH', { status: statusKey });
+      await adminJson(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, 'PATCH', {
+        status: statusKey,
+        ...(expectedVersion ? { expectedVersion } : {})
+      });
       postRealtimeSync('account_update', 'upsert');
       toastMsg('Statut commande synchronisé avec Mon Compte', '🚀');
       await loadAdminAccountSection();
     } catch (err) {
+      if (err.conflict) {
+        showConflictOrRemoteBanner('admin-account-admin', 'adm-acct-conflict-banner', {
+          title: 'Conflit de statut commande (HTTP 409)',
+          message: err.message,
+          reloadFn: () => loadAdminAccountSection()
+        });
+      }
       toastMsg(err.message || 'Mise à jour statut impossible', '❌');
+      await loadAdminAccountSection().catch(() => {});
     }
   }
 

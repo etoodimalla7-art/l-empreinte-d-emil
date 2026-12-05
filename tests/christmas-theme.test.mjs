@@ -61,9 +61,14 @@ async function loginAdmin(baseUrl, password = 'TestAdmin2026!') {
   return json.token;
 }
 
-test('X1. Admin endpoints reject unauthenticated access & draft is hidden from /api/store', async () => {
+test('X1. Default theme is disabled, admin endpoints reject unauthenticated access & draft is hidden from /api/store', async () => {
+  assert.equal(DEFAULT_CHRISTMAS_THEME.enabled, false);
   const srv = await startTestServer();
   try {
+    const pubTheme = await (await fetch(`${srv.baseUrl}/api/christmas-theme`)).json();
+    assert.equal(pubTheme.ok, true);
+    assert.equal(pubTheme.isActiveNow, false);
+
     const endpoints = [
       ['GET', '/api/admin/christmas-theme'],
       ['PUT', '/api/admin/christmas-theme/draft'],

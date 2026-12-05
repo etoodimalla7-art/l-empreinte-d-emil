@@ -219,16 +219,31 @@ input,textarea,select{font-family:inherit;font-size:16px}
 <div class="container" id="login-view">
   <div class="login-card">
     <h2 class="login-title" data-i18n="login_title">Identification</h2>
-    <p class="login-sub" data-i18n="login_sub">Entrez votre numéro de téléphone pour retrouver vos favoris, vos commandes et vos points.</p>
-    <div class="form-group">
-      <label class="form-label" for="login-name" data-i18n="lbl_name">Votre prénom / nom</label>
-      <input class="form-input" id="login-name" type="text" placeholder="Ex : Marie" autocomplete="given-name">
+    <p class="login-sub" data-i18n="login_sub">Entrez votre numéro de téléphone pour recevoir un code de vérification unique et accéder à votre compte.</p>
+    <div class="hidden" id="otp-unconfigured-notice" style="margin-bottom:14px;padding:11px 13px;border-radius:2px;border:1px solid rgba(192,57,43,.45);background:rgba(192,57,43,.12);color:#F5B7B1;font-size:12px;line-height:1.5"></div>
+    <div id="otp-step-1">
+      <div class="form-group">
+        <label class="form-label" for="login-name" data-i18n="lbl_name">Votre prénom / nom</label>
+        <input class="form-input" id="login-name" type="text" placeholder="Ex : Marie" autocomplete="given-name">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="login-phone" data-i18n="lbl_phone">Votre numéro WhatsApp / téléphone</label>
+        <input class="form-input" id="login-phone" type="tel" placeholder="6XX XXX XXX" autocomplete="tel" onkeydown="if(event.key==='Enter')doLogin()">
+      </div>
+      <button type="button" class="btn btn-primary btn-full" id="btn-login" onclick="doLogin()" data-i18n="btn_send_otp">Recevoir mon code de vérification →</button>
     </div>
-    <div class="form-group">
-      <label class="form-label" for="login-phone" data-i18n="lbl_phone">Votre numéro WhatsApp / téléphone</label>
-      <input class="form-input" id="login-phone" type="tel" placeholder="6XX XXX XXX" autocomplete="tel">
+    <div id="otp-step-2" class="hidden">
+      <div id="otp-masked-hint" style="margin-bottom:14px;padding:10px 12px;border-radius:2px;background:rgba(201,168,76,.08);border:1px solid rgba(201,168,76,.28);font-size:12px;color:var(--gold-light);text-align:center"></div>
+      <div class="form-group">
+        <label class="form-label" for="login-otp-code" data-i18n="lbl_otp_code">Code de vérification à 6 chiffres</label>
+        <input class="form-input" id="login-otp-code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" style="text-align:center;letter-spacing:.35em;font-weight:600" onkeydown="if(event.key==='Enter')verifyOtpLogin()">
+      </div>
+      <button type="button" class="btn btn-primary btn-full" id="btn-verify-otp" onclick="verifyOtpLogin()" data-i18n="btn_verify_otp">Valider et accéder à mon compte →</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <button type="button" class="btn btn-outline" id="btn-resend-otp" style="flex:1;min-height:38px;padding:8px 10px;font-size:10px" onclick="resendOtpLogin()" data-i18n="btn_resend_otp">Renvoyer le code</button>
+        <button type="button" class="btn btn-outline" id="btn-edit-phone" style="flex:1;min-height:38px;padding:8px 10px;font-size:10px" onclick="resetOtpStep()" data-i18n="btn_edit_phone">Modifier le numéro</button>
+      </div>
     </div>
-    <button type="button" class="btn btn-primary btn-full" id="btn-login" onclick="doLogin()" data-i18n="btn_login">Accéder à mon compte →</button>
   </div>
 </div>
 
@@ -324,6 +339,9 @@ function readSafeLang() {
 
 let lang = readSafeLang();
 let publicConfig = null;
+let otpServiceConfigured = true;
+let pendingOtpChallengeId = null;
+let pendingOtpMaskedPhone = '';
 let dashboardData = null;
 let logoutArmed = false;
 
@@ -331,9 +349,14 @@ const I18N = {
   fr: {
     nav_shop: 'Boutique', nav_concours: 'Concours', nav_account: 'Compte',
     login_title: 'Identification',
-    login_sub: 'Entrez votre numéro de téléphone pour retrouver vos favoris, vos commandes et vos points.',
+    login_sub: 'Entrez votre numéro de téléphone pour recevoir un code de vérification unique et accéder à votre compte.',
     lbl_name: 'Votre nom complet', lbl_phone: 'Numéro WhatsApp / téléphone',
-    btn_login: 'Accéder à mon compte →', stat_favs: 'Favoris', stat_orders: 'Commandes',
+    lbl_otp_code: 'Code de vérification à 6 chiffres',
+    btn_login: 'Accéder à mon compte →', btn_send_otp: 'Recevoir mon code de vérification →',
+    btn_verify_otp: 'Valider et accéder à mon compte →', btn_resend_otp: 'Renvoyer le code',
+    btn_edit_phone: 'Modifier le numéro',
+    otp_unconfigured: 'La vérification par code OTP est momentanément indisponible sur ce serveur.',
+    stat_favs: 'Favoris', stat_orders: 'Commandes',
     stat_reviews: 'Avis', stat_points: 'Points', btn_logout: 'Déconnexion',
     btn_logout_confirm: 'Confirmer déconnexion ?', btn_shop: 'Boutique',
     tab_favs: 'Favoris', tab_orders: 'Commandes', tab_ref: 'Parrainage', tab_reviews: 'Mes Avis', tab_profile: 'Profil',
@@ -350,9 +373,14 @@ const I18N = {
   en: {
     nav_shop: 'Shop', nav_concours: 'Contest', nav_account: 'Account',
     login_title: 'Sign In',
-    login_sub: 'Enter your phone number to access your favorites, order tracking, and loyalty points.',
+    login_sub: 'Enter your phone number to receive a one-time verification code and access your account.',
     lbl_name: 'Full Name', lbl_phone: 'WhatsApp / Phone number',
-    btn_login: 'Access my account →', stat_favs: 'Wishlist', stat_orders: 'Orders',
+    lbl_otp_code: '6-digit verification code',
+    btn_login: 'Access my account →', btn_send_otp: 'Send verification code →',
+    btn_verify_otp: 'Verify & access my account →', btn_resend_otp: 'Resend code',
+    btn_edit_phone: 'Change number',
+    otp_unconfigured: 'Phone OTP verification is temporarily unavailable on this server.',
+    stat_favs: 'Wishlist', stat_orders: 'Orders',
     stat_reviews: 'Reviews', stat_points: 'Points', btn_logout: 'Sign Out',
     btn_logout_confirm: 'Confirm sign out?', btn_shop: 'Boutique',
     tab_favs: 'Wishlist', tab_orders: 'Orders', tab_ref: 'Referrals', tab_reviews: 'My Reviews', tab_profile: 'Profile',
@@ -447,11 +475,46 @@ async function apiJson(path, method = 'GET', body = null) {
   return data;
 }
 
+function updateOtpAvailabilityUi() {
+  const noticeEl = document.getElementById('otp-unconfigured-notice');
+  const sendBtn = document.getElementById('btn-login');
+  if (noticeEl) {
+    if (otpServiceConfigured === false) {
+      noticeEl.textContent = t('otp_unconfigured');
+      noticeEl.classList.remove('hidden');
+    } else {
+      noticeEl.classList.add('hidden');
+    }
+  }
+  if (sendBtn) sendBtn.disabled = otpServiceConfigured === false;
+  if (pendingOtpMaskedPhone) {
+    const hintEl = document.getElementById('otp-masked-hint');
+    if (hintEl) {
+      hintEl.textContent = lang === 'en'
+        ? `Verification code sent to ${pendingOtpMaskedPhone}`
+        : `Code de vérification envoyé au ${pendingOtpMaskedPhone}`;
+    }
+  }
+}
+
+function resetOtpStep() {
+  pendingOtpChallengeId = null;
+  pendingOtpMaskedPhone = '';
+  const codeInput = document.getElementById('login-otp-code');
+  if (codeInput) codeInput.value = '';
+  document.getElementById('otp-step-2')?.classList.add('hidden');
+  document.getElementById('otp-step-1')?.classList.remove('hidden');
+}
+
 async function initSession() {
   try {
     const cfgRes = await apiJson('/api/account/public-config');
     publicConfig = cfgRes.config || null;
+    if (typeof cfgRes.otpConfigured === 'boolean') {
+      otpServiceConfigured = cfgRes.otpConfigured;
+    }
     applyPublicConfig();
+    updateOtpAvailabilityUi();
   } catch (_) {}
 
   try {
@@ -467,19 +530,11 @@ async function initSession() {
   } catch (_) {}
 
   const savedUser = getCache('user', null) || (() => { try { return JSON.parse(localStorage.getItem('emil_user') || 'null'); } catch (_) { return null; } })();
-  if (savedUser && savedUser.name && savedUser.phone) {
-    try {
-      const localFavs = getCache('favorites', []);
-      const res = await apiJson('/api/account/session', 'POST', {
-        name: savedUser.name,
-        phone: savedUser.phone,
-        preferredLang: lang,
-        favorites: Array.isArray(localFavs) ? localFavs : []
-      });
-      dashboardData = res;
-      showAuthenticatedView();
-      return;
-    } catch (_) {}
+  if (savedUser) {
+    const nameEl = document.getElementById('login-name');
+    const phoneEl = document.getElementById('login-phone');
+    if (nameEl && !nameEl.value && savedUser.name) nameEl.value = savedUser.name;
+    if (phoneEl && !phoneEl.value && savedUser.phone) phoneEl.value = savedUser.phone;
   }
 }
 
@@ -491,13 +546,47 @@ async function doLogin() {
   const btn = document.getElementById('btn-login');
   btn.disabled = true;
   try {
-    const localFavs = getCache('favorites', []);
-    const res = await apiJson('/api/account/session', 'POST', {
+    const res = await apiJson('/api/account/otp/request', 'POST', {
       name,
       phone,
+      preferredLang: lang
+    });
+    pendingOtpChallengeId = res.challengeId;
+    pendingOtpMaskedPhone = res.maskedPhone || phone;
+    document.getElementById('otp-step-1')?.classList.add('hidden');
+    document.getElementById('otp-step-2')?.classList.remove('hidden');
+    updateOtpAvailabilityUi();
+    document.getElementById('login-otp-code')?.focus();
+    toast(lang === 'en' ? 'Verification code sent!' : 'Code envoyé !', '✓');
+  } catch (err) {
+    toast(err.message || (lang === 'en' ? 'Unable to send code' : 'Envoi du code impossible'), '✕');
+  } finally {
+    btn.disabled = otpServiceConfigured === false;
+  }
+}
+
+async function verifyOtpLogin() {
+  const code = (document.getElementById('login-otp-code')?.value || '').trim().replace(/\s+/g, '');
+  if (!pendingOtpChallengeId) {
+    resetOtpStep();
+    return toast(lang === 'en' ? 'Please request a verification code first' : 'Demandez d\'abord un code de vérification', '!');
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return toast(lang === 'en' ? 'Enter the 6-digit code' : 'Entrez le code à 6 chiffres', '!');
+  }
+  const btn = document.getElementById('btn-verify-otp');
+  if (btn) btn.disabled = true;
+  try {
+    const localFavs = getCache('favorites', []);
+    const res = await apiJson('/api/account/otp/verify', 'POST', {
+      challengeId: pendingOtpChallengeId,
+      code,
+      name: document.getElementById('login-name').value.trim(),
+      phone: document.getElementById('login-phone').value.trim(),
       preferredLang: lang,
       favorites: Array.isArray(localFavs) ? localFavs : []
     });
+    pendingOtpChallengeId = null;
     dashboardData = res;
     localStorage.setItem('emil_user', JSON.stringify({
       id: res.profile.id,
@@ -507,9 +596,19 @@ async function doLogin() {
     showAuthenticatedView();
     toast(lang === 'en' ? 'Welcome back!' : 'Connexion réussie', '✓');
   } catch (err) {
-    toast(err.message || 'Erreur de connexion', '✕');
+    toast(err.message || (lang === 'en' ? 'Invalid verification code' : 'Code invalide'), '✕');
   } finally {
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function resendOtpLogin() {
+  const btn = document.getElementById('btn-resend-otp');
+  if (btn) btn.disabled = true;
+  try {
+    await doLogin();
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -532,6 +631,7 @@ async function handleLogoutClick() {
   try { await apiJson('/api/account/logout', 'POST'); } catch (_) {}
   localStorage.removeItem('emil_user');
   dashboardData = null;
+  resetOtpStep();
   document.getElementById('account-view').classList.add('hidden');
   document.getElementById('login-view').classList.remove('hidden');
   btn.textContent = t('btn_logout');
@@ -800,13 +900,13 @@ function getActiveTab() {
 }
 
 function switchTab(tab) {
-  const safeTab = ['orders', 'favorites', 'reviews', 'referral', 'profile'].includes(tab) ? tab : 'orders';
+  const safeTab = ['favorites', 'orders', 'parrainage', 'reviews', 'referral', 'profile'].includes(tab) ? tab : 'favorites';
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === safeTab));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + safeTab));
   if (!accountReconcilingHistory) {
     try {
       const params = new URLSearchParams(window.location.search || '');
-      if (safeTab === 'orders') params.delete('tab');
+      if (safeTab === 'favorites') params.delete('tab');
       else params.set('tab', safeTab);
       const qs = params.toString();
       window.history.replaceState({ __emilAcc: 1, tab: safeTab, overlay: null }, document.title, window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);

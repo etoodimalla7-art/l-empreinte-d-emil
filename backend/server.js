@@ -132,7 +132,7 @@ function normalizeBannerLocale(rawLocale, defaultLocale, prevLocale = {}) {
 function normalizePromoBannerConfig(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
-    version: 1,
+    version: Math.max(1, Math.round(Number(src.version || 1) || 1)),
     visible: src.visible !== false,
     updatedAt: typeof src.updatedAt === 'string' && src.updatedAt.trim() ? src.updatedAt.trim() : null,
     updatedBy: typeof src.updatedBy === 'string' && src.updatedBy.trim() ? src.updatedBy.trim() : 'system',
@@ -2690,9 +2690,12 @@ const SENSITIVE_STORE_KEYS = new Set([
   'admin_pwd',
   'adminPasswordHash',
   'adminSession',
+  '_serverAdminAuth',
   'loyaltyCustomers',
   'emilConvs',
   'clientProfiles',
+  '_revokedCustomerTokens',
+  'orderStatusMeta',
   'concoursState',
   'referralsData',
   CHRISTMAS_DRAFT_STORE_KEY,
@@ -2700,6 +2703,10 @@ const SENSITIVE_STORE_KEYS = new Set([
   SYNC_STORAGE_KEYS.CONFLICTS,
   SYNC_STORAGE_KEYS.TOMBSTONES,
   SYNC_STORAGE_KEYS.METADATA
+]);
+
+const SERVER_INTERNAL_ONLY_KEYS = new Set([
+  '_serverAdminAuth'
 ]);
 
 const REALTIME_PUBLIC_EVENT_TYPES = new Set([
@@ -3021,6 +3028,7 @@ function createServer(options = {}) {
   const promoEngine = options.promoEngine || createPromoEngine({
     stateFile: options.promoStateFile,
     getSupabaseClient: getSupa,
+    getFirebaseAdminDb: getFbDb,
     getPricingOverrides: resolvePricingConfig,
     getNow: options.getNow,
     reservationTtlMs: options.reservationTtlMs,
@@ -3182,6 +3190,7 @@ function createServer(options = {}) {
         }
       }).catch(() => {});
     },
+    otpProvider: options.otpProvider || null,
     getNow: options.getNow
   });
 
@@ -3878,21 +3887,75 @@ function createServer(options = {}) {
     }
   });
 
-  app.post('/api/promo/free-delivery/release', async (request, response) => {
+  app.post('/api/promo/free-delivery/release', rateLimit('promo-release', { windowMs: 60_000, max: 60 }), async (request, response) => {
     try {
       const body = request.body || {};
       const orderId = cleanText(body.orderId || body.reference, '');
       if (!orderId) {
         return response.status(400).json({ ok: false, error: 'orderId obligatoire.' });
       }
+
+      const [adminClaims, customerClaims, releaseCtx] = await Promise.all([
+        promoEngine.verifyAdminRequest(request).catch(() => null),
+        accountContestService.verifyCustomerRequest(request).catch(() => null),
+        promoEngine.getOrderReleaseContext(orderId)
+      ]);
+
+      if (releaseCtx.alreadyConfirmed) {
+        return response.status(409).json({
+          ok: false,
+          released: false,
+          reason: 'already_confirmed',
+          error: 'Impossible de libérer un créneau pour une commande déjà confirmée.'
+        });
+      }
+
+      let releaseActor = '';
+      if (adminClaims) {
+        releaseActor = cleanText(adminClaims.sub, 'admin-release');
+      } else if (
+        customerClaims &&
+        releaseCtx.customerPhone &&
+        normalizePhoneDigits(customerClaims.phone) &&
+        normalizePhoneDigits(customerClaims.phone) === normalizePhoneDigits(releaseCtx.customerPhone)
+      ) {
+        releaseActor = 'customer-self';
+      } else {
+        const providedToken = cleanText(
+          body.releaseToken || request.get('X-Release-Token') || '',
+          ''
+        );
+        const tokenCheck = await promoEngine.verifyAndConsumeReleaseToken(providedToken, orderId);
+        if (!tokenCheck.ok) {
+          return response.status(tokenCheck.status || 403).json({
+            ok: false,
+            released: false,
+            reason: tokenCheck.reason,
+            error:
+              tokenCheck.status === 409
+                ? 'Impossible de libérer un créneau pour une commande déjà confirmée.'
+                : 'Autorisation ou jeton de libération invalide.'
+          });
+        }
+        releaseActor = 'checkout-client';
+      }
+
       const existingList = await promoEngine.listOrders();
       const existingOrder = existingList.find(o => o.id === orderId || o.reference === orderId);
       const result = await promoEngine.releaseSlot({
         orderId,
         reason: cleanText(body.reason, 'cancelled'),
         status: cleanText(body.status, 'released'),
-        actor: 'checkout-client'
+        actor: releaseActor
       });
+      if (result.released === false && result.reason === 'already_confirmed') {
+        return response.status(409).json({
+          ok: false,
+          released: false,
+          reason: 'already_confirmed',
+          error: 'Impossible de libérer un créneau pour une commande déjà confirmée.'
+        });
+      }
       await pricingService.releasePromoCodeReservation({
         orderId,
         promoCode: existingOrder?.promoCode || cleanText(body.promoCode, '')
@@ -4368,6 +4431,31 @@ function createServer(options = {}) {
         return response.status(400).json({ ok: false, error: 'Objet de configuration de bannière attendu.' });
       }
       const existing = await getPromoBannerConfig();
+      const currentBannerVer = Math.max(1, Number(existing.version || 1));
+      if (
+        body.expectedVersion !== undefined &&
+        body.expectedVersion !== null &&
+        body.expectedVersion !== '' &&
+        Number(body.expectedVersion) !== currentBannerVer
+      ) {
+        return response.status(409).json({
+          ok: false,
+          conflict: true,
+          currentVersion: currentBannerVer,
+          currentUpdatedAt: existing.updatedAt || null,
+          error: `Conflit de modification sur la bannière promo (v${body.expectedVersion} vs v${currentBannerVer}).`
+        });
+      }
+      if (body.expectedUpdatedAt && existing.updatedAt && String(body.expectedUpdatedAt).trim() !== String(existing.updatedAt).trim()) {
+        return response.status(409).json({
+          ok: false,
+          conflict: true,
+          currentVersion: currentBannerVer,
+          currentUpdatedAt: existing.updatedAt,
+          error: 'Conflit temporel sur la bannière promotionnelle.'
+        });
+      }
+
       const nowIso = new Date(typeof options.getNow === 'function' ? options.getNow() : Date.now()).toISOString();
       const actor = cleanText(claims.sub, 'admin');
 
@@ -4379,7 +4467,7 @@ function createServer(options = {}) {
       if (enErr) return response.status(400).json({ ok: false, error: enErr });
 
       const nextBanner = {
-        version: 1,
+        version: currentBannerVer + 1,
         visible: body.visible !== undefined ? Boolean(body.visible) : existing.visible,
         updatedAt: nowIso,
         updatedBy: actor,
@@ -4393,13 +4481,15 @@ function createServer(options = {}) {
         campaign = await promoEngine.setCampaignEnabled({
           enabled: body.enabled,
           actor,
-          reason: cleanText(body.reason, 'banner_admin_update')
+          reason: cleanText(body.reason, 'banner_admin_update'),
+          expectedVersion: body.expectedCampaignVersion ?? null
         });
       }
 
       await promoEngine.recordAudit('promo_banner_updated', actor, {
         visible: nextBanner.visible,
-        enabled: Boolean(campaign.enabled)
+        enabled: Boolean(campaign.enabled),
+        version: nextBanner.version
       }).catch(() => {});
 
       const campaignWithBanner = { ...campaign, banner: nextBanner };
@@ -4416,24 +4506,35 @@ function createServer(options = {}) {
       });
     } catch (error) {
       console.error('[PromoBanner] Échec sauvegarde bannière:', error);
-      return response.status(error?.status || 500).json({
+      const status = error?.status || 500;
+      return response.status(status).json({
         ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        ...(error?.currentUpdatedAt !== undefined ? { currentUpdatedAt: error.currentUpdatedAt } : {}),
         error: error?.message || "Impossible d'enregistrer la bannière promotionnelle."
       });
     }
   });
 
   app.post('/api/admin/promo/free-delivery/toggle', async (request, response) => {
-    if (!(await requireAdmin(request, response))) return;
+    const claims = await requireAdmin(request, response);
+    if (!claims) return;
     try {
       const enabled = Boolean(request.body?.enabled);
       const reason = cleanText(request.body?.reason, '');
-      const status = await promoEngine.setCampaignEnabled({ enabled, actor: 'admin', reason });
+      const status = await promoEngine.setCampaignEnabled({
+        enabled,
+        actor: cleanText(claims.sub, 'admin'),
+        reason,
+        expectedVersion: request.body?.expectedVersion ?? null,
+        expectedUpdatedAt: request.body?.expectedUpdatedAt ?? null
+      });
       const campaign = await attachBannerToCampaign(status);
       broadcastRealtimeEvent({ type: 'promo_update', action: 'toggle' });
       return response.json({ ok: true, campaign });
     } catch (error) {
-      return response.status(400).json({ ok: false, error: error?.message || 'Modification impossible.' });
+      return sendAdminMutationError(response, error, 'Modification impossible.');
     }
   });
 
@@ -4443,6 +4544,7 @@ function createServer(options = {}) {
     try {
       const status = await promoEngine.updateCampaignConfig(request.body || {}, cleanText(claims.sub, 'admin'));
       await writeStoreValue('promoDeliveryConfig', {
+        version: status.version,
         enabled: status.enabled,
         maxSlots: status.maxSlots,
         startAt: status.startAt,
@@ -4450,16 +4552,13 @@ function createServer(options = {}) {
         minOrderAmount: status.minOrderAmount,
         eligibleCities: status.eligibleCities,
         eligibleZones: status.eligibleZones,
-        updatedAt: new Date().toISOString()
+        updatedAt: status.updatedAt || new Date().toISOString()
       }, 'set').catch(() => {});
       const campaign = await attachBannerToCampaign(status);
       broadcastRealtimeEvent({ type: 'promo_update', action: 'config' });
       return response.json({ ok: true, campaign });
     } catch (error) {
-      return response.status(error?.status || 400).json({
-        ok: false,
-        error: error?.message || 'Mise à jour de la campagne impossible.'
-      });
+      return sendAdminMutationError(response, error, 'Mise à jour de la campagne impossible.');
     }
   };
   app.put('/api/admin/promo/free-delivery/config', handleUpdateFreeDeliveryConfig);
@@ -4952,7 +5051,11 @@ function createServer(options = {}) {
       const targetId = cleanText(request.params.id, '');
       const result = await accountContestService.updateAdminOrderFulfillmentStatus(
         targetId,
-        request.body?.status
+        request.body?.status,
+        {
+          expectedVersion: request.body?.expectedVersion ?? null,
+          expectedUpdatedAt: request.body?.expectedUpdatedAt ?? null
+        }
       );
       const statusKey = result.statusKey;
       const existingList = await promoEngine.listOrders();
@@ -4997,10 +5100,7 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'account_update', action: 'upsert' });
       return response.json(result);
     } catch (error) {
-      return response.status(error?.status || 400).json({
-        ok: false,
-        error: error?.message || 'Mise à jour statut impossible.'
-      });
+      return sendAdminMutationError(response, error, 'Mise à jour statut impossible.');
     }
   });
 
@@ -5019,20 +5119,62 @@ function createServer(options = {}) {
     }
   });
 
-  app.post('/api/account/session', rateLimit('account-session', { windowMs: 60_000, max: 30 }), async (request, response) => {
+  app.post('/api/account/otp/request', rateLimit('account-otp-req', { windowMs: 60_000, max: 15 }), async (request, response) => {
     try {
-      const result = await accountContestService.loginOrResumeCustomer(request.body || {});
-      setCustomerSessionCookie(request, response, result.token);
+      const result = await accountContestService.requestCustomerOtp(request.body || {});
       return response.json(result);
     } catch (error) {
       return response.status(error?.status || 400).json({
         ok: false,
+        code: error?.code || null,
+        ...(error?.retryAfterSeconds !== undefined ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+        error: error?.message || "Impossible d'envoyer le code de vérification."
+      });
+    }
+  });
+
+  app.post('/api/account/otp/verify', rateLimit('account-otp-verify', { windowMs: 60_000, max: 30 }), async (request, response) => {
+    try {
+      const result = await accountContestService.verifyCustomerOtp(request.body || {});
+      if (result.token) {
+        setCustomerSessionCookie(request, response, result.token);
+      }
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 401).json({
+        ok: false,
+        code: error?.code || null,
+        ...(error?.remainingAttempts !== undefined ? { remainingAttempts: error.remainingAttempts } : {}),
+        error: error?.message || 'Vérification du code OTP impossible.'
+      });
+    }
+  });
+
+  app.post('/api/account/session', rateLimit('account-session', { windowMs: 60_000, max: 30 }), async (request, response) => {
+    try {
+      const existingAuth = await accountContestService.verifyCustomerRequest(request).catch(() => null);
+      const result = await accountContestService.loginOrResumeCustomer(request.body || {}, existingAuth);
+      if (result.token) {
+        setCustomerSessionCookie(request, response, result.token);
+      }
+      return response.json(result);
+    } catch (error) {
+      return response.status(error?.status || 401).json({
+        ok: false,
+        code: error?.code || null,
+        ...(error?.remainingAttempts !== undefined ? { remainingAttempts: error.remainingAttempts } : {}),
         error: error?.message || 'Identification impossible.'
       });
     }
   });
 
-  app.post('/api/account/logout', (request, response) => {
+  app.post('/api/account/logout', async (request, response) => {
+    try {
+      const claims = await accountContestService.verifyCustomerRequest(request).catch(() => null);
+      if (claims) {
+        await accountContestService.revokeCustomerToken(claims).catch(() => {});
+      }
+    } catch {}
     clearCustomerSessionCookie(request, response);
     return response.json({ ok: true });
   });
@@ -5709,13 +5851,38 @@ function createServer(options = {}) {
     }
   });
 
-  app.put('/api/admin/insights/config', async (request, response) => {
+  const handleUpsertAdminInsightsConfig = async (request, response) => {
     const claims = await requireAdmin(request, response);
     if (!claims) return;
     try {
       const current = await getInsightsConfig();
-      const body = request.body && typeof request.body === 'object' ? (request.body.config || request.body) : {};
+      const rawBody = request.body && typeof request.body === 'object' ? request.body : {};
+      const body = rawBody.config && typeof rawBody.config === 'object' ? rawBody.config : rawBody;
+      const expectedVersion = rawBody.expectedVersion ?? body.expectedVersion;
+      const expectedUpdatedAt = rawBody.expectedUpdatedAt ?? body.expectedUpdatedAt;
+      const currentVersion = Math.max(1, Number(current.version || 1));
+
+      if (expectedVersion !== undefined && expectedVersion !== null && expectedVersion !== '' && Number(expectedVersion) !== currentVersion) {
+        return response.status(409).json({
+          ok: false,
+          conflict: true,
+          currentVersion,
+          currentUpdatedAt: current.updatedAt || null,
+          error: `Conflit de modification sur la configuration insights (v${expectedVersion} vs v${currentVersion}).`
+        });
+      }
+      if (expectedUpdatedAt && current.updatedAt && String(expectedUpdatedAt).trim() !== String(current.updatedAt).trim()) {
+        return response.status(409).json({
+          ok: false,
+          conflict: true,
+          currentVersion,
+          currentUpdatedAt: current.updatedAt,
+          error: 'Conflit temporel sur la configuration insights.'
+        });
+      }
+
       const next = normalizeInsightsConfig({
+        version: currentVersion + 1,
         badges: { ...current.badges, ...(body.badges || {}) },
         reviews: { ...current.reviews, ...(body.reviews || {}) },
         recommendations: { ...current.recommendations, ...(body.recommendations || {}) },
@@ -5726,9 +5893,12 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'insights_update', action: 'config' });
       return response.json({ ok: true, config: next });
     } catch (error) {
-      return response.status(400).json({ ok: false, error: error?.message || 'Mise à jour config insights impossible.' });
+      return sendAdminMutationError(response, error, 'Mise à jour config insights impossible.');
     }
-  });
+  };
+
+  app.put('/api/admin/insights/config', handleUpsertAdminInsightsConfig);
+  app.post('/api/admin/insights/config', handleUpsertAdminInsightsConfig);
 
   app.get('/api/store', async (request, response) => {
     try {
@@ -5744,7 +5914,7 @@ function createServer(options = {}) {
           const fbAll = snap.val();
           if (fbAll && typeof fbAll === 'object' && !Array.isArray(fbAll)) {
             for (const [k, val] of Object.entries(fbAll)) {
-              if (!k || k === 'products') continue;
+              if (!k || k === 'products' || SERVER_INTERNAL_ONLY_KEYS.has(k)) continue;
               if (val === null || val === undefined) continue;
               if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
                 out[k] = val;
@@ -5760,7 +5930,7 @@ function createServer(options = {}) {
       const readMemoryStoreMap = () => {
         const out = {};
         for (const [k, row] of memoryStore.entries()) {
-          if (!k) continue;
+          if (!k || SERVER_INTERNAL_ONLY_KEYS.has(k)) continue;
           if (isAdmin || !SENSITIVE_STORE_KEYS.has(k)) {
             out[k] = row?.value ?? emptyStoreValue(k);
           }
@@ -5794,7 +5964,7 @@ function createServer(options = {}) {
         const memoryMap = readMemoryStoreMap();
         const supabaseMap = Object.fromEntries(
           rows
-            .filter(row => row && row.key && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
+            .filter(row => row && row.key && !SERVER_INTERNAL_ONLY_KEYS.has(row.key) && (isAdmin || !SENSITIVE_STORE_KEYS.has(row.key)))
             .map(row => [row.key, row.value ?? emptyStoreValue(row.key)])
         );
 
@@ -5849,6 +6019,10 @@ function createServer(options = {}) {
         });
       }
 
+      if (Object.keys(updates).some(k => SERVER_INTERNAL_ONLY_KEYS.has(storeKeyFromPath(k).key))) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
+
       const rows = await Promise.all(
         Object.entries(updates).map(([key, value]) => writeStoreValue(key, value, 'set'))
       );
@@ -5871,6 +6045,9 @@ function createServer(options = {}) {
     try {
       const pathValue = request.query.path || '';
       const { key } = storeKeyFromPath(pathValue);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
       if (SENSITIVE_STORE_KEYS.has(key) && !(await requireAdmin(request, response))) return;
       const value = await readStoreValue(pathValue);
       return response.json({
@@ -5888,17 +6065,29 @@ function createServer(options = {}) {
     if (!(await requireAdmin(request, response))) return;
     try {
       const pathValue = request.query.path || '';
-      const row = await writeStoreValue(pathValue, request.body?.value, mode);
+      const { key } = storeKeyFromPath(pathValue);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
+      const row = await writeStoreValue(pathValue, request.body?.value, mode, {
+        expectedVersion: request.body?.expectedVersion ?? null
+      });
       return response.json({
         ok: true,
         path: pathValue,
         value: row.value,
+        version: row.version,
         updated_at: row.updated_at
       });
     } catch (error) {
       console.error('[Supabase] Écriture de chemin impossible:', error);
       const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
-      return response.status(status).json({ ok: false, error: error?.message || 'Écriture Supabase impossible.' });
+      return response.status(status).json({
+        ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        error: error?.message || 'Écriture Supabase impossible.'
+      });
     }
   };
 
@@ -5910,6 +6099,9 @@ function createServer(options = {}) {
     try {
       const { key } = storeKeyFromPath(request.query.path || '');
       if (!key) return response.status(400).json({ error: 'Clé de stockage manquante.' });
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
       await deleteStoreValue(key);
       return response.json({ ok: true });
     } catch (error) {
@@ -5922,6 +6114,9 @@ function createServer(options = {}) {
   app.get('/api/store/:key', async (request, response) => {
     try {
       const { key } = storeKeyFromPath(request.params.key);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
       if (SENSITIVE_STORE_KEYS.has(key) && !(await requireAdmin(request, response))) return;
       const value = await readStoreValue(request.params.key);
       return response.json({
@@ -5938,24 +6133,46 @@ function createServer(options = {}) {
   app.put('/api/store/:key', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
-      const row = await writeStoreValue(request.params.key, request.body?.value, 'set');
+      const { key } = storeKeyFromPath(request.params.key);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
+      const row = await writeStoreValue(request.params.key, request.body?.value, 'set', {
+        expectedVersion: request.body?.expectedVersion ?? null
+      });
       return response.json({ ok: true, ...row });
     } catch (error) {
       console.error('[Supabase] Écriture impossible:', error);
       const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
-      return response.status(status).json({ ok: false, error: error?.message || 'Écriture Supabase impossible.' });
+      return response.status(status).json({
+        ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        error: error?.message || 'Écriture Supabase impossible.'
+      });
     }
   });
 
   app.patch('/api/store/:key', async (request, response) => {
     if (!(await requireAdmin(request, response))) return;
     try {
-      const row = await writeStoreValue(request.params.key, request.body?.value || {}, 'update');
+      const { key } = storeKeyFromPath(request.params.key);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
+      const row = await writeStoreValue(request.params.key, request.body?.value || {}, 'update', {
+        expectedVersion: request.body?.expectedVersion ?? null
+      });
       return response.json({ ok: true, ...row });
     } catch (error) {
       console.error('[Supabase] Mise à jour impossible:', error);
       const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
-      return response.status(status).json({ ok: false, error: error?.message || 'Mise à jour Supabase impossible.' });
+      return response.status(status).json({
+        ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        error: error?.message || 'Mise à jour Supabase impossible.'
+      });
     }
   });
 
@@ -5963,6 +6180,9 @@ function createServer(options = {}) {
     if (!(await requireAdmin(request, response))) return;
     try {
       const { key } = storeKeyFromPath(request.params.key);
+      if (SERVER_INTERNAL_ONLY_KEYS.has(key)) {
+        return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
+      }
       await deleteStoreValue(key);
       return response.json({ ok: true });
     } catch (error) {

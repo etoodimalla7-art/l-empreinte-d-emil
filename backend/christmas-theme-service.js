@@ -13,7 +13,7 @@ const ALLOWED_TIMEZONES = new Set([
 const DEFAULT_CHRISTMAS_THEME = Object.freeze({
   version: 1,
   publishedVersion: 1,
-  enabled: true,
+  enabled: false,
   animationsEnabled: true,
   highlightTopProducts: true,
   updatedAt: null,

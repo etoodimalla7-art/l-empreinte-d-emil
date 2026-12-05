@@ -1108,6 +1108,12 @@
         cache: 'no-store'
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (!res.ok || !data.ok) {
         throw new Error(data?.error || `Erreur serveur HTTP ${res.status}`);
       }
@@ -1173,6 +1179,12 @@
         })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (res.status === 409) {
         if (data.draft) {
           adminState.draft = data.draft;
@@ -1224,6 +1236,12 @@
         })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (res.status === 409) {
         setAdminFeedback('error', data.error || 'Conflit de version lors de la publication. Rechargez la version serveur.');
         return false;
@@ -1299,6 +1317,12 @@
         })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        if (typeof window.emilHandleAdminUnauthorized === 'function') {
+          window.emilHandleAdminUnauthorized(data?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+        }
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (res.status === 409) {
         setAdminFeedback('error', data.error || 'Conflit de version : rechargez avant de restaurer.');
         return false;

@@ -456,17 +456,31 @@ function connectRealtime() {
 }
 
 async function adminApi(path, method = 'GET', body = null) {
-  const res = await fetch(emilApiUrl(path), {
-    method,
-    headers: {
-      Accept: 'application/json',
-      ...(adminToken ? { Authorization: 'Bearer ' + adminToken } : {}),
-      ...(body !== null ? { 'Content-Type': 'application/json' } : {})
-    },
-    ...(body !== null ? { body: JSON.stringify(body) } : {}),
-    cache: 'no-store'
-  });
+  let res;
+  try {
+    res = await fetch(emilApiUrl(path), {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(adminToken ? { Authorization: 'Bearer ' + adminToken } : {}),
+        ...(body !== null ? { 'Content-Type': 'application/json' } : {})
+      },
+      ...(body !== null ? { body: JSON.stringify(body) } : {}),
+      cache: 'no-store'
+    });
+  } catch (_) {
+    throw new Error('Serveur ou réseau temporairement indisponible. Vérifiez votre connexion et réessayez.');
+  }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/api/admin/login') {
+    adminToken = '';
+    document.getElementById('admin-view')?.classList.add('hidden');
+    document.getElementById('login-view')?.classList.remove('hidden');
+    document.getElementById('btn-logout')?.classList.add('hidden');
+    const err401 = new Error(data.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
+    err401.status = 401;
+    throw err401;
+  }
   if (!res.ok || data.ok === false) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -482,20 +496,31 @@ async function uploadAsset(fileInput, targetInputId, folder) {
   const reader = new FileReader();
   reader.onload = async () => {
     try {
-      const res = await fetch(emilApiUrl('/api/upload'), {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + adminToken
-        },
-        body: JSON.stringify({
-          dataUrl: String(reader.result || ''),
-          folder: folder || 'editorial',
-          name: `${folder || 'asset'}-${Date.now()}`
-        })
-      });
+      let res;
+      try {
+        res = await fetch(emilApiUrl('/api/upload'), {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + adminToken
+          },
+          body: JSON.stringify({
+            dataUrl: String(reader.result || ''),
+            folder: folder || 'editorial',
+            name: `${folder || 'asset'}-${Date.now()}`
+          })
+        });
+      } catch (_) {
+        throw new Error('Serveur ou réseau temporairement indisponible. Vérifiez votre connexion.');
+      }
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        adminToken = '';
+        document.getElementById('admin-view')?.classList.add('hidden');
+        document.getElementById('login-view')?.classList.remove('hidden');
+        throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+      }
       if (!res.ok || (!data.url && !data.imageUrl && !data.dataUrl)) {
         throw new Error(data.error || 'Upload refusé');
       }

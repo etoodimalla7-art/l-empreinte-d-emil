@@ -98,7 +98,7 @@ export function normalizeInsightsConfig(raw) {
     : String(rec.excludedProductIds || '').split(',').map(v => v.trim());
 
   return {
-    version: 1,
+    version: Math.max(1, Math.round(Number(src.version || 1) || 1)),
     updatedAt: typeof src.updatedAt === 'string' && src.updatedAt.trim() ? src.updatedAt.trim() : null,
     updatedBy: typeof src.updatedBy === 'string' && src.updatedBy.trim() ? src.updatedBy.trim() : 'system',
     badges: {
