@@ -898,17 +898,21 @@ function renderParticipants() {
     : '<div style="text-align:center;color:var(--muted);padding:18px">Aucun participant trouvé</div>';
 }
 
-async function delPart(id, btn) {
+async function delPart(id, btn, opts = {}) {
+  const forceOverwrite = Boolean(opts && opts.forceOverwrite);
   const key = 'part:' + id;
-  if (armedDeleteKey !== key) { armedDeleteKey = key; btn.textContent = 'Confirmer ?'; return; }
+  if (!forceOverwrite && armedDeleteKey !== key) { armedDeleteKey = key; btn.textContent = 'Confirmer ?'; return; }
   armedDeleteKey = '';
   try {
-    const res = await adminApi('/api/admin/concours/participants/' + encodeURIComponent(id), 'DELETE');
+    const qs = (!forceOverwrite && loadedConcoursVersion)
+      ? '?expectedVersion=' + encodeURIComponent(String(loadedConcoursVersion))
+      : '';
+    const res = await adminApi('/api/admin/concours/participants/' + encodeURIComponent(id) + qs, 'DELETE');
     if (res?.version) loadedConcoursVersion = res.version;
     broadcastSync('concours_update', 'participant_delete');
     toast('Participant supprimé');
     await loadOverview();
-  } catch (err) { toast(err.message); }
+  } catch (err) { handleMutationErr(err, () => delPart(id, btn, { forceOverwrite: true })); }
 }
 
 async function drawWinners(publishResults = true, opts = {}) {

@@ -6969,7 +6969,7 @@ function openEmilIdb() {
 }
 window.emilWriteIdbProducts = async function(list) {
   try {
-    if (!Array.isArray(list) || !list.length) return false;
+    if (!Array.isArray(list)) return false;
     const db = await openEmilIdb();
     if (!db) return false;
     return await new Promise((resolve) => {
@@ -7003,7 +7003,7 @@ function saveLocal() {
   cacheSet('settings', settings);
   cacheSet('reviews', reviews);
   cacheSet('orders', orders);
-  if (typeof window.emilWriteIdbProducts === 'function' && Array.isArray(products) && products.length) {
+  if (typeof window.emilWriteIdbProducts === 'function' && Array.isArray(products)) {
     window.emilWriteIdbProducts(products).catch(() => {});
   }
 }
@@ -7087,17 +7087,19 @@ function initFirebase() {
           return;
         }
         const val = snapshot.val();
-        if (!val) return;
-        const rawList = Object.values(val).filter(p => p && typeof p === 'object' && p.id);
-        const sbExisting = Array.isArray(products) ? products.filter(p => p && p.source === 'supabase') : [];
+        const deletedIds = window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set();
+        const rawList = (val && typeof val === 'object')
+          ? Object.values(val).filter(p => p && typeof p === 'object' && p.id && !deletedIds.has(String(p.id)))
+          : [];
         let nextList = typeof window.mergeHybridProducts === 'function'
-          ? window.mergeHybridProducts(rawList, sbExisting)
+          ? window.mergeHybridProducts(rawList, [], { firebaseAuthoritative: true, authoritativePrimaryImgs: true, deletedIds })
           : rawList;
         const muts = window.__emilLocalProductMutations;
         if (muts instanceof Map && muts.size) {
           const nowTs = Date.now();
           const mapById = new Map(nextList.map(p => [String(p.id), p]));
           for (const [id, entry] of muts.entries()) {
+            if (deletedIds.has(String(id))) continue;
             if (entry && entry.product && (nowTs - entry.savedAt) < 15000) {
               mapById.set(id, { ...mapById.get(id), ...entry.product });
             }
@@ -7194,6 +7196,8 @@ function handleKeyUpdate(key, value, source = 'firebase') {
   // Update global variables + selectively refresh only affected DOM regions
   if (key === 'categories') {
     categories = typeof hydrateCategoryDefaults === 'function' ? hydrateCategoryDefaults(value) : value;
+    const hc = document.getElementById('home-cats');
+    if (hc) hc.dataset.catsSig = '';
     if (typeof sanitizeData === 'function') sanitizeData();
     if (typeof renderNavCats === 'function') renderNavCats();
     if (typeof renderFooter === 'function') renderFooter();
@@ -7202,15 +7206,19 @@ function handleKeyUpdate(key, value, source = 'firebase') {
     if (adminLoggedIn && typeof renderAdminCats === 'function') renderAdminCats();
   }
   else if (key === 'products') {
-    products = Array.isArray(value) ? value : Object.values(value || {}).filter(p => p && typeof p === 'object' && p.id);
+    const deletedIds = window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set();
+    const incomingList = Array.isArray(value) ? value : Object.values(value || {}).filter(p => p && typeof p === 'object' && p.id);
+    products = incomingList.filter(p => p && p.id && !deletedIds.has(String(p.id)));
+    window.__emilBackendStoreCache = null;
     if (typeof sanitizeData === 'function') sanitizeData();
-    if (typeof window.emilWriteIdbProducts === 'function' && products.length) {
+    if (typeof window.emilWriteIdbProducts === 'function') {
       window.emilWriteIdbProducts(products).catch(() => {});
     }
     if (currentPage === 'home' && typeof renderHomePage === 'function') renderHomePage();
     else if (currentPage === 'shop' && typeof filterProducts === 'function') filterProducts();
     if (adminLoggedIn && typeof renderAdminProducts === 'function') renderAdminProducts();
     if (adminLoggedIn && typeof renderAdminDashboard === 'function') renderAdminDashboard();
+    if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
   }
   else if (key === 'settings') {
     settings = value;
@@ -7337,7 +7345,7 @@ async function syncPush() {
     console.warn('[Sync] Push différé : récupération initiale non terminée.');
     return false;
   }
-  setSyncStatus('syncing');
+  setSyncStatus('saving');
   const updates = {};
   SHARED_KEYS.forEach((key) => {
     if (key === 'products') return; // Produits synchronisés individuellement via /api/admin/products
@@ -7366,6 +7374,7 @@ async function syncPush() {
   });
 
   try {
+    setSyncStatus('syncing');
     const res = await fetch(emilApiUrl('/api/store'), {
       method: 'PATCH',
       headers: {
@@ -7373,17 +7382,35 @@ async function syncPush() {
         Accept: 'application/json',
         Authorization: 'Bearer ' + window.__emilAdminToken
       },
-      body: JSON.stringify({ value: updates })
+      body: JSON.stringify({
+        value: updates,
+        expectedVersions: window.__emilStoreVersions || {}
+      })
     });
     const payload = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      setSyncStatus('save_failed');
+      showToast(payload?.error || 'Conflit de version détecté : actualisation depuis le serveur...', '⚠️');
+      await syncPull(true).catch(() => {});
+      return false;
+    }
     if (!res.ok || !payload.ok) {
       throw new Error(payload?.error || `Sync serveur HTTP ${res.status}`);
     }
-    setSyncStatus('ok');
+    if (payload.versions && typeof payload.versions === 'object') {
+      window.__emilStoreVersions = { ...(window.__emilStoreVersions || {}), ...payload.versions };
+    }
+    window.__emilBackendStoreCache = null;
+    setSyncStatus('saved');
+    if (typeof window.emilApplySyncResponseStatus === 'function') {
+      window.emilApplySyncResponseStatus(payload);
+    } else {
+      setSyncStatus('ok');
+    }
     return true;
   } catch (e) {
     console.warn('[Sync] Backend push failed:', e?.message || e);
-    setSyncStatus('offline');
+    setSyncStatus('save_failed');
     return false;
   }
 }
@@ -7407,6 +7434,12 @@ window.__emilFetchBackendStoreShared = async function fetchBackendStoreShared(fo
       if (res.ok && json && json.ok && json.data && typeof json.data === 'object') {
         window.__emilBackendStoreCache = json.data;
         window.__emilBackendStoreCacheAt = Date.now();
+        if (json.versions && typeof json.versions === 'object') {
+          window.__emilStoreVersions = { ...(window.__emilStoreVersions || {}), ...json.versions };
+        }
+        if (Array.isArray(json.deletedProductIds)) {
+          window.__emilDeletedProductIds = new Set(json.deletedProductIds.map(String));
+        }
         return json.data;
       }
       return null;
@@ -7444,27 +7477,26 @@ async function syncPull(silent) {
       ]);
       const valProd = snapProd.val();
       const valCats = snapCats.val();
-      if (valProd) {
-        const fbRaw = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id);
-        const sbExisting = Array.isArray(products) ? products.filter(p => p && p.source === 'supabase') : [];
+      if (valProd !== null && valProd !== undefined) {
+        const deletedIds = window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set();
+        const fbRaw = Object.values(valProd).filter(p => p !== null && typeof p === 'object' && p.id && !deletedIds.has(String(p.id)));
         let merged = typeof window.mergeHybridProducts === 'function'
-          ? window.mergeHybridProducts(fbRaw, sbExisting)
+          ? window.mergeHybridProducts(fbRaw, [], { firebaseAuthoritative: true, authoritativePrimaryImgs: true, deletedIds })
           : fbRaw;
         const muts = window.__emilLocalProductMutations;
         if (muts instanceof Map && muts.size) {
           const nowTs = Date.now();
           const mapById = new Map(merged.map(p => [String(p.id), p]));
           for (const [id, entry] of muts.entries()) {
+            if (deletedIds.has(String(id))) continue;
             if (entry && entry.product && (nowTs - entry.savedAt) < 15000) {
               mapById.set(id, { ...mapById.get(id), ...entry.product });
             }
           }
           merged = [...mapById.values()];
         }
-        if (merged.length) {
-          products = merged;
-          if (typeof saveLocal === 'function') saveLocal();
-        }
+        products = merged;
+        if (typeof saveLocal === 'function') saveLocal();
       }
       if (valCats) {
         categories = typeof hydrateCategoryDefaults === 'function'
@@ -7476,6 +7508,7 @@ async function syncPull(silent) {
         if (typeof renderNavCats === 'function') renderNavCats();
         if (currentPage === 'home' && typeof renderHomePage === 'function') renderHomePage();
         else if (currentPage === 'shop' && typeof filterProducts === 'function') filterProducts();
+        if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
       }
       if (!pulledFromBackend) {
         setTimeout(async () => {
@@ -7505,12 +7538,21 @@ async function syncPull(silent) {
 
 function setSyncStatus(state) {
   const map = {
-    ok:       { color:'var(--success)', label:'Synchronisé' },
-    syncing:  { color:'#E67E22',        label:'Sync...' },
-    offline:  { color:'var(--danger)',  label:'Hors ligne' },
-    disabled: { color:'var(--muted)',   label:'Sync désactivé' },
+    saving:          { color:'#E67E22',        label:'Enregistrement en cours' },
+    saved:           { color:'var(--success)', label:'Enregistrement réussi' },
+    save_failed:     { color:'var(--danger)',  label:"Échec d'enregistrement" },
+    syncing:         { color:'#E67E22',        label:'Synchronisation en cours' },
+    ok:              { color:'var(--success)', label:'Synchronisation réussie' },
+    pending_network: { color:'#E67E22',        label:'Synchronisation en attente après une interruption réseau' },
+    offline:         { color:'var(--danger)',  label:'Hors ligne' },
+    disabled:        { color:'var(--muted)',   label:'Sync désactivé' }
   };
   const s = map[state] || map.disabled;
+  window.__emilCurrentSyncState = state;
+  const stb = document.getElementById('sync-topbar-status');
+  if (stb && (typeof adminLoggedIn !== 'undefined' && adminLoggedIn)) {
+    stb.style.display = 'flex';
+  }
   ['sync-status-dot','sync-status-dot-top'].forEach(id => {
     const el = document.getElementById(id); if (el) el.style.background = s.color;
   });
@@ -7518,12 +7560,77 @@ function setSyncStatus(state) {
     const el = document.getElementById(id); if (el) el.textContent = s.label;
   });
   const now = new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  if (state === 'ok') {
+  if (state === 'ok' || state === 'saved') {
     ['sync-last-time','sync-last-time-top'].forEach(id => {
       const el = document.getElementById(id); if (el) el.textContent = now;
     });
   }
 }
+window.setSyncStatus = setSyncStatus;
+
+window.emilSchedulePendingSyncRecovery = function() {
+  if (window.__emilPendingRecoveryTimer) return;
+  const attemptRecovery = async () => {
+    window.__emilPendingRecoveryTimer = null;
+    if (!window.__emilAdminToken || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      window.__emilPendingRecoveryTimer = setTimeout(attemptRecovery, 8000);
+      return;
+    }
+    try {
+      setSyncStatus('syncing');
+      const res = await fetch(emilApiUrl('/api/admin/sync/retry'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({ includeDeadLetter: false })
+      });
+      const json = await res.json().catch(() => null);
+      const remaining = Number(json?.summary?.outbox?.pending || 0) + Number(json?.summary?.outbox?.processing || 0);
+      if (res.ok && json?.ok && remaining === 0) {
+        setSyncStatus('ok');
+        if (typeof window.loadAdminSyncDashboard === 'function' && document.getElementById('sync-admin-dashboard')) {
+          window.loadAdminSyncDashboard().catch(() => {});
+        }
+        return;
+      }
+      setSyncStatus('pending_network');
+      window.__emilPendingRecoveryTimer = setTimeout(attemptRecovery, 10000);
+    } catch (_) {
+      setSyncStatus('pending_network');
+      window.__emilPendingRecoveryTimer = setTimeout(attemptRecovery, 10000);
+    }
+  };
+  window.__emilPendingRecoveryTimer = setTimeout(attemptRecovery, 5000);
+  if (!window.__emilPendingOnlineBound && typeof window.addEventListener === 'function') {
+    window.__emilPendingOnlineBound = true;
+    window.addEventListener('online', () => {
+      if (window.__emilCurrentSyncState === 'pending_network') {
+        clearTimeout(window.__emilPendingRecoveryTimer);
+        window.__emilPendingRecoveryTimer = null;
+        attemptRecovery();
+      }
+    });
+  }
+};
+
+window.emilApplySyncResponseStatus = function(payload) {
+  const hasPending = Boolean(
+    payload && (
+      payload.syncState === 'accepted_pending_sync' ||
+      (Array.isArray(payload.outboxQueued) && payload.outboxQueued.length > 0)
+    )
+  );
+  if (hasPending) {
+    setSyncStatus('pending_network');
+    window.emilSchedulePendingSyncRecovery();
+    return 'pending_network';
+  }
+  setSyncStatus('ok');
+  return 'ok';
+};
 
 function startAutoSync() {
   initFirebase();
@@ -7539,7 +7646,8 @@ function initRealtimeEvents() {
     'promos','promoCodes','promoBanner','lookbook','lookProducts','pillars','whyItems',
     'aboutTagline','showcasePhotos','countdowns','faqItems','giftSettings',
     'stockNotifConfig','emilConfig','christmasThemePublished',
-    'bundleRelations','storeInsightsConfig','promoDeliveryConfig'
+    'bundleRelations','storeInsightsConfig','promoDeliveryConfig',
+    'quizQuestions','statusLabels','adminNotifTexts'
   ]);
 
   let pendingStoreKeys = new Set();
@@ -7557,8 +7665,15 @@ function initRealtimeEvents() {
           cache: 'no-store'
         });
         const payload = await res.json().catch(() => null);
-        if (res.ok && payload && payload.ok && payload.value !== undefined && payload.value !== null) {
-          handleKeyUpdate(key, payload.value, 'sse');
+        if (res.ok && payload && payload.ok) {
+          if (payload.version !== undefined && payload.version !== null) {
+            window.__emilStoreVersions = window.__emilStoreVersions || {};
+            window.__emilStoreVersions[key] = payload.version;
+          }
+          window.__emilBackendStoreCache = null;
+          if (payload.value !== undefined && payload.value !== null) {
+            handleKeyUpdate(key, payload.value, 'sse');
+          }
         }
       } catch (_) {}
     }
@@ -7600,6 +7715,12 @@ function initRealtimeEvents() {
       return;
     }
     if (type === 'products_update') {
+      if (evt.action === 'delete' && evt.productId) {
+        window.__emilDeletedProductIds = window.__emilDeletedProductIds || new Set();
+        window.__emilDeletedProductIds.add(String(evt.productId));
+      } else if (evt.productId && window.__emilDeletedProductIds instanceof Set) {
+        window.__emilDeletedProductIds.delete(String(evt.productId));
+      }
       if (typeof window.loadCombinedCatalogue === 'function') {
         window.loadCombinedCatalogue().catch(() => {});
       }
@@ -7885,6 +8006,11 @@ async function loadAdminSyncDashboard() {
           <p style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.6">
             En attente : <b>${pendingCount}</b> · Échecs définitifs (dead-letter) : <b>${deadLetterCount}</b> · Conflits ouverts : <b>${openConflicts.length}</b> · Suppressions protégées : <b>${tombstones.length}</b>
           </p>
+          <div style="margin-bottom:12px;padding:10px 12px;background:var(--dark-3);border-radius:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <span id="sync-status-dot" style="width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0"></span>
+            <span id="sync-status-txt" style="font-size:12px;color:var(--muted)">Synchronisation réussie</span>
+            <span style="font-size:11px;color:var(--muted);margin-left:auto">Dernier sync: <span id="sync-last-time">—</span></span>
+          </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <button class="admin-btn admin-btn-ghost" onclick="loadAdminSyncDashboard()">↻ Actualiser</button>
             <button class="admin-btn admin-btn-ghost" onclick="retryAdminSyncOutbox()">⚡ Relancer Outbox</button>
@@ -7929,7 +8055,13 @@ async function loadAdminSyncDashboard() {
         </div>
       `;
     }
-    setSyncStatus(supaHealth.reachable || fbHealth.reachable ? 'ok' : 'offline');
+    const nextSyncState = pendingCount > 0
+      ? 'pending_network'
+      : ((supaHealth.reachable || fbHealth.reachable) ? 'ok' : 'offline');
+    setSyncStatus(nextSyncState);
+    if (pendingCount > 0 && typeof window.emilSchedulePendingSyncRecovery === 'function') {
+      window.emilSchedulePendingSyncRecovery();
+    }
   } catch (err) {
     if (dash) dash.innerHTML = `<div style="color:var(--danger);font-size:12px">${escapeHtml(err?.message || 'Impossible de charger le moniteur de synchronisation.')}</div>`;
   }
@@ -9209,6 +9341,40 @@ function switchImg(src, el) {
   document.querySelectorAll('.product-thumb-item').forEach(t=>t.classList.remove('active'));
   if (el) el.classList.add('active');
 }
+
+window.emilSyncOpenProductModal = function() {
+  const modal = document.getElementById('product-modal');
+  const activeId = window.__emilModalProductId;
+  if (!modal || !modal.classList?.contains('open') || !activeId) return false;
+  const prod = getProd(activeId);
+  if (!prod || prod.active === false) {
+    if (typeof closeModal === 'function') closeModal('product-modal');
+    else modal.classList.remove('open');
+    window.__emilModalProductId = null;
+    if (typeof showToast === 'function') {
+      showToast(lang === 'en' ? 'This item is no longer available.' : 'Cet article n’est plus disponible.', '⚠️');
+    }
+    return false;
+  }
+  const prevQty = typeof pmQty === 'number' ? pmQty : 1;
+  const prevSize = typeof selectedSize !== 'undefined' ? selectedSize : null;
+  const prevPointure = typeof selectedPointure !== 'undefined' ? selectedPointure : null;
+  const prevColor = typeof selectedColor !== 'undefined' ? selectedColor : null;
+  const prevVolume = typeof selectedVolume !== 'undefined' ? selectedVolume : null;
+  openProduct(prod.id);
+  const maxStock = (prod.stock !== undefined && prod.stock !== null) ? Math.max(1, Number(prod.stock)) : 999;
+  pmQty = Math.min(maxStock, Math.max(1, prevQty));
+  const qtyEl = document.getElementById('pm-qty');
+  if (qtyEl) qtyEl.textContent = pmQty;
+  const vc = typeof getProductVariantConfig === 'function' ? getProductVariantConfig(prod) : {};
+  if (prevSize && Array.isArray(vc.sizes) && vc.sizes.includes(prevSize)) selectedSize = prevSize;
+  if (prevPointure && Array.isArray(vc.pointures) && vc.pointures.includes(prevPointure)) selectedPointure = prevPointure;
+  if (prevColor && Array.isArray(vc.colors) && vc.colors.includes(prevColor)) selectedColor = prevColor;
+  if (prevVolume && Array.isArray(vc.volumes) && vc.volumes.some(v => v.value === prevVolume && (v.stock === null || v.stock > 0))) {
+    selectedVolume = prevVolume;
+  }
+  return true;
+};
 
 function changePMQty(d) {
   const p = getProd(window.__emilModalProductId);
@@ -11085,6 +11251,8 @@ window.resolveFirebaseProductKey = async function(id, preferredFallbackIdx) {
   return String(preferredFallbackIdx ?? 0);
 };
 
+let editingProductVersion = null;
+
 async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions = {}) {
   const sessionOk = typeof window.emilIsAdminSessionValid === 'function'
     ? window.emilIsAdminSessionValid()
@@ -11124,10 +11292,19 @@ async function saveProductFirebaseSafe(productToSave, fallbackIdx, syncOptions =
     err401.status = 401;
     throw err401;
   }
+  if (res.status === 409) {
+    const err409 = new Error(payload?.error || 'Conflit : ce produit a été modifié dans une autre session administrateur.');
+    err409.status = 409;
+    err409.conflict = true;
+    err409.currentVersion = payload?.currentVersion ?? null;
+    throw err409;
+  }
   if (res.ok && payload.ok) {
     return payload;
   }
-  throw new Error(payload?.error || 'Échec de synchronisation produit (' + res.status + ').');
+  const errOther = new Error(payload?.error || 'Échec de synchronisation produit (' + res.status + ').');
+  errOther.status = res.status;
+  throw errOther;
 }
 
 async function saveProduct() {
@@ -11135,7 +11312,7 @@ async function saveProduct() {
     if (typeof window.emilHandleAdminUnauthorized === 'function') {
       window.emilHandleAdminUnauthorized('Session administrateur expirée. Veuillez vous reconnecter.');
     } else {
-      showToast('Session administrateur expirée. Veuillez vous reconnecter.', '⚠️');
+      showToast('Session administrateur requise. Veuillez vous reconnecter.', '⚠️');
     }
     return false;
   }
@@ -11193,6 +11370,7 @@ async function saveProduct() {
   const saveButton = document.getElementById('save-product-btn');
   if (saveButton?.disabled) return false;
   if (saveButton) saveButton.disabled = true;
+  if (typeof setSyncStatus === 'function') setSyncStatus('saving');
   let idx = -1;
   let previousProduct = null;
   let previousImgs = [];
@@ -11204,14 +11382,14 @@ async function saveProduct() {
     idx = products.findIndex(p => String(p.id) === String(editingProductId));
     if (idx === -1) {
       console.error('[saveProduct] Produit à modifier introuvable :', editingProductId);
+      if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
       showToast('Produit introuvable.', '❌');
       if (saveButton) saveButton.disabled = false;
       return false;
     }
     previousProduct = JSON.parse(JSON.stringify(products[idx]));
     previousImgs = Array.isArray(previousProduct.imgs) ? [...previousProduct.imgs] : [];
-    productToSave = { ...previousProduct, ...data };
-    if (currentImgs.length) productToSave.imgs = [...currentImgs];
+    productToSave = { ...previousProduct, ...data, imgs: Array.isArray(currentImgs) ? [...currentImgs] : [] };
   } else {
     isNewProduct = true;
     idx = products.length;
@@ -11239,14 +11417,22 @@ async function saveProduct() {
       !productToSave.imgs.includes(oldUrl) &&
       !products.some(other => String(other.id) !== String(productToSave.id) && Array.isArray(other.imgs) && other.imgs.includes(oldUrl))
     );
+    const resolvedExpectedVersion = !isNewProduct
+      ? (editingProductVersion !== null ? editingProductVersion : (Number.isFinite(Number(previousProduct?.version)) ? Number(previousProduct.version) : undefined))
+      : undefined;
     persistedPayload = await saveProductFirebaseSafe(productToSave, idx, {
       removedImageUrls,
+      ...(resolvedExpectedVersion !== undefined ? { expectedVersion: resolvedExpectedVersion } : {}),
       ...(saveIdempotencyKey ? { idempotencyKey: saveIdempotencyKey } : {})
     });
   } catch (saveError) {
     console.error('[saveProduct] Échec de l’upload ou de l’enregistrement pour le produit ' + productToSave.id + ':', saveError);
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     if (!isNewProduct && previousProduct && idx >= 0) {
       products[idx] = previousProduct;
+    }
+    if (saveError?.status === 409 && typeof window.loadCombinedCatalogue === 'function') {
+      await window.loadCombinedCatalogue().catch(() => {});
     }
     try { renderAdminImgs(); } catch (_) {}
     showToast(saveError?.message || 'Échec : image non téléversée ou produit non enregistré. Vous pouvez réessayer.', '❌');
@@ -11257,8 +11443,16 @@ async function saveProduct() {
   if (persistedPayload?.product && typeof persistedPayload.product === 'object') {
     productToSave = { ...productToSave, ...persistedPayload.product };
   }
+  if (persistedPayload?.version !== undefined) {
+    productToSave.version = persistedPayload.version;
+  }
 
+  if (typeof setSyncStatus === 'function') setSyncStatus('saved');
+  window.__emilLastSaveWasNew = isNewProduct;
   window.__emilPendingNewProductDraft = null;
+  if (window.__emilDeletedProductIds instanceof Set) {
+    window.__emilDeletedProductIds.delete(String(productToSave.id));
+  }
   window.__emilLocalProductMutations = window.__emilLocalProductMutations || new Map();
   window.__emilLocalProductMutations.set(String(productToSave.id), { product: productToSave, savedAt: Date.now() });
   window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
@@ -11276,18 +11470,29 @@ async function saveProduct() {
   if (typeof window.__emilPostRealtimeBroadcast === 'function') window.__emilPostRealtimeBroadcast('products_update', 'products');
   if (typeof window.emilPublishNewProduct === 'function') window.emilPublishNewProduct(productToSave);
   editingProductId = null;
+  editingProductVersion = null;
   document.getElementById('edit-banner').style.display = 'none';
   resetProductForm();
   if (typeof window.loadCombinedCatalogue === 'function') {
     await window.loadCombinedCatalogue();
     sanitizeData();
     renderAll();
+    if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
   } else {
     cacheSet('products', products);
     renderAdminProducts();
     renderAdminDashboard();
+    if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
   }
-  showToast('Produit enregistré avec succès.', '✅');
+  const syncState = typeof window.emilApplySyncResponseStatus === 'function'
+    ? window.emilApplySyncResponseStatus(persistedPayload)
+    : 'ok';
+  showToast(
+    syncState === 'pending_network'
+      ? 'Produit enregistré ; synchronisation en attente après interruption réseau.'
+      : 'Produit enregistré avec succès.',
+    syncState === 'pending_network' ? '⏳' : '✅'
+  );
   if (saveButton) saveButton.disabled = false;
   return true;
 }
@@ -11295,6 +11500,7 @@ function editProduct(id) {
   const p=getProd(id); if (!p) return;
   window.__emilPendingNewProductDraft = null;
   editingProductId = id;
+  editingProductVersion = Number.isFinite(Number(p.version)) ? Number(p.version) : null;
   currentImgs = [...(p.imgs||[])];
 
   document.getElementById('p-name-fr').value = p.nameFR;
@@ -11353,6 +11559,7 @@ async function deleteProduct(id) {
     }
     return false;
   }
+  if (typeof setSyncStatus === 'function') setSyncStatus('saving');
   try {
     let res;
     try {
@@ -11376,6 +11583,9 @@ async function deleteProduct(id) {
     if (!res.ok || !payload.ok) {
       throw new Error(payload?.error || 'Suppression refusée (' + res.status + ').');
     }
+    if (typeof setSyncStatus === 'function') setSyncStatus('saved');
+    window.__emilDeletedProductIds = window.__emilDeletedProductIds || new Set();
+    window.__emilDeletedProductIds.add(String(id));
     if (window.__emilLocalProductMutations) window.__emilLocalProductMutations.delete(String(id));
     window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
     products = (products || []).filter(p => String(p.id) !== String(id));
@@ -11385,22 +11595,26 @@ async function deleteProduct(id) {
       await window.loadCombinedCatalogue();
       sanitizeData();
       renderAll();
+      if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
     } else {
       cacheSet('products', products);
       renderAdminProducts();
       renderAdminDashboard();
+      if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
     }
+    if (typeof window.emilApplySyncResponseStatus === 'function') window.emilApplySyncResponseStatus(payload);
     showToast('Produit supprimé','🗑');
     return true;
   } catch (error) {
     console.error('[deleteProduct] Échec de la suppression par ID :', error);
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     showToast(error?.message || 'Échec : produit non supprimé.', '❌');
     return false;
   }
 }
 function resetProductForm() {
   window.__emilPendingNewProductDraft = null;
-  editingProductId=null; currentImgs=[];
+  editingProductId=null; editingProductVersion=null; currentImgs=[];
   ['p-name-fr','p-name-en','p-price','p-stock','p-desc-fr','p-desc-en','p-bundle-items','p-sizes','p-pointures','p-colors','p-volumes','p-engraving-price','p-engraving-chars','p-engraving-label-fr','p-engraving-label-en'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
   });
@@ -12477,6 +12691,10 @@ async function persistAdminStoreKey(key, value) {
     }
     throw new Error('Session administrateur requise pour enregistrer.');
   }
+  if (typeof setSyncStatus === 'function') setSyncStatus('saving');
+  const knownVersion = window.__emilStoreVersions && Number.isFinite(Number(window.__emilStoreVersions[key]))
+    ? Number(window.__emilStoreVersions[key])
+    : undefined;
   let res;
   try {
     res = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
@@ -12486,23 +12704,65 @@ async function persistAdminStoreKey(key, value) {
         Accept: 'application/json',
         Authorization: 'Bearer ' + window.__emilAdminToken
       },
-      body: JSON.stringify({ value })
+      body: JSON.stringify({
+        value,
+        ...(knownVersion !== undefined ? { expectedVersion: knownVersion } : {})
+      })
     });
   } catch (netErr) {
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     throw new Error(emilFormatNetworkError(netErr, 'Serveur ou réseau temporairement indisponible.'));
   }
   const payload = await res.json().catch(() => ({}));
   if (res.status === 401) {
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     if (typeof window.emilHandleAdminUnauthorized === 'function') {
       window.emilHandleAdminUnauthorized(payload?.error || 'Session administrateur expirée. Veuillez vous reconnecter.');
     }
     throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
   }
+  if (res.status === 409) {
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
+    window.__emilBackendStoreCache = null;
+    try {
+      const freshRes = await fetch(emilApiUrl('/api/store/' + encodeURIComponent(key)), {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      const freshJson = await freshRes.json().catch(() => null);
+      if (freshRes.ok && freshJson?.ok) {
+        if (freshJson.version !== undefined && freshJson.version !== null) {
+          window.__emilStoreVersions = window.__emilStoreVersions || {};
+          window.__emilStoreVersions[key] = freshJson.version;
+        }
+        if (freshJson.value !== undefined && typeof handleKeyUpdate === 'function') {
+          handleKeyUpdate(key, freshJson.value, 'conflict_reload');
+        }
+      }
+    } catch (_) {}
+    const conflictErr = new Error(payload?.error || 'Conflit de modification détecté : données rechargées depuis le serveur.');
+    conflictErr.status = 409;
+    conflictErr.conflict = true;
+    conflictErr.currentVersion = payload?.currentVersion ?? null;
+    throw conflictErr;
+  }
   if (!res.ok || !payload.ok) {
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     throw new Error(payload?.error || `Échec d'enregistrement serveur (${res.status}).`);
   }
+  if (payload.version !== undefined && payload.version !== null) {
+    window.__emilStoreVersions = window.__emilStoreVersions || {};
+    window.__emilStoreVersions[key] = payload.version;
+  }
+  window.__emilBackendStoreCache = null;
+  if (typeof setSyncStatus === 'function') setSyncStatus('saved');
   cacheSet(key, value);
   window.__emilPostRealtimeBroadcast('store_update', key);
+  if (typeof window.emilApplySyncResponseStatus === 'function') {
+    window.emilApplySyncResponseStatus(payload);
+  } else if (typeof setSyncStatus === 'function') {
+    setSyncStatus('ok');
+  }
   return true;
 }
 
@@ -12720,6 +12980,7 @@ async function writeSharedData(updates) {
   if (!window.__emilAdminToken) {
     throw new Error('Session administrateur requise pour écrire les données partagées.');
   }
+  if (typeof setSyncStatus === 'function') setSyncStatus('saving');
 
   const entries = Object.entries(updates || {});
   const reviewUpdate = Object.prototype.hasOwnProperty.call(updates || {}, 'reviews');
@@ -12728,45 +12989,87 @@ async function writeSharedData(updates) {
     entries.filter(([key]) => key !== 'reviews' && key !== 'pendingReviews')
   );
   let nextRootReviews = null;
+  let lastSyncPayload = null;
 
-  if (reviewUpdate || pendingUpdate) {
-    const approvedRows = reviewRows(reviewUpdate ? updates.reviews : reviews);
-    const pendingRows = reviewRows(pendingUpdate ? updates.pendingReviews : pendingReviews);
-    const byId = new Map();
-    [...approvedRows, ...pendingRows].forEach(review => byId.set(String(review.id), review));
-    nextRootReviews = [...byId.values()];
-    const revRes = await fetch(emilApiUrl('/api/admin/reviews'), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      },
-      body: JSON.stringify({ reviews: nextRootReviews })
-    });
-    const revPayload = await revRes.json().catch(() => ({}));
-    if (!revRes.ok || !revPayload.ok) {
-      throw new Error(revPayload?.error || 'Synchronisation avis refusée (' + revRes.status + ').');
+  try {
+    if (reviewUpdate || pendingUpdate) {
+      const approvedRows = reviewRows(reviewUpdate ? updates.reviews : reviews);
+      const pendingRows = reviewRows(pendingUpdate ? updates.pendingReviews : pendingReviews);
+      const byId = new Map();
+      [...approvedRows, ...pendingRows].forEach(review => byId.set(String(review.id), review));
+      nextRootReviews = [...byId.values()];
+      const expRevVer = window.__emilStoreVersions?.reviews;
+      const revRes = await fetch(emilApiUrl('/api/admin/reviews'), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({
+          reviews: nextRootReviews,
+          ...(Number.isFinite(Number(expRevVer)) ? { expectedVersion: Number(expRevVer) } : {})
+        })
+      });
+      const revPayload = await revRes.json().catch(() => ({}));
+      if (revRes.status === 409) {
+        const err409 = new Error(revPayload?.error || 'Conflit avis : rechargement depuis le serveur requis.');
+        err409.status = 409;
+        err409.conflict = true;
+        throw err409;
+      }
+      if (!revRes.ok || !revPayload.ok) {
+        throw new Error(revPayload?.error || 'Synchronisation avis refusée (' + revRes.status + ').');
+      }
+      if (revPayload.version !== undefined) {
+        window.__emilStoreVersions = window.__emilStoreVersions || {};
+        window.__emilStoreVersions.reviews = revPayload.version;
+      }
+      lastSyncPayload = revPayload;
     }
-  }
-  if (Object.keys(storedUpdates).length) {
-    const storeRes = await fetch(emilApiUrl('/api/store'), {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + window.__emilAdminToken
-      },
-      body: JSON.stringify({ value: storedUpdates })
-    });
-    const storePayload = await storeRes.json().catch(() => ({}));
-    if (!storeRes.ok || !storePayload.ok) {
-      throw new Error(storePayload?.error || 'Échec synchronisation serveur (' + storeRes.status + ').');
+    if (Object.keys(storedUpdates).length) {
+      const storeRes = await fetch(emilApiUrl('/api/store'), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Bearer ' + window.__emilAdminToken
+        },
+        body: JSON.stringify({
+          value: storedUpdates,
+          expectedVersions: window.__emilStoreVersions || {}
+        })
+      });
+      const storePayload = await storeRes.json().catch(() => ({}));
+      if (storeRes.status === 409) {
+        const err409 = new Error(storePayload?.error || 'Conflit de configuration détecté : rechargement requis.');
+        err409.status = 409;
+        err409.conflict = true;
+        throw err409;
+      }
+      if (!storeRes.ok || !storePayload.ok) {
+        throw new Error(storePayload?.error || 'Échec synchronisation serveur (' + storeRes.status + ').');
+      }
+      if (storePayload.versions && typeof storePayload.versions === 'object') {
+        window.__emilStoreVersions = { ...(window.__emilStoreVersions || {}), ...storePayload.versions };
+      }
+      lastSyncPayload = storePayload;
     }
+  } catch (err) {
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
+    if (err?.status === 409 && typeof syncPull === 'function') {
+      await syncPull(true).catch(() => {});
+    }
+    throw err;
   }
 
+  window.__emilBackendStoreCache = null;
+  if (typeof setSyncStatus === 'function') setSyncStatus('saved');
   entries.forEach(([key, value]) => cacheSet(key, value));
   if (nextRootReviews) cacheSet('reviews', nextRootReviews);
+  if (typeof window.emilApplySyncResponseStatus === 'function') {
+    window.emilApplySyncResponseStatus(lastSyncPayload);
+  }
 }
 
 async function saveReviews() {
@@ -16416,10 +16719,10 @@ async function adjustProductStock(id) {
   const idx = products.findIndex(p => String(p.id) === String(id));
   if (idx === -1) return false;
   const previousProducts = products;
-  const nextProduct = { ...products[idx], stock: val };
-  const nextProducts = products.map((product, productIndex) =>
-    productIndex === idx ? nextProduct : product
-  );
+  const expectedVersion = Number.isFinite(Number(products[idx]?.version)) ? Number(products[idx].version) : undefined;
+  let nextProduct = { ...products[idx], stock: val };
+  if (typeof setSyncStatus === 'function') setSyncStatus('saving');
+  let payload = {};
   try {
     if (!window.__emilAdminToken) {
       throw new Error('Session administrateur requise pour modifier le stock.');
@@ -16431,18 +16734,42 @@ async function adjustProductStock(id) {
         Accept: 'application/json',
         Authorization: 'Bearer ' + window.__emilAdminToken
       },
-      body: JSON.stringify({ stock: val })
+      body: JSON.stringify({
+        stock: val,
+        ...(expectedVersion !== undefined ? { expectedVersion } : {})
+      })
     });
-    const payload = await res.json().catch(() => ({}));
+    payload = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      const err409 = new Error(payload?.error || 'Conflit de modification du stock détecté. Catalogue rechargé.');
+      err409.status = 409;
+      throw err409;
+    }
     if (!res.ok || !payload.ok) {
       throw new Error(payload?.error || 'Mise à jour stock refusée (' + res.status + ').');
     }
-    products = nextProducts;
+    if (payload.product && typeof payload.product === 'object') {
+      nextProduct = { ...nextProduct, ...payload.product };
+    }
+    if (payload.version !== undefined) {
+      nextProduct.version = payload.version;
+    }
+    products = products.map((product, productIndex) =>
+      productIndex === idx ? nextProduct : product
+    );
+    window.__emilLocalProductMutations = window.__emilLocalProductMutations || new Map();
+    window.__emilLocalProductMutations.set(String(id), { product: nextProduct, savedAt: Date.now() });
+    if (typeof setSyncStatus === 'function') setSyncStatus('saved');
     cacheSet('products', products);
     if (typeof window.emilWriteIdbProducts === 'function') window.emilWriteIdbProducts(products).catch(() => {});
+    if (typeof window.__emilPostRealtimeBroadcast === 'function') window.__emilPostRealtimeBroadcast('products_update', 'stock');
   } catch (error) {
     console.error('[Stock] Échec de synchronisation :', error);
+    if (typeof setSyncStatus === 'function') setSyncStatus('save_failed');
     products = previousProducts;
+    if (error?.status === 409 && typeof window.loadCombinedCatalogue === 'function') {
+      await window.loadCombinedCatalogue().catch(() => {});
+    }
     showToast(error?.message || 'Stock non enregistré : erreur de synchronisation.', '❌');
     return false;
   }
@@ -16450,7 +16777,17 @@ async function adjustProductStock(id) {
   renderAdminDashboard();
   checkStockAlerts(false);
   renderAdminProducts();
-  showToast(`Stock mis à jour: ${val} unité(s)`, '📦');
+  if (typeof renderAll === 'function') renderAll();
+  if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
+  const syncState = typeof window.emilApplySyncResponseStatus === 'function'
+    ? window.emilApplySyncResponseStatus(payload)
+    : 'ok';
+  showToast(
+    syncState === 'pending_network'
+      ? `Stock mis à jour (${val}) ; sync en attente réseau.`
+      : `Stock mis à jour: ${val} unité(s)`,
+    syncState === 'pending_network' ? '⏳' : '📦'
+  );
   return true;
 }
 
@@ -16498,7 +16835,7 @@ showAdminPanel = function() {
   updateNotifBell();
   renderSyncAdmin();
   const stb = document.getElementById('sync-topbar-status');
-  if (stb) stb.style.display = SYNC_CONFIG.enabled ? 'flex' : 'none';
+  if (stb) stb.style.display = 'flex';
 };
 
 function startStockMonitor() {
@@ -19437,9 +19774,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const originalSaveProduct = window.saveProduct;
   if (typeof originalSaveProduct !== 'function') return;
   window.saveProduct = async function() {
-    const wasNew = window.isNewProduct !== false;
+    window.__emilLastSaveWasNew = false;
     const result = await originalSaveProduct.apply(this, arguments);
-    if (wasNew && result !== false && window.__lastSavedProductId) { const product = Array.isArray(window.products) ? window.products.find(p => String(p.id) === String(window.__lastSavedProductId)) : null; if (typeof window.emilNotifyProduct === 'function') window.emilNotifyProduct(product); }
+    if (window.__emilLastSaveWasNew === true && result !== false && window.__lastSavedProductId) { const product = Array.isArray(window.products) ? window.products.find(p => String(p.id) === String(window.__lastSavedProductId)) : null; if (typeof window.emilNotifyProduct === 'function') window.emilNotifyProduct(product); }
     return result;
   };
 }, 900));
@@ -20222,16 +20559,39 @@ window.enableSmartPush=enableSmartPush;
     return clean;
   }
 
-  function mergeHybridProducts(firebaseProducts, supabaseProducts) {
+  function mergeHybridProducts(firebaseProducts, supabaseProducts, opts = {}) {
+    const deletedSet = opts.deletedIds instanceof Set
+      ? opts.deletedIds
+      : (typeof window !== 'undefined' && window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set());
     const merged = new Map();
-    [...(firebaseProducts || []), ...(supabaseProducts || [])].forEach(product => {
-      if (!product || !product.id) return;
+    const fbList = Array.isArray(firebaseProducts) ? firebaseProducts : [];
+    const sbList = Array.isArray(supabaseProducts) ? supabaseProducts : [];
+    fbList.forEach(product => {
+      if (!product || !product.id || deletedSet.has(String(product.id))) return;
+      const key = String(product.id);
+      if (!merged.has(key)) {
+        merged.set(key, { ...product, imgs: dedupeProductImgs(product.imgs) });
+      }
+    });
+    sbList.forEach(product => {
+      if (!product || !product.id || deletedSet.has(String(product.id))) return;
       const key = String(product.id), existing = merged.get(key);
       if (!existing) {
+        if (opts.firebaseAuthoritative === true && fbList.length > 0) return;
         merged.set(key, { ...product, imgs: dedupeProductImgs(product.imgs) });
         return;
       }
-      // Firebase reste prioritaire en cas d'identifiant partagé, mais sans perdre ni dupliquer d'images.
+      // Firebase reste prioritaire en cas d'identifiant partagé; ne pas ressusciter les images supprimées.
+      const existingImgs = Array.isArray(existing.imgs) ? existing.imgs : [];
+      const incomingImgs = Array.isArray(product.imgs) ? product.imgs : [];
+      const existingHasHttp = existingImgs.some(u => typeof u === 'string' && /^https?:\/\//i.test(u));
+      const incomingHasHttp = incomingImgs.some(u => typeof u === 'string' && /^https?:\/\//i.test(u));
+      const shouldPreserveOnlyPrimaryImgs = Boolean(
+        opts.authoritativePrimaryImgs === true ||
+        existing.updatedAt ||
+        existingHasHttp ||
+        !incomingHasHttp
+      );
       merged.set(key, {
         ...product,
         ...existing,
@@ -20243,24 +20603,28 @@ window.enableSmartPush=enableSmartPush;
         description_en: existing.description_en || product.description_en || '',
         nameFR: existing.nameFR || product.nameFR || existing.title_fr || product.title_fr || '',
         nameEN: existing.nameEN || product.nameEN || existing.title_en || product.title_en || '',
-        imgs: dedupeProductImgs([...(existing.imgs || []), ...(product.imgs || [])])
+        imgs: shouldPreserveOnlyPrimaryImgs
+          ? dedupeProductImgs(existingImgs)
+          : dedupeProductImgs([...existingImgs, ...incomingImgs])
       });
     });
     return [...merged.values()];
   }
   window.mergeHybridProducts = mergeHybridProducts;
 
-  // Une source indisponible ne bloque jamais l’autre.
+  // Source backend autoritaire (/api/catalog -> Firebase RTDB prioritaire) avec repli résilient.
   window.loadCombinedCatalogue = async function loadCombinedCatalogue() {
     window.__emilCatalogFetchSeq = (window.__emilCatalogFetchSeq || 0) + 1;
     const fetchSeq = window.__emilCatalogFetchSeq;
     const fetchStartedAt = Date.now();
-    const applyRecentMutations = (list) => {
+    const applyRecentMutations = (list, deletedSet) => {
+      const delSet = deletedSet instanceof Set ? deletedSet : (window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set());
+      const cleanBase = (Array.isArray(list) ? list : []).filter(p => p && p.id && !delSet.has(String(p.id)));
       const muts = window.__emilLocalProductMutations;
-      if (!(muts instanceof Map) || !muts.size) return list;
-      const outMap = new Map(list.map(p => [String(p.id), p]));
+      if (!(muts instanceof Map) || !muts.size) return cleanBase;
+      const outMap = new Map(cleanBase.map(p => [String(p.id), p]));
       for (const [id, entry] of muts.entries()) {
-        if (!entry || !entry.product) continue;
+        if (!entry || !entry.product || delSet.has(String(id))) continue;
         // Preserve recent local admin save if a remote response raced or returned stale cached data
         if (entry.savedAt >= fetchStartedAt || (Date.now() - entry.savedAt) < 15000) {
           outMap.set(id, { ...outMap.get(id), ...entry.product });
@@ -20268,6 +20632,36 @@ window.enableSmartPush=enableSmartPush;
       }
       return [...outMap.values()];
     };
+
+    try {
+      const catalogRes = await fetch(emilApiUrl('/api/catalog'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      const catalogJson = await catalogRes.json().catch(() => null);
+      if (catalogRes.ok && catalogJson && catalogJson.ok && Array.isArray(catalogJson.products)) {
+        if (fetchSeq !== window.__emilCatalogFetchSeq) {
+          return Array.isArray(products) ? products : [];
+        }
+        const delSet = new Set(Array.isArray(catalogJson.deletedProductIds) ? catalogJson.deletedProductIds.map(String) : []);
+        if (window.__emilDeletedProductIds instanceof Set) {
+          delSet.forEach(id => window.__emilDeletedProductIds.add(id));
+        } else {
+          window.__emilDeletedProductIds = delSet;
+        }
+        if (catalogJson.storeVersions && typeof catalogJson.storeVersions === 'object') {
+          window.__emilStoreVersions = { ...(window.__emilStoreVersions || {}), ...catalogJson.storeVersions };
+        }
+        const normalized = normaliseHybridProducts(catalogJson.products, 'firebase');
+        const nextList = applyRecentMutations(normalized, delSet);
+        window.__emilRemoteCatalogApplied = true;
+        products = nextList;
+        try {
+          saveLocal();
+          sanitizeData();
+          renderAll();
+          if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
+        } catch (e) {}
+        return nextList;
+      }
+    } catch (_) {}
 
     const getLiveSnapshot = (sourceName) => {
       const listNow = Array.isArray(products) ? products : [];
@@ -20326,11 +20720,20 @@ window.enableSmartPush=enableSmartPush;
       const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
       const fbPartial = settled[0] ? (received[0].length ? received[0] : cachedFb) : cachedFb;
       const sbPartial = settled[1] ? (received[1].length ? received[1] : cachedSb) : cachedSb;
-      const partial = applyRecentMutations(mergeHybridProducts(fbPartial, sbPartial));
+      const partial = applyRecentMutations(
+        mergeHybridProducts(fbPartial, sbPartial, {
+          firebaseAuthoritative: true,
+          authoritativePrimaryImgs: true,
+          deletedIds: window.__emilDeletedProductIds
+        })
+      );
       if (partial.length) {
         window.__emilRemoteCatalogApplied = true;
         products = partial;
-        try { saveLocal(); sanitizeData(); renderAll(); } catch (e) { console.warn('[Catalogue] Rendu partiel impossible :', e); }
+        try {
+          saveLocal(); sanitizeData(); renderAll();
+          if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
+        } catch (e) { console.warn('[Catalogue] Rendu partiel impossible :', e); }
       }
     };
     sources.forEach((promise, index) => promise.then(value => {
@@ -20348,11 +20751,20 @@ window.enableSmartPush=enableSmartPush;
     const cachedSb = pickRichest(getLiveSnapshot('supabase'), initialSb);
     const firebaseProducts = results[0].status === 'fulfilled' && results[0].value.length ? results[0].value : cachedFb;
     const supabaseProducts = results[1].status === 'fulfilled' && results[1].value.length ? results[1].value : cachedSb;
-    const combined = applyRecentMutations(mergeHybridProducts(firebaseProducts, supabaseProducts));
+    const combined = applyRecentMutations(
+      mergeHybridProducts(firebaseProducts, supabaseProducts, {
+        firebaseAuthoritative: true,
+        authoritativePrimaryImgs: true,
+        deletedIds: window.__emilDeletedProductIds
+      })
+    );
     if (combined.length) {
       window.__emilRemoteCatalogApplied = true;
       products = combined;
-      try { saveLocal(); sanitizeData(); renderAll(); } catch (e) {}
+      try {
+        saveLocal(); sanitizeData(); renderAll();
+        if (typeof window.emilSyncOpenProductModal === 'function') window.emilSyncOpenProductModal();
+      } catch (e) {}
     }
     return combined;
   };
@@ -20424,16 +20836,12 @@ window.enableSmartPush=enableSmartPush;
       if (typeof window.emilReadIdbProducts === 'function') {
         window.emilReadIdbProducts().then(idbItems => {
           if (!Array.isArray(idbItems) || !idbItems.length) return;
-          if (!window.__emilRemoteCatalogApplied) {
-            products = idbItems;
+          if (window.__emilRemoteCatalogApplied) return;
+          const delSet = window.__emilDeletedProductIds instanceof Set ? window.__emilDeletedProductIds : new Set();
+          const filtered = idbItems.filter(p => p && p.id && !delSet.has(String(p.id)));
+          if (filtered.length) {
+            products = filtered;
             try { sanitizeData(); renderAll(); } catch (_) {}
-          } else if (Array.isArray(products) && products.length) {
-            // Merge any inline base64 images stored in IndexedDB into already-rendered products that came from stripped localStorage
-            const merged = mergeHybridProducts(products, idbItems);
-            if (merged.length) {
-              products = merged;
-              try { sanitizeData(); renderAll(); } catch (_) {}
-            }
           }
         }).catch(() => {});
       }

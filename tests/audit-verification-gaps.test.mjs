@@ -447,10 +447,10 @@ async function startTestServer({ supabaseClient, firebaseAdminDb, extraEnv = {} 
   };
 }
 
-test('Audit 1: readStoreValue("products") ignore Firebase & promoEngine priorise Supabase sur Firebase', async () => {
+test('Audit 1: Firebase RTDB prioritaire sur readStoreValue("products") & /api/catalog, et anti-résurrection frontend', async () => {
   const { supabaseClient, firebaseAdminDb } = createAuditStores();
-  firebaseAdminDb.setRaw('storedData/products', [{ id: 'p-fb', nameFR: 'Produit Firebase' }]);
-  supabaseClient.setStoreRow('products', [{ id: 'p-sb', nameFR: 'Produit Supabase' }]);
+  firebaseAdminDb.setRaw('storedData/products', [{ id: 'p-fb', nameFR: 'Produit Firebase', imgs: ['https://cdn.example/new.jpg'] }]);
+  supabaseClient.setStoreRow('products', [{ id: 'p-sb', nameFR: 'Produit Supabase Stale', imgs: ['https://cdn.example/stale.jpg'] }]);
   firebaseAdminDb.setRaw('promoEngine/state', {
     campaign: { id: 'free-delivery-2027', name: 'Campagne Firebase', enabled: false, maxSlots: 5, version: 3 },
     reservations: [],
@@ -460,35 +460,47 @@ test('Audit 1: readStoreValue("products") ignore Firebase & promoEngine priorise
 
   const srv = await startTestServer({ supabaseClient, firebaseAdminDb });
   try {
-    // 1. GET /api/store/products calls readStoreValue('products') which skips fbAdminDb when key === 'products'
+    // 1. GET /api/store/products and GET /api/catalog prioritize Firebase RTDB over stale Supabase store_data
     const storeProdRes = await fetch(`${srv.baseUrl}/api/store/products`);
     const storeProdJson = await storeProdRes.json();
     assert.equal(storeProdRes.status, 200);
-    assert.equal(storeProdJson.value[0].id, 'p-sb', 'readStoreValue("products") sert Supabase au lieu de Firebase');
+    assert.equal(storeProdJson.value[0].id, 'p-fb', 'readStoreValue("products") sert Firebase en priorité');
 
-    // 2. promoEngine.getStatus() prioritizes Supabase promo_campaigns over Firebase promoEngine/state
+    const catalogRes = await fetch(`${srv.baseUrl}/api/catalog`);
+    const catalogJson = await catalogRes.json();
+    assert.equal(catalogRes.status, 200);
+    assert.equal(catalogJson.ok, true);
+    assert.equal(catalogJson.products.some(p => p.id === 'p-fb'), true);
+    assert.equal(catalogJson.products.some(p => p.id === 'p-sb'), false, 'Supabase stale ne réinjecte pas p-sb quand Firebase a le catalogue');
+
+    // 2. promoEngine.getStatus() still prioritizes Supabase promo_campaigns over Firebase promoEngine/state
     const promoStatus = await srv.promoEngine.getStatus();
     assert.equal(promoStatus.name, 'Campagne Supabase Prioritaire');
     assert.equal(promoStatus.maxSlots, 10);
     assert.equal(promoStatus.enabled, true);
 
-    // 3. Frontend mergeHybridProducts still appends Supabase-only products
+    // 3. Frontend mergeHybridProducts respects firebaseAuthoritative & authoritativePrimaryImgs
     const indexHtml = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
     const mergeMatch = indexHtml.match(/function dedupeProductImgs[\s\S]*?window\.mergeHybridProducts = mergeHybridProducts;/);
     assert.ok(mergeMatch, 'mergeHybridProducts doit exister dans index.html');
     const ctx = { window: {} };
     vm.runInNewContext(mergeMatch[0], ctx);
-    const merged = ctx.window.mergeHybridProducts(
-      [{ id: 'p-fb', title: 'FB', imgs: ['https://a.test/1.jpg'] }],
-      [{ id: 'p-sb-only', title: 'SB Only', imgs: ['https://b.test/2.jpg'] }]
+    const mergedAuth = ctx.window.mergeHybridProducts(
+      [{ id: 'p-fb', title: 'FB', updatedAt: '2026-12-05T10:00:00Z', imgs: ['https://a.test/new.jpg'] }],
+      [
+        { id: 'p-fb', title: 'SB Stale', imgs: ['https://b.test/old-removed.jpg'] },
+        { id: 'p-sb-only', title: 'SB Only', imgs: ['https://b.test/2.jpg'] }
+      ],
+      { firebaseAuthoritative: true, authoritativePrimaryImgs: true }
     );
-    assert.equal(merged.some(p => p.id === 'p-sb-only'), true, 'mergeHybridProducts injecte encore des produits Supabase-only');
+    assert.equal(mergedAuth.some(p => p.id === 'p-sb-only'), false, 'firebaseAuthoritative bloque l’injection de produits Supabase-only');
+    assert.deepEqual(Array.from(mergedAuth.find(p => p.id === 'p-fb').imgs), ['https://a.test/new.jpg'], 'Les anciennes images Supabase ne ressuscitent pas');
   } finally {
     await srv.close();
   }
 });
 
-test('Audit 2: Lacunes de concurrence — PATCH /api/store & PUT /api/admin/reviews écrasent sans 409; DELETE participant UI sans expectedVersion', async () => {
+test('Audit 2: Protection de concurrence 409 sur PATCH /api/store, PUT /api/admin/reviews & UI expectedVersion', async () => {
   const { supabaseClient, firebaseAdminDb } = createAuditStores();
   const srv = await startTestServer({ supabaseClient, firebaseAdminDb });
   try {
@@ -508,36 +520,51 @@ test('Audit 2: Lacunes de concurrence — PATCH /api/store & PUT /api/admin/revi
     });
     assert.equal(put2.status, 200);
 
-    // Confirms PATCH /api/store ignores expectedVersion: 1 and overwrites v2 silently
-    const patchOverwrite = await fetch(`${srv.baseUrl}/api/store`, {
+    // PATCH /api/store MUST reject stale expectedVersion: 1 with 409 Conflict
+    const patchConflict = await fetch(`${srv.baseUrl}/api/store`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ expectedVersion: 1, value: { faq: [{ q: 'STALE', a: 'OVERWRITE' }] } })
     });
-    assert.equal(patchOverwrite.status, 200, 'Constat audit: PATCH /api/store ne bloque pas avec 409');
+    const patchConflictJson = await patchConflict.json();
+    assert.equal(patchConflict.status, 409, 'PATCH /api/store doit bloquer avec 409 SYNC_CONFLICT');
+    assert.equal(patchConflictJson.conflict, true);
 
-    // 2. PUT /api/admin/reviews & /status accept stale writes without 409 Conflict
+    // 2. PUT /api/admin/reviews rejects stale expectedVersion with 409 Conflict
     const revCreate1 = await fetch(`${srv.baseUrl}/api/admin/reviews`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
-        expectedVersion: 1,
         reviews: [{ id: 'rev-1', name: 'Client 1', rating: 5, comment: 'Premier avis', status: 'pending' }]
       })
     });
     assert.equal(revCreate1.status, 200);
+    const revCreate1Json = await revCreate1.json();
+    assert.equal(revCreate1Json.version, 1);
 
-    const revConcurrentOverwrite = await fetch(`${srv.baseUrl}/api/admin/reviews`, {
+    const revBump2 = await fetch(`${srv.baseUrl}/api/admin/reviews`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         expectedVersion: 1,
-        reviews: [{ id: 'rev-2', name: 'Client 2', rating: 4, comment: 'Écrasement complet', status: 'approved' }]
+        reviews: [{ id: 'rev-1', name: 'Client 1', rating: 5, comment: 'Approuvé', status: 'approved' }]
       })
     });
-    assert.equal(revConcurrentOverwrite.status, 200, 'Constat audit: PUT /api/admin/reviews écrase sans vérifier expectedVersion');
+    assert.equal(revBump2.status, 200);
 
-    // 3. Frontend contracts: persistAdminStoreKey & participant DELETE UI omit expectedVersion
+    const revConcurrentStale = await fetch(`${srv.baseUrl}/api/admin/reviews`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        expectedVersion: 1,
+        reviews: [{ id: 'rev-2', name: 'Client 2', rating: 4, comment: 'Écrasement périmé', status: 'approved' }]
+      })
+    });
+    const revStaleJson = await revConcurrentStale.json();
+    assert.equal(revConcurrentStale.status, 409, 'PUT /api/admin/reviews doit bloquer une version périmée avec 409');
+    assert.equal(revStaleJson.conflict, true);
+
+    // 3. Frontend contracts: persistAdminStoreKey & participant DELETE UI now send expectedVersion
     const [indexHtml, adminJs, adminConcHtml] = await Promise.all([
       fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8'),
       fs.readFile(path.join(ROOT_DIR, 'admin-account-concours.js'), 'utf8'),
@@ -545,19 +572,19 @@ test('Audit 2: Lacunes de concurrence — PATCH /api/store & PUT /api/admin/revi
     ]);
     const persistMatch = indexHtml.match(/async function persistAdminStoreKey[\s\S]*?return true;\n\}/);
     assert.ok(persistMatch);
-    assert.equal(/expectedVersion/.test(persistMatch[0]), false, 'persistAdminStoreKey n’envoie pas expectedVersion');
+    assert.equal(/expectedVersion/.test(persistMatch[0]), true, 'persistAdminStoreKey envoie expectedVersion');
     const delPartJs = adminJs.match(/async function adminDeleteConcoursParticipant[\s\S]*?\n  \}/);
     assert.ok(delPartJs);
-    assert.equal(/expectedVersion/.test(delPartJs[0]), false, 'adminDeleteConcoursParticipant n’envoie pas expectedVersion');
+    assert.equal(/expectedVersion/.test(delPartJs[0]), true, 'adminDeleteConcoursParticipant envoie expectedVersion');
     const delPartHtml = adminConcHtml.match(/async function delPart[\s\S]*?\n\}/);
     assert.ok(delPartHtml);
-    assert.equal(/expectedVersion/.test(delPartHtml[0]), false, 'admin-concours.html delPart n’envoie pas expectedVersion');
+    assert.equal(/expectedVersion/.test(delPartHtml[0]), true, 'admin-concours.html delPart envoie expectedVersion');
   } finally {
     await srv.close();
   }
 });
 
-test('Audit 3: Outbox SyncService — bloque replay périmé mais lacune de déduplication idempotencyKey & verrou sans Firebase', async () => {
+test('Audit 3: Outbox SyncService — déduplication idempotencyKey & suppression replay périmé', async () => {
   const { supabaseClient, firebaseAdminDb } = createAuditStores();
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'emil-outbox-gap-'));
   try {
@@ -572,15 +599,16 @@ test('Audit 3: Outbox SyncService — bloque replay périmé mais lacune de déd
       forceFirebaseConfigured: true
     });
 
-    // 1. Duplicate calls with the exact same idempotencyKey currently execute twice and bump version twice
+    // 1. Duplicate calls with the exact same idempotencyKey deduplicate without bumping version
+    let applyCalls = 0;
     const res1 = await svc.executeDualWrite({
       collectionName: 'products',
       recordId: 'p-idem',
       operationType: 'upsert',
       payload: { id: 'p-idem', nameFR: 'Oud Royal' },
       idempotencyKey: 'same-idem-key-123',
-      applySupabase: async () => true,
-      applyFirebase: async () => true
+      applySupabase: async () => { applyCalls += 1; return true; },
+      applyFirebase: async () => { applyCalls += 1; return true; }
     });
     assert.equal(res1.ok, true);
     assert.equal(res1.version, 1);
@@ -591,11 +619,13 @@ test('Audit 3: Outbox SyncService — bloque replay périmé mais lacune de déd
       operationType: 'upsert',
       payload: { id: 'p-idem', nameFR: 'Oud Royal' },
       idempotencyKey: 'same-idem-key-123',
-      applySupabase: async () => true,
-      applyFirebase: async () => true
+      applySupabase: async () => { applyCalls += 1; return true; },
+      applyFirebase: async () => { applyCalls += 1; return true; }
     });
     assert.equal(res2.ok, true);
-    assert.equal(res2.version, 2, 'Constat audit: idempotencyKey identique rejoué et version incrémentée à v2');
+    assert.equal(res2.deduplicated, true);
+    assert.equal(res2.version, 1, 'idempotencyKey identique dédupliqué sans incrémenter version');
+    assert.equal(applyCalls, 2);
 
     // 2. Stale outbox op is suppressed when targetCurrentVersion >= opVersion across restart
     firebaseAdminDb.setDown(true);
@@ -858,7 +888,7 @@ test('Audit 6: Sauvegarde produits syncBoth:true — pannes partielles et faux 5
     assert.deepEqual(jsonB.outboxQueued.map(op => op.targetSystem), ['firebase']);
     assert.ok(supabaseClient.getProduct('p-case-b'));
 
-    // Case C: Firebase OK + Supabase non-fallbackable SQL error -> 502 even though Firebase already wrote the product!
+    // Case C: Firebase OK + Supabase non-fallbackable SQL error -> 502 AND atomic rollback on Firebase!
     firebaseAdminDb.setDown(false);
     supabaseClient.setMode('sql_error');
     const resC = await fetch(`${srv.baseUrl}/api/admin/products`, {
@@ -871,7 +901,7 @@ test('Audit 6: Sauvegarde produits syncBoth:true — pannes partielles et faux 5
     });
     assert.equal(resC.status, 502);
     const fbProducts = Object.values(firebaseAdminDb.getRoot().storedData.products || {});
-    assert.equal(fbProducts.some(p => p && p.id === 'p-case-c'), true, 'Divergence confirmée: Firebase contient p-case-c malgré le 502');
+    assert.equal(fbProducts.some(p => p && p.id === 'p-case-c'), false, 'Rollback atomique confirmé: Firebase ne conserve pas p-case-c après 502');
   } finally {
     await srv.close();
   }

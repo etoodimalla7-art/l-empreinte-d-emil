@@ -538,15 +538,24 @@ export function createPricingService({
   readStoreValue,
   writeStoreValue,
   getFbDb,
+  getFirebaseAdminDb,
   getSupa,
+  getSupabaseClient,
   promoEngine,
   resolvePricingConfig,
+  getPricingOverrides,
+  isRecordDeleted,
   databaseUrl = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app',
   disableExternalNetwork = false,
   isIsolatedTestEnv = false,
   promoReservationTtlMs = DEFAULT_PROMO_CODE_TTL_MS,
   getNow = () => Date.now()
 } = {}) {
+  const resolveFbDbFn = typeof getFbDb === 'function' ? getFbDb : getFirebaseAdminDb;
+  const resolveSupaFn = typeof getSupa === 'function' ? getSupa : getSupabaseClient;
+  const resolvePricingCfgFn = typeof resolvePricingConfig === 'function' ? resolvePricingConfig : getPricingOverrides;
+  const isDeletedProduct = (id) => typeof isRecordDeleted === 'function' && Boolean(isRecordDeleted('products', id));
+
   let promoCodeMutex = Promise.resolve();
   function withPromoCodeLock(fn) {
     const run = promoCodeMutex.then(() => fn());
@@ -560,7 +569,7 @@ export function createPricingService({
     const byId = new Map();
 
     // 1. Firebase Admin RTDB (authoritative source of truth when configured)
-    const fbDb = typeof getFbDb === 'function' ? getFbDb() : null;
+    const fbDb = typeof resolveFbDbFn === 'function' ? resolveFbDbFn() : null;
     if (fbDb) {
       try {
         const snap = await fbDb.ref('storedData/products').once('value');
@@ -569,7 +578,7 @@ export function createPricingService({
           const reconciled = reconcileFirebaseProducts(rawFb);
           for (const item of reconciled.canonicalProducts || []) {
             const norm = normalizeProductRecord(item);
-            if (norm) byId.set(norm.id, norm);
+            if (norm && !isDeletedProduct(norm.id)) byId.set(norm.id, norm);
           }
         }
       } catch {
@@ -585,7 +594,7 @@ export function createPricingService({
         : (storeVal && typeof storeVal === 'object' ? Object.values(storeVal) : []);
       for (const item of list) {
         const norm = normalizeProductRecord(item);
-        if (norm && !byId.has(norm.id)) {
+        if (norm && !byId.has(norm.id) && !isDeletedProduct(norm.id)) {
           byId.set(norm.id, norm);
         }
       }
@@ -593,15 +602,15 @@ export function createPricingService({
       // Ignore store read error
     }
 
-    // 3. Supabase products table (gap fill)
-    const supa = typeof getSupa === 'function' ? getSupa() : null;
+    // 3. Supabase products table (gap fill for non-deleted records)
+    const supa = typeof resolveSupaFn === 'function' ? resolveSupaFn() : null;
     if (supa) {
       try {
         const { data, error } = await supa.from('products').select('*');
         if (!error && Array.isArray(data)) {
           for (const row of data) {
             const norm = normalizeProductRecord(row);
-            if (norm && !byId.has(norm.id)) {
+            if (norm && !byId.has(norm.id) && !isDeletedProduct(norm.id)) {
               byId.set(norm.id, norm);
             }
           }
@@ -618,7 +627,7 @@ export function createPricingService({
     if (byId.size === 0 && !skipNetwork && databaseUrl) {
       const now = getNow();
       if (catalogCache.items.length > 0 && catalogCache.expiresAt > now) {
-        return catalogCache.items;
+        return catalogCache.items.filter(item => item && !isDeletedProduct(item.id));
       }
       try {
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -635,7 +644,7 @@ export function createPricingService({
             const reconciled = reconcileFirebaseProducts(rawJson);
             for (const item of reconciled.canonicalProducts || []) {
               const norm = normalizeProductRecord(item);
-              if (norm && !byId.has(norm.id)) byId.set(norm.id, norm);
+              if (norm && !byId.has(norm.id) && !isDeletedProduct(norm.id)) byId.set(norm.id, norm);
             }
             const loaded = [...byId.values()];
             if (loaded.length > 0) {
@@ -889,7 +898,7 @@ export function createPricingService({
       hasItems ? loadOfficialProductsCatalog() : Promise.resolve([]),
       readStoreValue('giftSettings').catch(() => null),
       readStoreValue('ft_').catch(() => null),
-      typeof resolvePricingConfig === 'function' ? resolvePricingConfig().catch(() => null) : Promise.resolve(null),
+      typeof resolvePricingCfgFn === 'function' ? resolvePricingCfgFn().catch(() => null) : Promise.resolve(null),
       promoEngine ? promoEngine.getStatus().catch(() => null) : Promise.resolve(null)
     ]);
 

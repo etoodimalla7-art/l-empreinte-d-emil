@@ -75,12 +75,17 @@ export function createSyncService(options = {}) {
     ? null
     : (options.syncStateFile || path.resolve(process.cwd(), 'backend', 'data', 'sync-state.json'));
 
+  let onOutboxOperationCompleted = typeof options.onOutboxOperationCompleted === 'function'
+    ? options.onOutboxOperationCompleted
+    : null;
+
   const state = {
     outbox: new Map(),
     conflicts: new Map(),
     tombstones: new Map(),
     metadata: new Map(),
     processedOpIds: new Map(),
+    processedIdempotencyKeys: new Map(),
     lastSuccessfulSyncAt: null,
     lastSupabaseHost: null
   };
@@ -95,6 +100,7 @@ export function createSyncService(options = {}) {
         for (const [k, v] of Object.entries(parsed.conflicts || {})) state.conflicts.set(k, v);
         for (const [k, v] of Object.entries(parsed.tombstones || {})) state.tombstones.set(k, v);
         for (const [k, v] of Object.entries(parsed.metadata || {})) state.metadata.set(k, v);
+        for (const [k, v] of Object.entries(parsed.processedIdempotencyKeys || {})) state.processedIdempotencyKeys.set(k, v);
         if (parsed.lastSuccessfulSyncAt) state.lastSuccessfulSyncAt = parsed.lastSuccessfulSyncAt;
         if (parsed.lastSupabaseHost) state.lastSupabaseHost = String(parsed.lastSupabaseHost).toLowerCase();
       }
@@ -241,6 +247,7 @@ export function createSyncService(options = {}) {
         conflicts: Object.fromEntries(state.conflicts.entries()),
         tombstones: Object.fromEntries(state.tombstones.entries()),
         metadata: Object.fromEntries(state.metadata.entries()),
+        processedIdempotencyKeys: Object.fromEntries(state.processedIdempotencyKeys.entries()),
         lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,
         lastSupabaseHost: state.lastSupabaseHost || getActiveSupabaseHost() || null
       };
@@ -257,6 +264,15 @@ export function createSyncService(options = {}) {
     if (state.processedOpIds.size > MAX_PROCESSED_OPS_CACHE) {
       const oldestKey = state.processedOpIds.keys().next().value;
       if (oldestKey) state.processedOpIds.delete(oldestKey);
+    }
+  }
+
+  function rememberIdempotencyKey(key, entry) {
+    if (!key) return;
+    state.processedIdempotencyKeys.set(String(key), entry);
+    if (state.processedIdempotencyKeys.size > MAX_PROCESSED_OPS_CACHE) {
+      const oldestKey = state.processedIdempotencyKeys.keys().next().value;
+      if (oldestKey) state.processedIdempotencyKeys.delete(oldestKey);
     }
   }
 
@@ -525,6 +541,7 @@ export function createSyncService(options = {}) {
     targetMode = 'both', // 'both' | 'supabase' | 'firebase'
     applySupabase = null,
     applyFirebase = null,
+    rollbackFirebase = null,
     applyLocal = null,
     allowTombstoneOverride = false
   }) {
@@ -559,6 +576,24 @@ export function createSyncService(options = {}) {
         syncStatus: 'loop-skipped',
         syncState: 'synced'
       };
+    }
+
+    // Retry deduplication: if caller supplied an idempotencyKey that already succeeded for this entity, return original result without duplicating
+    if (idempotencyKey && state.processedIdempotencyKeys.has(String(idempotencyKey))) {
+      const prevIdem = state.processedIdempotencyKeys.get(String(idempotencyKey));
+      if (prevIdem && prevIdem.eKey === eKey) {
+        return {
+          ok: true,
+          status: 200,
+          deduplicated: true,
+          operationId: prevIdem.operationId,
+          version: prevIdem.version,
+          syncStatus: prevIdem.syncStatus || 'synced',
+          syncState: prevIdem.syncState || 'synced',
+          persistence: prevIdem.persistence,
+          outboxQueued: prevIdem.outboxQueued || []
+        };
+      }
     }
 
     // Tombstone guard: prevent background stale syncs from resurrecting a deleted entity
@@ -624,6 +659,7 @@ export function createSyncService(options = {}) {
     };
 
     const tasks = [];
+    let supaNonRetryable = false;
     if (runSupa) {
       tasks.push(
         Promise.resolve()
@@ -638,6 +674,9 @@ export function createSyncService(options = {}) {
           .catch((err) => {
             persistence.supabase.ok = false;
             persistence.supabase.error = err?.message || String(err);
+            if (err && err.nonRetryable === true) {
+              supaNonRetryable = true;
+            }
           })
       );
     }
@@ -660,6 +699,29 @@ export function createSyncService(options = {}) {
     }
 
     await Promise.all(tasks);
+
+    if (supaNonRetryable) {
+      if (persistence.firebase.ok && typeof rollbackFirebase === 'function') {
+        try {
+          await rollbackFirebase({ operationId, version: nextVersion, sourceSystem });
+          persistence.firebase.ok = false;
+          persistence.firebase.rolledBack = true;
+        } catch (rbErr) {
+          persistence.firebase.rollbackError = rbErr?.message || String(rbErr);
+        }
+      }
+      return {
+        ok: false,
+        status: 502,
+        operationId,
+        version: currentVersion,
+        syncStatus: 'failed_non_retryable',
+        syncState: 'failed',
+        error: persistence.supabase.error || 'Écriture Supabase refusée.',
+        persistence,
+        outboxQueued: []
+      };
+    }
 
     // Local store mirror if provided
     if (applyLocal) {
@@ -719,8 +781,61 @@ export function createSyncService(options = {}) {
     const anyCloudSucceeded = persistence.supabase.ok || persistence.firebase.ok;
     const anyDurableSuccess = anyCloudAttempted ? anyCloudSucceeded : persistence.local.ok;
 
+    // Never falsely report success or advance entity version if configured cloud targets all failed (or zero persistence confirmed)
+    if (anyCloudAttempted && !anyCloudSucceeded) {
+      return {
+        ok: false,
+        status: 503,
+        operationId,
+        version: currentVersion,
+        syncStatus: 'failed_all_cloud_targets',
+        syncState: 'failed',
+        error: `Persistance cloud échouée (Supabase: ${persistence.supabase.error || 'n/a'} | Firebase: ${persistence.firebase.error || 'n/a'}).`,
+        persistence,
+        outboxQueued
+      };
+    }
+
+    if (!anyDurableSuccess) {
+      return {
+        ok: false,
+        status: 503,
+        operationId,
+        version: currentVersion,
+        syncStatus: 'unavailable',
+        syncState: 'failed',
+        error: 'Aucun stockage persistant n’a confirmé l’enregistrement.',
+        persistence,
+        outboxQueued
+      };
+    }
+
     if (anyCloudSucceeded) {
       state.lastSuccessfulSyncAt = nowIso;
+    }
+
+    const syncStatus = outboxQueued.length > 0
+      ? 'degraded_outbox_queued'
+      : (persistence.supabase.ok && persistence.firebase.ok
+          ? 'synced'
+          : (anyCloudSucceeded ? 'single_cloud_synced' : 'local_only'));
+
+    const syncState = outboxQueued.length > 0
+      ? 'accepted_pending_sync'
+      : (persistence.supabase.ok && persistence.firebase.ok ? 'synced' : 'accepted_pending_sync');
+
+    if (idempotencyKey) {
+      rememberIdempotencyKey(idempotencyKey, {
+        eKey,
+        operationId,
+        version: nextVersion,
+        syncStatus,
+        syncState,
+        persistence,
+        outboxQueued,
+        payloadHash: incomingHash,
+        savedAt: nowIso
+      });
     }
 
     await persistMetadataItem({
@@ -737,45 +852,6 @@ export function createSyncService(options = {}) {
       lastSyncedAt: (persistence.supabase.ok && persistence.firebase.ok) ? nowIso : currentMeta.lastSyncedAt,
       updatedAt: nowIso
     });
-
-    // Never falsely report success if configured cloud targets all failed (or zero persistence confirmed)
-    if (anyCloudAttempted && !anyCloudSucceeded) {
-      return {
-        ok: false,
-        status: 503,
-        operationId,
-        version: nextVersion,
-        syncStatus: 'failed_all_cloud_targets',
-        syncState: 'failed',
-        error: `Persistance cloud échouée (Supabase: ${persistence.supabase.error || 'n/a'} | Firebase: ${persistence.firebase.error || 'n/a'}).`,
-        persistence,
-        outboxQueued
-      };
-    }
-
-    if (!anyDurableSuccess) {
-      return {
-        ok: false,
-        status: 503,
-        operationId,
-        version: nextVersion,
-        syncStatus: 'unavailable',
-        syncState: 'failed',
-        error: 'Aucun stockage persistant n’a confirmé l’enregistrement.',
-        persistence,
-        outboxQueued
-      };
-    }
-
-    const syncStatus = outboxQueued.length > 0
-      ? 'degraded_outbox_queued'
-      : (persistence.supabase.ok && persistence.firebase.ok
-          ? 'synced'
-          : (anyCloudSucceeded ? 'single_cloud_synced' : 'local_only'));
-
-    const syncState = outboxQueued.length > 0
-      ? 'accepted_pending_sync'
-      : (persistence.supabase.ok && persistence.firebase.ok ? 'synced' : 'accepted_pending_sync');
 
     return {
       ok: true,
@@ -995,6 +1071,9 @@ export function createSyncService(options = {}) {
       existingMeta.lastSyncedAt = doneIso;
       existingMeta.updatedAt = doneIso;
       await persistMetadataItem(existingMeta);
+      if (onOutboxOperationCompleted) {
+        try { await onOutboxOperationCompleted(completed); } catch (_) {}
+      }
 
       return completed;
     } catch (err) {
@@ -1019,7 +1098,7 @@ export function createSyncService(options = {}) {
     }));
   }
 
-  async function processOutboxBatch({ forceRetryOpId = null, includeDeadLetter = false, allowQuarantined = false, limit = 25 } = {}) {
+  async function processOutboxBatch({ forceRetryOpId = null, includeDeadLetter = false, includeFuturePending = false, allowQuarantined = false, limit = 25 } = {}) {
     const nowMs = getNow();
     const results = [];
 
@@ -1042,7 +1121,7 @@ export function createSyncService(options = {}) {
       .filter((op) => {
         if (!op) return false;
         if (op.status === 'pending') {
-          return !op.nextRetryAt || Date.parse(op.nextRetryAt) <= nowMs;
+          return includeFuturePending || !op.nextRetryAt || Date.parse(op.nextRetryAt) <= nowMs;
         }
         if (includeDeadLetter && op.status === 'dead_letter') {
           return true;
@@ -1383,6 +1462,21 @@ export function createSyncService(options = {}) {
     }
   }
 
+  function getEntityVersion(collectionName, recordId) {
+    const meta = state.metadata.get(entityKeyFor(collectionName, recordId));
+    return meta ? Number(meta.version || Math.max(meta.supabaseVersion || 0, meta.firebaseVersion || 0) || 0) : 0;
+  }
+
+  function listMetadataMap(collectionName = null) {
+    const out = {};
+    for (const meta of state.metadata.values()) {
+      if (!meta || !meta.recordId) continue;
+      if (collectionName && String(meta.collectionName) !== String(collectionName)) continue;
+      out[String(meta.recordId)] = Number(meta.version || Math.max(meta.supabaseVersion || 0, meta.firebaseVersion || 0) || 0);
+    }
+    return out;
+  }
+
   return {
     executeDualWrite,
     executeDualDelete,
@@ -1399,6 +1493,12 @@ export function createSyncService(options = {}) {
     listOutbox,
     listConflicts,
     listTombstones,
+    isTombstoned,
+    getEntityVersion,
+    listMetadataMap,
+    setOnOutboxOperationCompleted: (fn) => {
+      onOutboxOperationCompleted = typeof fn === 'function' ? fn : null;
+    },
     computeContentHash,
     computeBackoffMs,
     state

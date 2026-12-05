@@ -756,21 +756,68 @@ function createInstanceStoreHelpers(options = {}) {
   const getFbDb = () => options.firebaseAdminDb || getFirebaseAdminDbSafe();
   const getSync = () => (typeof options.getSyncService === 'function' ? options.getSyncService() : options.syncService || null);
 
+  function extractFirebaseProductsArray(fbVal, syncSvc) {
+    if (!fbVal || typeof fbVal !== 'object') return [];
+    const list = Array.isArray(fbVal) ? fbVal : Object.values(fbVal);
+    const byId = new Map();
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const id = cleanText(item.id ?? item.product_id, '');
+      if (!id) continue;
+      if (syncSvc && typeof syncSvc.isTombstoned === 'function' && syncSvc.isTombstoned('products', id)) continue;
+      const version = syncSvc && typeof syncSvc.getEntityVersion === 'function'
+        ? syncSvc.getEntityVersion('products', id)
+        : 0;
+      const imgs = (Array.isArray(item.imgs) ? item.imgs : (Array.isArray(item.images) ? item.images : []))
+        .filter(u => typeof u === 'string' && u.trim());
+      byId.set(id, {
+        ...item,
+        id,
+        imgs,
+        source: item.source || 'firebase',
+        ...(version > 0 ? { version } : {})
+      });
+    }
+    return [...byId.values()];
+  }
+
+  function filterTombstonedProductsIfNeeded(key, value, syncSvc) {
+    if (key !== 'products' || !syncSvc || typeof syncSvc.isTombstoned !== 'function') return value;
+    if (Array.isArray(value)) {
+      return value.filter(p => p && p.id && !syncSvc.isTombstoned('products', String(p.id)));
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value).filter(([, p]) => p && p.id && !syncSvc.isTombstoned('products', String(p.id)))
+      );
+    }
+    return value;
+  }
+
   async function readFallbackStoreValue(key, fbAdminDb) {
-    if (fbAdminDb && key !== 'products') {
+    const syncSvc = getSync();
+    if (fbAdminDb) {
       try {
         const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
         const fbVal = snap.val();
         if (fbVal !== null && fbVal !== undefined) {
-          memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
-          return fbVal;
+          if (key === 'products') {
+            const list = extractFirebaseProductsArray(fbVal, syncSvc);
+            if (list.length) {
+              memoryStore.set(key, { key, value: list, updated_at: new Date().toISOString() });
+              return list;
+            }
+          } else {
+            memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+            return fbVal;
+          }
         }
       } catch (err) {
         console.warn(`[Store] Lecture Firebase fallback ignorée pour ${key}:`, err?.message || err);
       }
     }
     const entry = memoryStore.get(key);
-    return entry ? entry.value : null;
+    return filterTombstonedProductsIfNeeded(key, entry ? entry.value : null, syncSvc);
   }
 
   async function readStoreValue(pathValue) {
@@ -779,14 +826,23 @@ function createInstanceStoreHelpers(options = {}) {
 
     const client = getSupa();
     const fbAdminDb = getFbDb();
+    const syncSvc = getSync();
 
-    if (fbAdminDb && key !== 'products') {
+    if (fbAdminDb) {
       try {
         const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
         const fbVal = snap.val();
         if (fbVal !== null && fbVal !== undefined) {
-          memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
-          return neutralizeStoreValue(pathValue, getNestedValue(fbVal, parts));
+          if (key === 'products') {
+            const list = extractFirebaseProductsArray(fbVal, syncSvc);
+            if (list.length) {
+              memoryStore.set(key, { key, value: list, updated_at: new Date().toISOString() });
+              return neutralizeStoreValue(pathValue, getNestedValue(list, parts));
+            }
+          } else {
+            memoryStore.set(key, { key, value: fbVal, updated_at: new Date().toISOString() });
+            return neutralizeStoreValue(pathValue, getNestedValue(fbVal, parts));
+          }
         }
       } catch (err) {
         console.warn(`[Store] Lecture Firebase prioritaire ignorée (${key}):`, err?.message || err);
@@ -813,6 +869,7 @@ function createInstanceStoreHelpers(options = {}) {
       if (storedValue === null || storedValue === undefined) {
         storedValue = await readFallbackStoreValue(key, fbAdminDb);
       }
+      storedValue = filterTombstonedProductsIfNeeded(key, storedValue, syncSvc);
 
       return neutralizeStoreValue(pathValue, getNestedValue(storedValue, parts));
     } catch (error) {
@@ -934,6 +991,8 @@ function createInstanceStoreHelpers(options = {}) {
       let supaResultData = null;
       let savedLocal = false;
       let hardSupaError = null;
+      let fbSnapshotBefore = undefined;
+      let fbExistedBefore = false;
 
       const syncRes = await syncSvc.executeDualWrite({
         collectionName: 'store_data',
@@ -953,13 +1012,30 @@ function createInstanceStoreHelpers(options = {}) {
               } catch (err) {
                 if (!isSupabaseFallbackableError(err)) {
                   hardSupaError = err;
+                  err.nonRetryable = true;
                 }
                 throw err;
               }
             }
           : null,
         applyFirebase: fbAdminDb && key !== 'products'
-          ? async () => upsertFirebaseStoreKey(fbAdminDb, key, nextValue)
+          ? async () => {
+              try {
+                const snap = await fbAdminDb.ref(`storedData/${key}`).once('value');
+                fbSnapshotBefore = snap.val();
+                fbExistedBefore = fbSnapshotBefore !== null && fbSnapshotBefore !== undefined;
+              } catch (_) {}
+              return upsertFirebaseStoreKey(fbAdminDb, key, nextValue);
+            }
+          : null,
+        rollbackFirebase: fbAdminDb && key !== 'products'
+          ? async () => {
+              if (fbExistedBefore) {
+                await fbAdminDb.ref(`storedData/${key}`).set(fbSnapshotBefore);
+              } else {
+                await fbAdminDb.ref(`storedData/${key}`).remove();
+              }
+            }
           : null,
         applyLocal: async () => {
           savedLocal = await writeLocalRecord(key, record);
@@ -985,6 +1061,9 @@ function createInstanceStoreHelpers(options = {}) {
         if (!onlySupaFallbackToDisk) {
           const err = new Error(syncRes.error || 'Persistance store_data échouée.');
           err.status = syncRes.status || 503;
+          err.conflict = syncRes.status === 409;
+          err.code = syncRes.code || null;
+          err.currentVersion = syncRes.conflict?.targetVersion ?? syncSvc.getEntityVersion('store_data', key);
           err.syncResult = syncRes;
           throw err;
         }
@@ -2745,6 +2824,9 @@ const REALTIME_PUBLIC_STORE_KEYS = new Set([
   'giftSettings',
   'stockNotifConfig',
   'emilConfig',
+  'quizQuestions',
+  'statusLabels',
+  'adminNotifTexts',
   CHRISTMAS_PUBLISHED_STORE_KEY,
   'accountConfig',
   'concoursConfig',
@@ -2848,6 +2930,20 @@ function createServer(options = {}) {
             ? `${options.promoStateFile}.sync-state.json`
             : path.resolve(process.cwd(), 'backend', 'data', 'sync-state.json')));
 
+  const emitOutboxCompletionRealtime = (op) => {
+    try {
+      if (!op || !op.collectionName) return;
+      const action = op.operationType === 'delete' ? 'delete' : 'upsert';
+      if (op.collectionName === 'products') {
+        broadcastRealtimeEvent({ type: 'products_update', action });
+      } else if (op.collectionName === 'reviews') {
+        broadcastRealtimeEvent({ type: 'reviews_update', action });
+      } else if (op.collectionName === 'store_data' && typeof onStoreChangeRef === 'function') {
+        onStoreChangeRef({ key: op.recordId, action });
+      }
+    } catch (_) {}
+  };
+
   syncService = options.syncService || createSyncService({
     getSupabaseClient: getSupa,
     getFirebaseAdminDb: getFbDb,
@@ -2861,8 +2957,12 @@ function createServer(options = {}) {
       }
     },
     syncStateFile: resolvedSyncStateFile,
-    getNow: options.getNow
+    getNow: options.getNow,
+    onOutboxOperationCompleted: emitOutboxCompletionRealtime
   });
+  if (options.syncService && typeof syncService.setOnOutboxOperationCompleted === 'function') {
+    syncService.setOnOutboxOperationCompleted(emitOutboxCompletionRealtime);
+  }
   app.syncService = syncService;
 
   // Register replay handlers for background outbox recovery
@@ -3041,6 +3141,7 @@ function createServer(options = {}) {
     getSupabaseClient: getSupa,
     getFirebaseAdminDb: getFbDb,
     getPricingOverrides: resolvePricingConfig,
+    isRecordDeleted: (col, id) => syncService.isTombstoned(col, id),
     promoEngine
   });
 
@@ -5445,6 +5546,138 @@ function createServer(options = {}) {
   |--------------------------------------------------------------------------
   */
 
+  app.get('/api/catalog', async (_request, response) => {
+    try {
+      const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const fbAdminDb = options.firebaseAdminDb || getFirebaseAdminDbSafe();
+      const normalizeCatalogEntry = (raw, defaultSource) => {
+        if (!raw || typeof raw !== 'object') return null;
+        const legacy = raw.legacy_data && typeof raw.legacy_data === 'object' ? raw.legacy_data : {};
+        const id = cleanText(raw.id ?? raw.product_id ?? legacy.id, '');
+        if (!id || syncService.isTombstoned('products', id)) return null;
+        const listVal = v => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
+        const imgs = [...listVal(raw.imgs), ...listVal(raw.images), ...listVal(legacy.imgs), ...listVal(legacy.images),
+          raw.image, raw.imageUrl, raw.image_url, raw.img, legacy.image, legacy.imageUrl, legacy.img]
+          .filter(u => typeof u === 'string' && u.trim())
+          .map(u => u.trim());
+        const dedupedImgs = [...new Set(imgs)];
+        const nameFR = cleanText(raw.nameFR || raw.title_fr || raw.name_fr || raw.title || raw.name || legacy.nameFR || legacy.title_fr, '');
+        const nameEN = cleanText(raw.nameEN || raw.title_en || raw.name_en || legacy.nameEN || legacy.title_en, '');
+        const descFR = cleanText(raw.descFR || raw.description_fr || raw.desc_fr || raw.description || legacy.descFR || legacy.description_fr, '');
+        const descEN = cleanText(raw.descEN || raw.description_en || raw.desc_en || legacy.descEN || legacy.description_en, '');
+        const metaVersion = syncService.getEntityVersion('products', id);
+        return {
+          ...legacy,
+          ...raw,
+          id,
+          catId: cleanText(raw.catId || raw.cat_id || raw.categoryId || raw.category_id || legacy.catId, 'uncategorized'),
+          type: (raw.type || legacy.type) === 'bundle' || raw.is_bundle === true || raw.is_bundle === 'true' ? 'bundle' : 'single',
+          is_bundle: Boolean(raw.is_bundle === true || raw.is_bundle === 'true' || raw.type === 'bundle' || legacy.is_bundle),
+          title: nameFR || 'Sans titre',
+          title_fr: nameFR,
+          title_en: nameEN,
+          nameFR,
+          nameEN,
+          description: descFR,
+          description_fr: descFR,
+          description_en: descEN,
+          descFR,
+          descEN,
+          price: Math.max(0, Math.round(Number(raw.price ?? legacy.price ?? 0) || 0)),
+          stock: raw.stock !== undefined && raw.stock !== null ? Math.max(0, Math.round(Number(raw.stock) || 0)) : legacy.stock,
+          imgs: dedupedImgs,
+          images: dedupedImgs,
+          volumes: listVal(raw.volumes ?? legacy.volumes),
+          variants: listVal(raw.variants ?? raw.volumes ?? legacy.variants),
+          options: listVal(raw.options ?? raw.variants ?? raw.volumes ?? legacy.options),
+          sizes: listVal(raw.sizes ?? legacy.sizes),
+          pointures: listVal(raw.pointures ?? raw.shoeSizes ?? legacy.pointures ?? legacy.shoeSizes),
+          colors: listVal(raw.colors ?? legacy.colors),
+          bundleItems: listVal(raw.bundleItems ?? raw.bundle_items ?? legacy.bundleItems),
+          bundle_items: listVal(raw.bundle_items ?? raw.bundleItems ?? legacy.bundle_items),
+          engraving: (raw.engraving && typeof raw.engraving === 'object' && Object.keys(raw.engraving).length)
+            ? raw.engraving
+            : (legacy.engraving && typeof legacy.engraving === 'object' ? legacy.engraving : {}),
+          isEssential: Boolean(raw.isEssential ?? raw.is_essential ?? legacy.isEssential ?? legacy.is_essential),
+          active: raw.active !== undefined ? raw.active !== false : legacy.active !== false,
+          source: raw.source || legacy.source || defaultSource,
+          updatedAt: raw.updatedAt || raw.updated_at || legacy.updatedAt || null,
+          version: metaVersion > 0 ? metaVersion : (Number(raw.version || legacy.version || 0) || 0)
+        };
+      };
+
+      const fbMap = new Map();
+      let fbReadable = false;
+      if (fbAdminDb) {
+        try {
+          const snap = await fbAdminDb.ref('storedData/products').once('value');
+          const rawFb = snap.val();
+          fbReadable = true;
+          const fbItems = Array.isArray(rawFb)
+            ? rawFb
+            : (rawFb && typeof rawFb === 'object' ? Object.values(rawFb) : []);
+          for (const item of fbItems) {
+            const norm = normalizeCatalogEntry(item, 'firebase');
+            if (norm) fbMap.set(norm.id, norm);
+          }
+        } catch (fbErr) {
+          console.warn('[Catalog] Lecture Firebase RTDB ignorée:', fbErr?.message || fbErr);
+        }
+      }
+
+      const supaMap = new Map();
+      if (supaAdmin) {
+        try {
+          const { data, error } = await supaAdmin.from('products').select('*');
+          if (!error && Array.isArray(data)) {
+            for (const row of data) {
+              const norm = normalizeCatalogEntry(row, 'supabase');
+              if (norm) supaMap.set(norm.id, norm);
+            }
+          }
+        } catch (supaErr) {
+          console.warn('[Catalog] Lecture Supabase products ignorée:', supaErr?.message || supaErr);
+        }
+      }
+
+      const finalMap = new Map(fbMap);
+      for (const [id, sbProd] of supaMap.entries()) {
+        if (finalMap.has(id)) continue;
+        // Firebase est prioritaire : ne pas réinjecter depuis Supabase un produit marqué Firebase absent de RTDB,
+        // tout en conservant les produits explicitement Supabase-only (source === 'supabase') ou le mode sans Firebase.
+        if (!fbReadable || fbMap.size === 0 || sbProd.source === 'supabase') {
+          finalMap.set(id, sbProd);
+        }
+      }
+
+      if (finalMap.size === 0) {
+        const memProds = memoryStore.get('products')?.value;
+        if (Array.isArray(memProds)) {
+          for (const item of memProds) {
+            const norm = normalizeCatalogEntry(item, 'local');
+            if (norm && !finalMap.has(norm.id)) finalMap.set(norm.id, norm);
+          }
+        }
+      }
+
+      const productsList = [...finalMap.values()];
+      const deletedProductIds = syncService
+        .listTombstones({ collectionName: 'products', activeOnly: true, limit: 500 })
+        .map(t => String(t.recordId));
+
+      return response.json({
+        ok: true,
+        authoritative: fbReadable && fbMap.size > 0 ? 'firebase' : (supaMap.size > 0 ? 'supabase' : 'local'),
+        products: productsList,
+        deletedProductIds,
+        versions: syncService.listMetadataMap('products'),
+        storeVersions: syncService.listMetadataMap('store_data')
+      });
+    } catch (error) {
+      return response.status(500).json({ ok: false, error: error?.message || 'Chargement catalogue impossible.' });
+    }
+  });
+
   app.post('/api/admin/products', async (request, response) => {
     const claims = await requireAdmin(request, response);
     if (!claims) return;
@@ -5473,13 +5706,15 @@ function createServer(options = {}) {
       const sanitizedImgs = (Array.isArray(rawProduct.imgs) ? rawProduct.imgs : (Array.isArray(rawProduct.images) ? rawProduct.images : []))
         .filter(u => typeof u === 'string' && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/|data:image\/)/i.test(u));
 
+      const nowIso = new Date().toISOString();
       const normalizedProduct = {
         ...rawProduct,
         id,
         nameFR,
         price: Math.round(price),
         stock: Math.max(0, Math.round(Number(rawProduct.stock || 0))),
-        imgs: sanitizedImgs
+        imgs: sanitizedImgs,
+        updatedAt: nowIso
       };
 
       const preferFirebaseOnly = normalizedProduct.source === 'firebase' && fbAdminDb && !request.body?.syncBoth;
@@ -5499,6 +5734,7 @@ function createServer(options = {}) {
             : (shouldUpsertSupabase && fbAdminDb ? 'both' : 'firebase'));
 
       let nonFallbackableSupaErr = null;
+      let fbRollbackState = null;
       const syncRes = await syncService.executeDualWrite({
         collectionName: 'products',
         recordId: id,
@@ -5511,53 +5747,78 @@ function createServer(options = {}) {
         allowTombstoneOverride: Boolean(request.body?.allowRestore),
         targetMode,
         applySupabase: supaAdmin && shouldUpsertSupabase
-          ? async () => {
-              const row = buildSupabaseProductRow(normalizedProduct);
+          ? async ({ version }) => {
+              const row = buildSupabaseProductRow({ ...normalizedProduct, version });
               const { error } = await supaAdmin.from('products').upsert(row, { onConflict: 'id' });
               if (error) {
+                const err = new Error(error.message || 'Écriture Supabase products refusée.');
                 if (!isSupabaseFallbackableError(error)) {
                   nonFallbackableSupaErr = error;
+                  err.nonRetryable = true;
                 }
-                throw new Error(error.message || 'Écriture Supabase products refusée.');
+                throw err;
               }
               return true;
             }
           : null,
         applyFirebase: fbAdminDb && (preferFirebaseOnly || targetMode === 'both' || !supaAdmin || request.body?.syncBoth)
-          ? async () => {
-              // Note: for new Supabase-sourced products where Firebase wasn't explicitly targeted unless syncBoth or fallback,
-              // check existing U2 behavior vs unified dual sync
+          ? async ({ version }) => {
               if (!preferFirebaseOnly && !request.body?.syncBoth && supaAdmin) {
-                // Only write to Firebase here if syncBoth or if existing FB entry exists
                 const snap = await fbAdminDb.ref('storedData/products').once('value');
                 const raw = snap.val() || {};
                 const matchKey = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === id);
-                if (matchKey === undefined) return true; // Keep U2 mock expectation clean; queue optional
-                await fbAdminDb.ref(`storedData/products/${matchKey}`).set({ ...normalizedProduct, source: 'firebase' });
+                if (matchKey === undefined) return true;
+                fbRollbackState = { key: matchKey, existed: true, prev: raw[matchKey] };
+                await fbAdminDb.ref(`storedData/products/${matchKey}`).set({ ...normalizedProduct, version, source: 'firebase' });
                 return true;
               }
-              const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
-              await fbAdminDb.ref(`storedData/products/${key}`).set({ ...normalizedProduct, source: 'firebase' });
+              const resolved = await resolveFirebaseAdminProductKey(fbAdminDb, id);
+              if (resolved.existed) {
+                try {
+                  const snapPrev = await fbAdminDb.ref(`storedData/products/${resolved.key}`).once('value');
+                  fbRollbackState = { key: resolved.key, existed: true, prev: snapPrev.val() };
+                } catch (_) {}
+              } else {
+                fbRollbackState = { key: resolved.key, existed: false, prev: null };
+              }
+              await fbAdminDb.ref(`storedData/products/${resolved.key}`).set({ ...normalizedProduct, version, source: 'firebase' });
               return true;
+            }
+          : null,
+        rollbackFirebase: fbAdminDb
+          ? async () => {
+              if (!fbRollbackState) return;
+              if (fbRollbackState.existed && fbRollbackState.prev !== null && fbRollbackState.prev !== undefined) {
+                await fbAdminDb.ref(`storedData/products/${fbRollbackState.key}`).set(fbRollbackState.prev);
+              } else {
+                await fbAdminDb.ref(`storedData/products/${fbRollbackState.key}`).remove();
+              }
             }
           : null
       });
 
       if (!syncRes.ok) {
         if (syncRes.status === 409) {
-          return response.status(409).json(syncRes);
+          return response.status(409).json({
+            ...syncRes,
+            conflict: true,
+            currentVersion: syncRes.conflict?.targetVersion ?? syncService.getEntityVersion('products', id)
+          });
         }
         // Fallback rescue only if Firebase wasn't already attempted and Supabase threw a fallbackable outage error
         if (!nonFallbackableSupaErr && fbAdminDb && supaAdmin && !syncRes.persistence?.firebase?.attempted && syncRes.persistence?.supabase?.error && isSupabaseFallbackableError({ message: syncRes.persistence.supabase.error })) {
           const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
-          await fbAdminDb.ref(`storedData/products/${key}`).set(normalizedProduct);
+          const rescueProduct = { ...normalizedProduct, version: Math.max(1, Number(syncRes.version || 0) + 1), source: 'firebase' };
+          await fbAdminDb.ref(`storedData/products/${key}`).set(rescueProduct);
           broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
           return response.json({
             ok: true,
-            product: normalizedProduct,
+            product: rescueProduct,
             savedToSupabase: false,
             savedToFirebase: true,
             operationId: syncRes.operationId,
+            version: rescueProduct.version,
+            syncState: 'accepted_pending_sync',
             outboxQueued: syncRes.outboxQueued || [],
             fallbackReason: syncRes.persistence.supabase.error
           });
@@ -5577,8 +5838,8 @@ function createServer(options = {}) {
         });
       }
 
+      const finalProduct = { ...normalizedProduct, version: syncRes.version };
       const savedToSupabase = Boolean(syncRes.persistence?.supabase?.ok);
-      const savedToFirebase = Boolean(syncRes.persistence?.firebase?.ok && (preferFirebaseOnly || request.body?.syncBoth || !supaAdmin || Boolean(syncRes.persistence?.firebase?.wrote)));
       // Accurate flag for U2 (Firebase wasn't written if product wasn't in FB & !syncBoth)
       const fbCheckSaved = preferFirebaseOnly ? Boolean(syncRes.persistence?.firebase?.ok) : (Boolean(syncRes.persistence?.firebase?.ok) && Boolean(request.body?.syncBoth || !savedToSupabase));
 
@@ -5615,7 +5876,8 @@ function createServer(options = {}) {
       broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
       return response.json({
         ok: true,
-        product: normalizedProduct,
+        deduplicated: Boolean(syncRes.deduplicated),
+        product: finalProduct,
         savedToSupabase,
         savedToFirebase: fbCheckSaved,
         operationId: syncRes.operationId,
@@ -5646,18 +5908,18 @@ function createServer(options = {}) {
       if (!id) return response.status(400).json({ ok: false, error: 'Identifiant produit manquant.' });
 
       let snapshot = null;
-      if (supaAdmin) {
-        try {
-          const { data } = await supaAdmin.from('products').select('*').eq('id', id).maybeSingle();
-          if (data) snapshot = data;
-        } catch (_) {}
-      }
-      if (!snapshot && fbAdminDb) {
+      if (fbAdminDb) {
         try {
           const snap = await fbAdminDb.ref('storedData/products').once('value');
           const raw = snap.val() || {};
           const key = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === id);
           if (key !== undefined) snapshot = raw[key];
+        } catch (_) {}
+      }
+      if (!snapshot && supaAdmin) {
+        try {
+          const { data } = await supaAdmin.from('products').select('*').eq('id', id).maybeSingle();
+          if (data) snapshot = data;
         } catch (_) {}
       }
 
@@ -5723,28 +5985,76 @@ function createServer(options = {}) {
         return response.status(400).json({ ok: false, error: 'Stock ou identifiant invalide.' });
       }
       const nextStock = Math.round(stock);
+      const nowIso = new Date().toISOString();
+
+      // Load full authoritative product before patching so outbox replay and cross-DB mirror stay consistent
+      let existingProduct = null;
+      if (fbAdminDb) {
+        try {
+          const snap = await fbAdminDb.ref('storedData/products').once('value');
+          const raw = snap.val() || {};
+          const matchKey = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === id);
+          if (matchKey !== undefined) existingProduct = raw[matchKey];
+        } catch (_) {}
+      }
+      if (!existingProduct && supaAdmin) {
+        try {
+          const { data } = await supaAdmin.from('products').select('*').eq('id', id).maybeSingle();
+          if (data) {
+            const legacy = data.legacy_data && typeof data.legacy_data === 'object' ? data.legacy_data : {};
+            existingProduct = { ...legacy, ...data, id, imgs: legacy.imgs || data.images || [] };
+          }
+        } catch (_) {}
+      }
+      const mergedProduct = {
+        ...(existingProduct && typeof existingProduct === 'object' ? existingProduct : {}),
+        id,
+        stock: nextStock,
+        updatedAt: nowIso
+      };
 
       const syncRes = await syncService.executeDualWrite({
         collectionName: 'products',
-        recordId: `${id}:stock`,
+        recordId: id,
         operationType: 'patch',
-        payload: { id, stock: nextStock },
+        payload: mergedProduct,
         sourceSystem: 'admin-stock-api',
         actor: cleanText(claims.sub, 'admin'),
+        expectedVersion: request.body?.expectedVersion ?? null,
+        idempotencyKey: cleanText(request.body?.idempotencyKey, '') || null,
         applySupabase: supaAdmin
-          ? async () => {
-              const { error } = await supaAdmin.from('products').update({ stock: nextStock }).eq('id', id);
-              if (error) throw error;
+          ? async ({ version }) => {
+              if (existingProduct) {
+                const { error } = await supaAdmin.from('products').update({
+                  stock: nextStock,
+                  legacy_data: { ...mergedProduct, version }
+                }).eq('id', id);
+                if (error) {
+                  const err = new Error(error.message || 'Mise à jour stock Supabase refusée.');
+                  if (!isSupabaseFallbackableError(error)) err.nonRetryable = true;
+                  throw err;
+                }
+              } else {
+                const { error } = await supaAdmin.from('products').update({ stock: nextStock }).eq('id', id);
+                if (error) {
+                  const err = new Error(error.message || 'Mise à jour stock Supabase refusée.');
+                  if (!isSupabaseFallbackableError(error)) err.nonRetryable = true;
+                  throw err;
+                }
+              }
               return true;
             }
           : null,
         applyFirebase: fbAdminDb
-          ? async () => {
+          ? async ({ version }) => {
               const snap = await fbAdminDb.ref('storedData/products').once('value');
               const raw = snap.val() || {};
               const keys = Object.keys(raw).filter(k => raw[k] && String(raw[k].id) === id);
               if (keys.length) {
-                await Promise.all(keys.map(k => fbAdminDb.ref(`storedData/products/${k}`).update({ stock: nextStock })));
+                await Promise.all(keys.map(k => fbAdminDb.ref(`storedData/products/${k}`).update({ stock: nextStock, version, updatedAt: nowIso })));
+              } else if (existingProduct) {
+                const resolved = await resolveFirebaseAdminProductKey(fbAdminDb, id);
+                await fbAdminDb.ref(`storedData/products/${resolved.key}`).set({ ...mergedProduct, version, source: 'firebase' });
               }
               return true;
             }
@@ -5752,9 +6062,17 @@ function createServer(options = {}) {
       });
 
       if (!syncRes.ok) {
+        if (syncRes.status === 409) {
+          return response.status(409).json({
+            ...syncRes,
+            conflict: true,
+            currentVersion: syncRes.conflict?.targetVersion ?? syncService.getEntityVersion('products', id)
+          });
+        }
         return response.status(syncRes.status || 502).json({
           ok: false,
-          error: syncRes.error || 'Mise à jour stock impossible.'
+          error: syncRes.error || 'Mise à jour stock impossible.',
+          syncState: syncRes.syncState || 'failed'
         });
       }
 
@@ -5763,6 +6081,10 @@ function createServer(options = {}) {
         ok: true,
         id,
         stock: nextStock,
+        version: syncRes.version,
+        product: { ...mergedProduct, version: syncRes.version },
+        savedToSupabase: Boolean(syncRes.persistence?.supabase?.ok),
+        savedToFirebase: Boolean(syncRes.persistence?.firebase?.ok),
         operationId: syncRes.operationId,
         syncStatus: syncRes.syncStatus,
         syncState: syncRes.syncState,
@@ -5946,6 +6268,8 @@ function createServer(options = {}) {
         return response.json({
           ok: true,
           mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
+          versions: syncService.listMetadataMap('store_data'),
+          deletedProductIds: syncService.listTombstones({ collectionName: 'products', activeOnly: true, limit: 500 }).map(t => String(t.recordId)),
           data: { ...memoryMap, ...firebaseMap }
         });
       }
@@ -5971,6 +6295,8 @@ function createServer(options = {}) {
         return response.json({
           ok: true,
           mode: fbAdminDb ? 'firebase-primary' : 'supabase',
+          versions: syncService.listMetadataMap('store_data'),
+          deletedProductIds: syncService.listTombstones({ collectionName: 'products', activeOnly: true, limit: 500 }).map(t => String(t.recordId)),
           data: { ...memoryMap, ...supabaseMap, ...firebaseMap }
         });
       } catch (supaError) {
@@ -5990,6 +6316,8 @@ function createServer(options = {}) {
           ok: true,
           mode: fbAdminDb ? 'firebase-fallback' : 'local-persisted',
           warning: safeErr,
+          versions: syncService.listMetadataMap('store_data'),
+          deletedProductIds: syncService.listTombstones({ collectionName: 'products', activeOnly: true, limit: 500 }).map(t => String(t.recordId)),
           data: { ...memoryMap, ...firebaseMap }
         });
       }
@@ -6023,19 +6351,43 @@ function createServer(options = {}) {
         return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
       }
 
-      const rows = await Promise.all(
-        Object.entries(updates).map(([key, value]) => writeStoreValue(key, value, 'set'))
-      );
+      const expectedVersion = request.body?.expectedVersion ?? null;
+      const expectedVersions = request.body?.expectedVersions && typeof request.body.expectedVersions === 'object'
+        ? request.body.expectedVersions
+        : {};
+      const idempotencyKey = cleanText(request.body?.idempotencyKey, '') || null;
+
+      const rows = [];
+      for (const [key, value] of Object.entries(updates)) {
+        const cleanKey = storeKeyFromPath(key).key;
+        const perKeyExpected = expectedVersions[cleanKey] ?? expectedVersions[key] ?? expectedVersion;
+        rows.push(await writeStoreValue(key, value, 'set', {
+          expectedVersion: perKeyExpected,
+          ...(idempotencyKey ? { idempotencyKey: `${idempotencyKey}:${cleanKey}` } : {})
+        }));
+      }
+
+      const versions = Object.fromEntries(rows.filter(r => r && r.key).map(r => [r.key, r.version]));
+      const syncState = rows.some(r => r?.syncState === 'accepted_pending_sync' || (Array.isArray(r?.outboxQueued) && r.outboxQueued.length > 0))
+        ? 'accepted_pending_sync'
+        : 'synced';
+      const outboxQueued = rows.flatMap(r => Array.isArray(r?.outboxQueued) ? r.outboxQueued : []);
 
       return response.json({
         ok: true,
-        rows
+        rows,
+        versions,
+        syncState,
+        outboxQueued
       });
     } catch (error) {
       console.error('[Supabase] Mise à jour globale impossible:', error);
       const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
       return response.status(status).json({
         ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.code ? { code: error.code } : {}),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
         error: error?.message || 'Mise à jour Supabase impossible.'
       });
     }
@@ -6122,6 +6474,7 @@ function createServer(options = {}) {
       return response.json({
         ok: true,
         key: request.params.key,
+        version: syncService.getEntityVersion('store_data', key),
         value: neutralizeStoreValue(request.params.key, value)
       });
     } catch (error) {
@@ -6138,7 +6491,8 @@ function createServer(options = {}) {
         return response.status(403).json({ ok: false, error: 'Clé système réservée.' });
       }
       const row = await writeStoreValue(request.params.key, request.body?.value, 'set', {
-        expectedVersion: request.body?.expectedVersion ?? null
+        expectedVersion: request.body?.expectedVersion ?? null,
+        idempotencyKey: cleanText(request.body?.idempotencyKey, '') || null
       });
       return response.json({ ok: true, ...row });
     } catch (error) {
@@ -6572,14 +6926,23 @@ function createServer(options = {}) {
         verified: request.body?.verified !== undefined ? Boolean(request.body.verified) : current[idx].verified
       });
       const nextList = current.map((item, i) => (i === idx ? updated : item));
-      const savedStore = await writeStoreValue('reviews', nextList, 'set');
+      const savedStore = await writeStoreValue('reviews', nextList, 'set', {
+        expectedVersion: request.body?.expectedVersion ?? null,
+        idempotencyKey: cleanText(request.body?.idempotencyKey, '') || null
+      });
       const supaAdmin = options.supabaseClient || getSupabaseClient();
       await syncReviewToSupaBestEffort(supaAdmin, updated);
       broadcastRealtimeEvent({ type: 'reviews_update', action: statusInput === 'rejected' ? 'rejected' : 'upsert' });
       broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
-      return response.json({ ok: true, review: updated, reviews: nextList, savedStore });
+      return response.json({ ok: true, review: updated, reviews: nextList, savedStore, version: savedStore?.version });
     } catch (error) {
-      return response.status(500).json({ ok: false, error: error?.message || 'Modération avis impossible.' });
+      const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
+      return response.status(status).json({
+        ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        error: error?.message || 'Modération avis impossible.'
+      });
     }
   });
 
@@ -6588,13 +6951,17 @@ function createServer(options = {}) {
     try {
       const body = request.body || {};
       const supaAdmin = options.supabaseClient || getSupabaseClient();
+      const writeOpts = {
+        expectedVersion: body.expectedVersion ?? null,
+        idempotencyKey: cleanText(body.idempotencyKey, '') || null
+      };
       if (Array.isArray(body.reviews)) {
         const cleanList = body.reviews.map((r, i) => normalizeServerReviewRecord(r, i));
-        const savedStore = await writeStoreValue('reviews', cleanList, 'set');
+        const savedStore = await writeStoreValue('reviews', cleanList, 'set', writeOpts);
         await Promise.all(cleanList.slice(0, 50).map(r => syncReviewToSupaBestEffort(supaAdmin, r)));
         broadcastRealtimeEvent({ type: 'reviews_update', action: 'upsert' });
         broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
-        return response.json({ ok: true, reviews: cleanList, savedStore });
+        return response.json({ ok: true, reviews: cleanList, savedStore, version: savedStore?.version });
       }
       if (body.review && typeof body.review === 'object') {
         const cleanRev = normalizeServerReviewRecord(body.review);
@@ -6603,15 +6970,21 @@ function createServer(options = {}) {
         const nextList = idx >= 0
           ? current.map((item, i) => (i === idx ? cleanRev : item))
           : [cleanRev, ...current];
-        const savedStore = await writeStoreValue('reviews', nextList, 'set');
+        const savedStore = await writeStoreValue('reviews', nextList, 'set', writeOpts);
         await syncReviewToSupaBestEffort(supaAdmin, cleanRev);
         broadcastRealtimeEvent({ type: 'reviews_update', action: 'upsert' });
         broadcastRealtimeEvent({ type: 'insights_update', action: 'upsert' });
-        return response.json({ ok: true, review: cleanRev, reviews: nextList, savedStore });
+        return response.json({ ok: true, review: cleanRev, reviews: nextList, savedStore, version: savedStore?.version });
       }
       return response.status(400).json({ ok: false, error: 'Objet review ou tableau reviews attendu.' });
     } catch (error) {
-      return response.status(500).json({ ok: false, error: error?.message || 'Mise à jour des avis impossible.' });
+      const status = error?.status >= 400 && error?.status < 600 ? error.status : 500;
+      return response.status(status).json({
+        ok: false,
+        conflict: Boolean(error?.conflict || status === 409),
+        ...(error?.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+        error: error?.message || 'Mise à jour des avis impossible.'
+      });
     }
   });
 
@@ -6695,7 +7068,12 @@ function createServer(options = {}) {
     try {
       const opId = cleanText(request.body?.operationId, '') || null;
       const includeDeadLetter = Boolean(request.body?.includeDeadLetter);
-      const result = await syncService.processOutboxBatch({ forceRetryOpId: opId, includeDeadLetter });
+      const includeFuturePending = request.body?.respectBackoff !== true;
+      const result = await syncService.processOutboxBatch({
+        forceRetryOpId: opId,
+        includeDeadLetter,
+        includeFuturePending
+      });
       return response.json({
         ok: true,
         ...result,

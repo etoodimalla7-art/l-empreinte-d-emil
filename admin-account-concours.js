@@ -803,14 +803,20 @@
     `).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px">Aucun participant trouvé</td></tr>';
   }
 
-  async function adminDeleteConcoursParticipant(id) {
+  async function adminDeleteConcoursParticipant(id, opts = {}) {
+    const forceOverwrite = Boolean(opts && opts.forceOverwrite);
     try {
-      const res = await adminJson(`/api/admin/concours/participants/${encodeURIComponent(id)}`, 'DELETE');
+      const qs = (!forceOverwrite && loadedConcVersion)
+        ? `?expectedVersion=${encodeURIComponent(String(loadedConcVersion))}`
+        : '';
+      const res = await adminJson(`/api/admin/concours/participants/${encodeURIComponent(id)}${qs}`, 'DELETE');
       if (res?.version) loadedConcVersion = res.version;
       postRealtimeSync('concours_update', 'participant_delete');
       toastMsg('Participant retiré', '🗑');
       await loadAdminConcoursSection();
-    } catch (err) { toastMsg(err.message, '❌'); }
+    } catch (err) {
+      handleConcoursMutationError(err, () => adminDeleteConcoursParticipant(id, { forceOverwrite: true }));
+    }
   }
 
   async function adminExportConcoursCsv() {
