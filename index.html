@@ -226,6 +226,17 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
+(function loadPaymentsConfigScript() {
+  if (typeof document === 'undefined' || window.__EMIL_NOTCHPAY_PUBLIC_KEY__) return;
+  try {
+    const s = document.createElement('script');
+    s.src = emilApiUrl('/api/payments/config.js');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    document.head.appendChild(s);
+  } catch (_) {}
+})();
+
 // Utilitaires globaux requis par les rendus HTML, modales et le tableau de synchronisation admin.
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, function(c) {
@@ -803,8 +814,14 @@ footer{background:var(--dark-2);border-top:1px solid rgba(201,168,76,.1);padding
 .img-upload-area input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .img-upload-icon{font-size:28px;margin-bottom:6px;color:var(--muted)}
 .img-upload-text{font-size:12px;color:var(--muted)}
-.img-previews-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.img-preview-item{width:60px;height:60px;border-radius:4px;object-fit:cover;border:1px solid rgba(201,168,76,.2)}
+.img-previews-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.img-preview-wrapper{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:4px;background:var(--dark-3);border:1px solid rgba(201,168,76,.22);border-radius:6px;padding:6px}
+.img-preview-badge{position:absolute;top:4px;left:4px;background:var(--gold);color:var(--noir);font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;letter-spacing:.05em;text-transform:uppercase}
+.img-remove-btn{position:absolute;top:-7px;right:-7px;width:20px;height:20px;border-radius:50%;background:#c0392b;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--noir)}
+.img-slot-actions{display:flex;gap:4px;align-items:center}
+.img-slot-btn{background:var(--dark-2);color:var(--gold);border:1px solid rgba(201,168,76,.28);border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;line-height:1.2}
+.img-slot-btn:disabled{opacity:.35;cursor:not-allowed}
+.img-preview-item{width:68px;height:68px;border-radius:4px;object-fit:cover;border:1px solid rgba(201,168,76,.2)}
 .colors-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
 .color-field{background:var(--dark-2);border:1px solid rgba(201,168,76,.1);border-radius:8px;padding:14px}
 .color-field label{display:block;font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
@@ -3685,11 +3702,11 @@ body.promo-active #hero{margin-top:calc(104px + var(--promo-ribbon-h,40px))}
           <div style="max-width:720px">
             <div id="edit-banner" style="display:none;background:rgba(201,168,76,.08);border:1px solid rgba(201,168,76,.3);border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--gold)">✏️ Mode édition — <button onclick="resetProductForm()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px">Annuler</button></div>
             <div style="margin-bottom:16px">
-              <label class="admin-label">Images du produit (multiple)</label>
+              <label class="admin-label">Images du produit (multiple — ajout, remplacement et réorganisation)</label>
               <div class="img-upload-area" id="img-upload-area">
                 <input type="file" accept="image/*" multiple id="prod-img-file" onchange="handleImgUpload(this)">
                 <div class="img-upload-icon">🖼️</div>
-                <div class="img-upload-text">Cliquer pour uploader des images (plusieurs possibles)</div>
+                <div class="img-upload-text">Cliquer pour ajouter des images (conserve les images existantes)</div>
               </div>
               <div class="img-previews-row" id="img-previews-row"></div>
             </div>
@@ -11022,7 +11039,7 @@ function renderAdminProducts() {
 }
 
 function switchProductTab(el, tab) {
-  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('#admin-products .tab-btn').forEach(b=>b.classList.remove('active'));
   el.classList.add('active');
   document.getElementById('prod-list-tab').style.display = tab==='list'?'block':'none';
   document.getElementById('prod-add-tab').style.display = tab==='add'?'block':'none';
@@ -11032,7 +11049,7 @@ async function handleImgUpload(input) {
   const files = Array.from(input?.files || []);
   if (!files.length) return;
 
-  const nextImgs = [];
+  const addedImgs = [];
   for (const file of files) {
     if (!file || !String(file.type || '').startsWith('image/')) {
       showToast('Format non pris en charge : sélectionnez une image JPG, PNG ou WebP.', '⚠️');
@@ -11040,27 +11057,75 @@ async function handleImgUpload(input) {
     }
     try {
       const compressedDataUrl = await compressImage(file, 800, 0.7);
-      nextImgs.push(compressedDataUrl);
+      addedImgs.push(compressedDataUrl);
     } catch (err) {
       console.error('Erreur compression:', err);
       showToast('Erreur lors de la compression de l’image.', '❌');
     }
   }
-  if (nextImgs.length) {
-    // Remplacement uniquement si au moins une nouvelle image est valide et compressée
-    currentImgs = nextImgs;
+  if (addedImgs.length) {
+    const existing = Array.isArray(currentImgs) ? currentImgs : [];
+    const merged = [...existing];
+    addedImgs.forEach(img => {
+      if (img && !merged.includes(img)) merged.push(img);
+    });
+    currentImgs = merged;
     renderAdminImgs();
   }
+  try { if (input) input.value = ''; } catch (_) {}
 }
 
 function renderAdminImgs() {
   const row = document.getElementById('img-previews-row');
   if (!row) return;
-  row.innerHTML = currentImgs.map((src, idx) => `
+  const list = Array.isArray(currentImgs) ? currentImgs : [];
+  row.innerHTML = list.map((src, idx) => `
     <div class="img-preview-wrapper">
-      <div class="img-remove-btn" onclick="removeAdminImg(${idx})">✕</div>
-      <img class="img-preview-item" src="${src}" alt="">
+      ${idx === 0 ? '<span class="img-preview-badge">Principale</span>' : ''}
+      <div class="img-remove-btn" title="Supprimer cette image" onclick="removeAdminImg(${idx})">✕</div>
+      <img class="img-preview-item" src="${escapeHtml(src)}" alt="Photo ${idx + 1}">
+      <div class="img-slot-actions">
+        <button type="button" class="img-slot-btn" title="Déplacer à gauche" ${idx === 0 ? 'disabled' : ''} onclick="moveAdminImg(${idx}, -1)">◀</button>
+        <label class="img-slot-btn" title="Remplacer cette image" style="margin:0">🔄<input type="file" accept="image/*" style="display:none" onchange="replaceAdminImgSlot(${idx}, this)"></label>
+        <button type="button" class="img-slot-btn" title="Déplacer à droite" ${idx === list.length - 1 ? 'disabled' : ''} onclick="moveAdminImg(${idx}, 1)">▶</button>
+      </div>
     </div>`).join('');
+}
+
+function moveAdminImg(idx, delta) {
+  if (!Array.isArray(currentImgs)) return;
+  const target = idx + delta;
+  if (target < 0 || target >= currentImgs.length) return;
+  const copy = [...currentImgs];
+  const [moved] = copy.splice(idx, 1);
+  copy.splice(target, 0, moved);
+  currentImgs = copy;
+  renderAdminImgs();
+}
+
+async function replaceAdminImgSlot(idx, input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  if (!String(file.type || '').startsWith('image/')) {
+    showToast('Format non pris en charge : sélectionnez une image JPG, PNG ou WebP.', '⚠️');
+    try { input.value = ''; } catch (_) {}
+    return;
+  }
+  try {
+    const compressedDataUrl = await compressImage(file, 800, 0.7);
+    if (!Array.isArray(currentImgs)) currentImgs = [];
+    if (idx >= 0 && idx < currentImgs.length) {
+      currentImgs[idx] = compressedDataUrl;
+    } else {
+      currentImgs.push(compressedDataUrl);
+    }
+    renderAdminImgs();
+    showToast('Image remplacée. Cliquez sur Enregistrer pour publier.', '🖼️');
+  } catch (err) {
+    console.error('Erreur remplacement image:', err);
+    showToast('Erreur lors du remplacement de l’image.', '❌');
+  }
+  try { input.value = ''; } catch (_) {}
 }
 
 function removeAdminImg(idx) {
@@ -11508,7 +11573,7 @@ function editProduct(id) {
   document.getElementById('p-cat').value = p.catId;
   document.getElementById('p-type').value = p.type;
   document.getElementById('p-price').value = p.price;
-  document.getElementById('p-stock').value = p.stock;
+  document.getElementById('p-stock').value = p.stock !== undefined && p.stock !== null ? p.stock : 0;
   document.getElementById('p-desc-fr').value = p.descFR||'';
   document.getElementById('p-desc-en').value = p.descEN||'';
   document.getElementById('p-bundle-items').value = (p.bundleItems||[]).join('\n');
@@ -11539,7 +11604,7 @@ function editProduct(id) {
   renderAdminImgs();
 
   // Switch to add tab
-  const tabs = document.querySelectorAll('.tab-btn');
+  const tabs = document.querySelectorAll('#admin-products .tab-btn');
   tabs.forEach(t=>t.classList.remove('active'));
   if (tabs[1]) tabs[1].classList.add('active');
   document.getElementById('prod-list-tab').style.display='none';
@@ -19807,6 +19872,11 @@ window.addEventListener('load', () => setTimeout(() => {
     notchpaySdkPromise=new Promise((resolve,reject)=>{ let tag=document.getElementById('notchpay-sdk'); if(!tag){tag=document.createElement('script');tag.id='notchpay-sdk';tag.src=NOTCHPAY_SDK_URL;tag.defer=true;document.head.appendChild(tag);} const done=()=>{const c=notchPayConstructor();c?resolve(c):reject(new Error('Le bundle Notch Pay est chargé mais son export global est indisponible.'));}; tag.addEventListener('load',done,{once:true}); tag.addEventListener('error',()=>reject(new Error('Impossible de charger le SDK Notch Pay depuis le CDN.')),{once:true}); setTimeout(()=>{const c=notchPayConstructor();if(c)resolve(c);},1200); });
     return notchpaySdkPromise;
   }
+  function getNotchPayPublicKey() {
+    const dyn = String(window.__EMIL_NOTCHPAY_PUBLIC_KEY__ || '').trim();
+    if (/^pk[._]/i.test(dyn)) return dyn;
+    return String(NOTCHPAY_CONFIG.publicKey || '').trim();
+  }
   function createNotchPayInstance(Export,key){
     if(typeof Export!=='function') return null;
     try { const direct=Export(key,{debug:false}); if(direct&&typeof direct==='object') return direct; } catch(e) {}
@@ -19814,9 +19884,10 @@ window.addEventListener('load', () => setTimeout(() => {
   }
   function initNotchPayClient(){
     if(notchpayClient) return notchpayClient;
-    if(!NOTCHPAY_CONFIG.publicKey) return null;
+    const pubKey = getNotchPayPublicKey();
+    if(!pubKey) return null;
     const Export=notchPayConstructor(); if(!Export) return null;
-    notchpayClient=createNotchPayInstance(Export,NOTCHPAY_CONFIG.publicKey); return notchpayClient;
+    notchpayClient=createNotchPayInstance(Export,pubKey); return notchpayClient;
   }
 
   const toast = (message, icon='ℹ️') => window.showToast ? window.showToast(message, icon) : window.alert(message);
@@ -19832,8 +19903,9 @@ window.addEventListener('load', () => setTimeout(() => {
   }
   window.openClientSideNotchPay = async function(amount, currency, customer, reference){
     try{
-      if(!NOTCHPAY_CONFIG.publicKey){ toast('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey.','⚠️'); return false; }
-      const Export=await loadNotchPaySdk(); const client=notchpayClient||createNotchPayInstance(Export,NOTCHPAY_CONFIG.publicKey); notchpayClient=client;
+      const pubKey = getNotchPayPublicKey();
+      if(!pubKey){ toast('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey.','⚠️'); return false; }
+      const Export=await loadNotchPaySdk(); const client=notchpayClient||createNotchPayInstance(Export,pubKey); notchpayClient=client;
       if(!client){ toast('Le SDK Notch Pay est chargé mais ne peut pas être initialisé avec cette clé publique.','⚠️'); return false; }
       const payload={amount:Math.round(Number(amount||0)),currency:currency||'XAF',customer:customer||{},reference:reference||('EMIL-'+Date.now())};
       if(typeof client.createButton==='function'){
@@ -19996,7 +20068,7 @@ window.addEventListener('load', () => setTimeout(() => {
       DB.set('orders',orders); lastOrderData=order; window.currentOrder=order;
 
       if(!NOTCHPAY_CONFIG.createPaymentEndpoint){
-        if(!NOTCHPAY_CONFIG.publicKey) throw new Error('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey pour ouvrir le paiement client-side.');
+        if(!getNotchPayPublicKey()) throw new Error('Ajoutez votre clé publique Notch Pay dans NOTCHPAY_CONFIG.publicKey pour ouvrir le paiement client-side.');
         window.__emilOrderSubmitted=true;
         await window.openClientSideNotchPay(order.total,'XAF',{name:order.name,phone:order.phone,email:data.email||'',mode:data.paymentScope||data.method},order.id);
         return;
@@ -20004,7 +20076,7 @@ window.addEventListener('load', () => setTimeout(() => {
       const callbackTarget=NOTCHPAY_CONFIG.callbackUrl||(location.origin+location.pathname+'?order_id='+encodeURIComponent(order.id));
       const response=await fetch(NOTCHPAY_CONFIG.createPaymentEndpoint,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({orderId:order.id,order,customer:{name:order.name,email:data.email||'',phone:order.phone,mode:data.paymentScope||data.method},callbackUrl:callbackTarget})});
       const result=await response.json().catch(()=>({}));
-      if(response.status===503 && result.reason==='not_configured' && NOTCHPAY_CONFIG.publicKey){
+      if(response.status===503 && result.reason==='not_configured' && getNotchPayPublicKey()){
         window.__emilOrderSubmitted=true;
         await window.openClientSideNotchPay(order.total,'XAF',{name:order.name,phone:order.phone,email:data.email||'',mode:data.paymentScope||data.method},order.id);
         return;

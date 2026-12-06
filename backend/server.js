@@ -64,8 +64,15 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 const PORT = Number(process.env.PORT || 3000);
 
-const DATABASE_URL =
-  'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
+function getFirebaseDatabaseUrl() {
+  const raw = String(process.env.FIREBASE_DATABASE_URL || process.env.FIREBASE_DB_URL || '').trim();
+  const stripped = ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+    ? raw.slice(1, -1).trim()
+    : raw;
+  return stripped || 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app';
+}
+
+const DATABASE_URL = getFirebaseDatabaseUrl();
 
 const PROMO_BANNER_STORE_KEY = 'promoBanner';
 
@@ -436,7 +443,7 @@ function initFirebaseAdmin() {
       buildFirebaseCredential(),
 
     databaseURL:
-      DATABASE_URL
+      getFirebaseDatabaseUrl()
   });
 }
 
@@ -2774,6 +2781,7 @@ const SENSITIVE_STORE_KEYS = new Set([
   'emilConvs',
   'clientProfiles',
   '_revokedCustomerTokens',
+  '_stockAdjustments',
   'orderStatusMeta',
   'concoursState',
   'referralsData',
@@ -2785,7 +2793,8 @@ const SENSITIVE_STORE_KEYS = new Set([
 ]);
 
 const SERVER_INTERNAL_ONLY_KEYS = new Set([
-  '_serverAdminAuth'
+  '_serverAdminAuth',
+  '_stockAdjustments'
 ]);
 
 const REALTIME_PUBLIC_EVENT_TYPES = new Set([
@@ -3142,7 +3151,90 @@ function createServer(options = {}) {
     getFirebaseAdminDb: getFbDb,
     getPricingOverrides: resolvePricingConfig,
     isRecordDeleted: (col, id) => syncService.isTombstoned(col, id),
-    promoEngine
+    databaseUrl: getFirebaseDatabaseUrl(),
+    promoEngine,
+    persistProductStock: async (updatedProduct, meta = {}) => {
+      if (!updatedProduct || !updatedProduct.id) return false;
+      const pid = String(updatedProduct.id);
+      const supaAdmin = getSupa();
+      const fbAdminDb = getFbDb();
+      const nowIso = updatedProduct.updatedAt || new Date().toISOString();
+
+      try {
+        const memRow = memoryStore.get('products');
+        const memList = Array.isArray(memRow?.value)
+          ? memRow.value
+          : (memRow?.value && typeof memRow.value === 'object' ? Object.values(memRow.value) : []);
+        if (memList.length) {
+          const nextMem = memList.map(item => (item && String(item.id) === pid ? { ...item, ...updatedProduct } : item));
+          if (!fbAdminDb && !supaAdmin) {
+            await writeStoreValue('products', nextMem, 'set', { actor: meta?.actor || 'order-stock' }).catch(() => {});
+            return true;
+          }
+          memoryStore.set('products', { key: 'products', value: nextMem, updated_at: nowIso });
+        }
+      } catch (_) {}
+
+      if (!fbAdminDb && !supaAdmin) {
+        return false;
+      }
+
+      const targetMode = fbAdminDb && supaAdmin ? 'both' : (fbAdminDb ? 'firebase' : 'supabase');
+      const syncRes = await syncService.executeDualWrite({
+        collectionName: 'products',
+        recordId: pid,
+        operationType: 'patch',
+        payload: updatedProduct,
+        sourceSystem: 'order-stock',
+        actor: cleanText(meta?.actor, 'order-stock'),
+        targetMode,
+        applySupabase: supaAdmin
+          ? async ({ version }) => {
+              const supaPatch = {
+                stock: Math.max(0, Math.round(Number(updatedProduct.stock || 0))),
+                volumes: Array.isArray(updatedProduct.volumes) ? updatedProduct.volumes : [],
+                variants: Array.isArray(updatedProduct.variants) ? updatedProduct.variants : [],
+                options: Array.isArray(updatedProduct.options) ? updatedProduct.options : [],
+                legacy_data: { ...updatedProduct, version },
+                updated_at: nowIso
+              };
+              const { error } = await supaAdmin.from('products').update(supaPatch).eq('id', pid);
+              if (error) {
+                const err = new Error(error.message || 'Mise à jour stock Supabase refusée.');
+                if (!isSupabaseFallbackableError(error)) err.nonRetryable = true;
+                throw err;
+              }
+              return true;
+            }
+          : null,
+        applyFirebase: fbAdminDb
+          ? async ({ version }) => {
+              const snap = await fbAdminDb.ref('storedData/products').once('value');
+              const raw = snap.val() || {};
+              const keys = Object.keys(raw).filter(k => raw[k] && String(raw[k].id) === pid);
+              const fbPatch = {
+                stock: Math.max(0, Math.round(Number(updatedProduct.stock || 0))),
+                ...(updatedProduct.volumes !== undefined ? { volumes: updatedProduct.volumes } : {}),
+                ...(updatedProduct.variants !== undefined ? { variants: updatedProduct.variants } : {}),
+                ...(updatedProduct.options !== undefined ? { options: updatedProduct.options } : {}),
+                version,
+                updatedAt: nowIso
+              };
+              if (keys.length) {
+                await Promise.all(keys.map(k => fbAdminDb.ref(`storedData/products/${k}`).update(fbPatch)));
+              } else {
+                const resolved = await resolveFirebaseAdminProductKey(fbAdminDb, pid);
+                await fbAdminDb.ref(`storedData/products/${resolved.key}`).set({ ...updatedProduct, version, source: 'firebase' });
+              }
+              return true;
+            }
+          : null
+      });
+      return Boolean(syncRes?.ok || syncRes?.persistence?.firebase?.ok || syncRes?.persistence?.supabase?.ok);
+    },
+    onStockAdjusted: ({ orderId, direction }) => {
+      broadcastRealtimeEvent({ type: 'products_update', action: 'stock', orderId, direction });
+    }
   });
 
   let orderMirrorQueue = Promise.resolve();
@@ -4332,12 +4424,24 @@ function createServer(options = {}) {
           actor: 'notchpay-verify'
         });
         if (result.order) {
+          const orderWithItems = {
+            ...(existing || {}),
+            ...result.order,
+            items: Array.isArray(result.order.items) && result.order.items.length ? result.order.items : (existing?.items || [])
+          };
+          const stockAdj = await pricingService.applyOrderStockAdjustment({
+            order: orderWithItems,
+            direction: 'deduct',
+            actor: 'notchpay-verify'
+          }).catch(() => null);
           await pricingService.finalizePromoCodeConsumption({
             orderId: result.order.id,
             promoCode: result.order.promoCode || existing?.promoCode
           }).catch(() => {});
-          const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
-          if (loyaltySync?.order) result.order = loyaltySync.order;
+          const enrichedOrder = stockAdj ? { ...result.order, stockDeducted: Boolean(stockAdj.stockDeducted) } : result.order;
+          const loyaltySync = await mirrorOrderToStoreAndLoyalty(enrichedOrder, { awardLoyalty: true }).catch(() => ({}));
+          result.order = loyaltySync?.order || enrichedOrder;
+          if (stockAdj) result.stockAdjustment = stockAdj;
         }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
@@ -4359,8 +4463,15 @@ function createServer(options = {}) {
         }).catch(() => {});
         const updatedList = await promoEngine.listOrders();
         const updatedOrder = updatedList.find(o => o.id === targetOrderId || o.reference === targetOrderId);
+        const orderToRestore = updatedOrder || existing || { id: targetOrderId };
+        const stockRestore = await pricingService.applyOrderStockAdjustment({
+          order: orderToRestore,
+          direction: 'restore',
+          actor: 'notchpay-verify-release'
+        }).catch(() => null);
         if (updatedOrder) {
-          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+          const restoredOrder = stockRestore ? { ...updatedOrder, stockDeducted: Boolean(stockRestore.stockDeducted) } : updatedOrder;
+          await mirrorOrderToStoreAndLoyalty(restoredOrder, { awardLoyalty: false }).catch(() => {});
         }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
@@ -4464,12 +4575,24 @@ function createServer(options = {}) {
           actor: verifiedByApi ? 'payment-webhook-api-verified' : 'payment-webhook'
         });
         if (result.order) {
+          const orderWithItems = {
+            ...(existing || {}),
+            ...result.order,
+            items: Array.isArray(result.order.items) && result.order.items.length ? result.order.items : (existing?.items || [])
+          };
+          const stockAdj = await pricingService.applyOrderStockAdjustment({
+            order: orderWithItems,
+            direction: 'deduct',
+            actor: 'payment-webhook'
+          }).catch(() => null);
           await pricingService.finalizePromoCodeConsumption({
             orderId: result.order.id,
             promoCode: result.order.promoCode || existing?.promoCode
           }).catch(() => {});
-          const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
-          if (loyaltySync?.order) result.order = loyaltySync.order;
+          const enrichedOrder = stockAdj ? { ...result.order, stockDeducted: Boolean(stockAdj.stockDeducted) } : result.order;
+          const loyaltySync = await mirrorOrderToStoreAndLoyalty(enrichedOrder, { awardLoyalty: true }).catch(() => ({}));
+          result.order = loyaltySync?.order || enrichedOrder;
+          if (stockAdj) result.stockAdjustment = stockAdj;
         }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
@@ -4492,8 +4615,15 @@ function createServer(options = {}) {
         }).catch(() => {});
         const updatedList = await promoEngine.listOrders();
         const updatedOrder = updatedList.find(o => o.id === orderId || o.reference === orderId);
+        const orderToRestore = updatedOrder || existing || { id: orderId };
+        const stockRestore = await pricingService.applyOrderStockAdjustment({
+          order: orderToRestore,
+          direction: 'restore',
+          actor: 'payment-webhook-release'
+        }).catch(() => null);
         if (updatedOrder) {
-          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+          const restoredOrder = stockRestore ? { ...updatedOrder, stockDeducted: Boolean(stockRestore.stockDeducted) } : updatedOrder;
+          await mirrorOrderToStoreAndLoyalty(restoredOrder, { awardLoyalty: false }).catch(() => {});
         }
         if (result.campaign) {
           result.campaign = await attachBannerToCampaign(result.campaign);
@@ -5086,12 +5216,24 @@ function createServer(options = {}) {
         actor: 'admin-confirm'
       });
       if (result.order) {
+        const orderWithItems = {
+          ...(existing || {}),
+          ...result.order,
+          items: Array.isArray(result.order.items) && result.order.items.length ? result.order.items : (existing?.items || [])
+        };
+        const stockAdj = await pricingService.applyOrderStockAdjustment({
+          order: orderWithItems,
+          direction: 'deduct',
+          actor: 'admin-confirm'
+        }).catch(() => null);
         await pricingService.finalizePromoCodeConsumption({
           orderId: result.order.id,
           promoCode: result.order.promoCode || existing?.promoCode
         }).catch(() => {});
-        const loyaltySync = await mirrorOrderToStoreAndLoyalty(result.order, { awardLoyalty: true }).catch(() => ({}));
-        if (loyaltySync?.order) result.order = loyaltySync.order;
+        const enrichedOrder = stockAdj ? { ...result.order, stockDeducted: Boolean(stockAdj.stockDeducted) } : result.order;
+        const loyaltySync = await mirrorOrderToStoreAndLoyalty(enrichedOrder, { awardLoyalty: true }).catch(() => ({}));
+        result.order = loyaltySync?.order || enrichedOrder;
+        if (stockAdj) result.stockAdjustment = stockAdj;
       }
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
@@ -5123,8 +5265,15 @@ function createServer(options = {}) {
       }).catch(() => {});
       const updatedList = await promoEngine.listOrders();
       const updatedOrder = updatedList.find(o => o.id === orderId || o.reference === orderId);
+      const orderToRestore = updatedOrder || existing || { id: orderId };
+      const stockRestore = await pricingService.applyOrderStockAdjustment({
+        order: orderToRestore,
+        direction: 'restore',
+        actor: 'admin-release'
+      }).catch(() => null);
       if (updatedOrder) {
-        await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+        const restoredOrder = stockRestore ? { ...updatedOrder, stockDeducted: Boolean(stockRestore.stockDeducted) } : updatedOrder;
+        await mirrorOrderToStoreAndLoyalty(restoredOrder, { awardLoyalty: false }).catch(() => {});
       }
       if (result.campaign) {
         result.campaign = await attachBannerToCampaign(result.campaign);
@@ -5173,7 +5322,18 @@ function createServer(options = {}) {
           trustedVerification: true,
           actor: 'admin-status-confirm'
         }).catch(() => null);
-        const ordToMirror = confirmedRes?.order || { ...existing, status: result.statusLabelFR };
+        const ordBase = confirmedRes?.order || { ...existing, status: result.statusLabelFR };
+        const ordWithItems = {
+          ...existing,
+          ...ordBase,
+          items: Array.isArray(ordBase.items) && ordBase.items.length ? ordBase.items : (existing.items || [])
+        };
+        const stockAdj = await pricingService.applyOrderStockAdjustment({
+          order: ordWithItems,
+          direction: 'deduct',
+          actor: 'admin-status-confirm'
+        }).catch(() => null);
+        const ordToMirror = stockAdj ? { ...ordBase, stockDeducted: Boolean(stockAdj.stockDeducted) } : ordBase;
         await mirrorOrderToStoreAndLoyalty(ordToMirror, { awardLoyalty: true }).catch(() => {});
         broadcastRealtimeEvent({ type: 'promo_update', action: 'confirmed' });
         broadcastRealtimeEvent({ type: 'insights_update', action: 'confirmed' });
@@ -5190,8 +5350,15 @@ function createServer(options = {}) {
         }).catch(() => {});
         const updatedList = await promoEngine.listOrders();
         const updatedOrder = updatedList.find(o => o.id === targetId || o.reference === targetId);
+        const orderToRestore = updatedOrder || existing || { id: targetId };
+        const stockRestore = await pricingService.applyOrderStockAdjustment({
+          order: orderToRestore,
+          direction: 'restore',
+          actor: 'admin-status-cancelled'
+        }).catch(() => null);
         if (updatedOrder) {
-          await mirrorOrderToStoreAndLoyalty(updatedOrder, { awardLoyalty: false }).catch(() => {});
+          const restoredOrder = stockRestore ? { ...updatedOrder, stockDeducted: Boolean(stockRestore.stockDeducted) } : updatedOrder;
+          await mirrorOrderToStoreAndLoyalty(restoredOrder, { awardLoyalty: false }).catch(() => {});
         }
         broadcastRealtimeEvent({ type: 'promo_update', action: 'released' });
         broadcastRealtimeEvent({ type: 'insights_update', action: 'released' });
@@ -5810,6 +5977,7 @@ function createServer(options = {}) {
           const { key } = await resolveFirebaseAdminProductKey(fbAdminDb, id);
           const rescueProduct = { ...normalizedProduct, version: Math.max(1, Number(syncRes.version || 0) + 1), source: 'firebase' };
           await fbAdminDb.ref(`storedData/products/${key}`).set(rescueProduct);
+          pricingService.invalidateCatalogCache();
           broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
           return response.json({
             ok: true,
@@ -5873,6 +6041,7 @@ function createServer(options = {}) {
         }
       }
 
+      pricingService.invalidateCatalogCache();
       broadcastRealtimeEvent({ type: 'products_update', id, action: 'upsert' });
       return response.json({
         ok: true,
@@ -5956,6 +6125,7 @@ function createServer(options = {}) {
         });
       }
 
+      pricingService.invalidateCatalogCache();
       broadcastRealtimeEvent({ type: 'products_update', id, action: 'delete' });
       return response.json({
         ok: true,
@@ -6076,6 +6246,7 @@ function createServer(options = {}) {
         });
       }
 
+      pricingService.invalidateCatalogCache();
       broadcastRealtimeEvent({ type: 'products_update', id, action: 'stock' });
       return response.json({
         ok: true,
@@ -7074,6 +7245,7 @@ function createServer(options = {}) {
         includeDeadLetter,
         includeFuturePending
       });
+      pricingService.invalidateCatalogCache();
       return response.json({
         ok: true,
         ...result,
@@ -7095,6 +7267,7 @@ function createServer(options = {}) {
       if (result.blockedQuarantined) {
         return response.status(409).json({ ok: false, error: result.error, summary: syncService.getStatusSummary() });
       }
+      pricingService.invalidateCatalogCache();
       return response.json({
         ok: true,
         ...result,
@@ -7144,6 +7317,7 @@ function createServer(options = {}) {
       if (!result.ok) {
         return response.status(result.status || 400).json(result);
       }
+      pricingService.invalidateCatalogCache();
       return response.json({ ok: true, ...result, summary: syncService.getStatusSummary() });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Résolution conflit impossible.' });
@@ -7167,6 +7341,7 @@ function createServer(options = {}) {
       if (!result.ok) {
         return response.status(result.status || 400).json(result);
       }
+      pricingService.invalidateCatalogCache();
       return response.json({ ok: true, ...result, summary: syncService.getStatusSummary() });
     } catch (error) {
       return response.status(500).json({ ok: false, error: error?.message || 'Restauration impossible.' });
@@ -7244,6 +7419,8 @@ function createServer(options = {}) {
           }
         }
         appliedSummary = { upsertedToSupabase, upsertedToFirebase, actor: cleanText(claims.sub, 'admin') };
+        pricingService.invalidateCatalogCache();
+        broadcastRealtimeEvent({ type: 'products_update', action: 'reconcile' });
       }
 
       return response.json({
@@ -7393,6 +7570,18 @@ function createServer(options = {}) {
       `if (typeof window.__emilApplySupabaseConfig === 'function') {\n` +
       `  window.__emilApplySupabaseConfig(window.__EMIL_SUPABASE_URL__, window.__EMIL_SUPABASE_ANON_KEY__);\n` +
       `}\n`
+    );
+  });
+
+  app.get('/api/payments/config.js', (_request, response) => {
+    response.type('application/javascript');
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    const rawPub = stripEnvQuotes(process.env.NOTCHPAY_PUBLIC_KEY);
+    // Strict safety guard: never expose secret keys (sk.*) to browsers
+    const safePublicKey = /^pk[._]/i.test(rawPub) ? rawPub : '';
+    response.send(
+      `window.__EMIL_NOTCHPAY_PUBLIC_KEY__ = ${JSON.stringify(safePublicKey)};\n`
     );
   });
 

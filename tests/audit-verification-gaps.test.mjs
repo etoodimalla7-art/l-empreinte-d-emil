@@ -720,7 +720,7 @@ test('Audit 4: Sécurité — POST /api/upload dossier "reviews" accepte un uplo
   }
 });
 
-test('Audit 5: Mon compte — onglet Parrainage (data-tab, #panel-parrainage, switchTab, lien & solde) et écart ?tab=referral', async () => {
+test('Audit 5: Mon compte — onglet Parrainage (data-tab, #panel-parrainage, switchTab, lien & solde) et normalisation ?tab=referral', async () => {
   const html = await fs.readFile(path.join(ROOT_DIR, 'mon-compte.html'), 'utf8');
   assert.match(html, /class="tab-btn"[^>]*data-tab="parrainage"[^>]*onclick="switchTab\('parrainage'\)"/);
   assert.match(html, /<div class="tab-panel" id="panel-parrainage">/);
@@ -843,9 +843,10 @@ test('Audit 5: Mon compte — onglet Parrainage (data-tab, #panel-parrainage, sw
   assert.match(ids.get('ref-info-box').innerHTML, /500 points/);
   assert.match(ids.get('ref-history').innerHTML, /Paul/);
 
-  // Documented gap: switchTab('referral') activates NO panel
-  vm.runInContext('switchTab("referral");', vmCtx);
-  assert.equal(panels.some(p => p.classList.contains('active')), false, 'switchTab("referral") laisse tous les panneaux inactifs');
+  // ?tab=referral normalizes cleanly to parrainage
+  vm.runInContext('switchTab("favorites"); switchTab("referral");', vmCtx);
+  assert.equal(tabBtns.find(b => b.dataset.tab === 'parrainage').classList.contains('active'), true, 'switchTab("referral") active le bouton parrainage');
+  assert.equal(ids.get('panel-parrainage').classList.contains('active'), true, 'switchTab("referral") active #panel-parrainage');
 });
 
 test('Audit 6: Sauvegarde produits syncBoth:true — pannes partielles et faux 502 si Supabase échoue en SQL après succès Firebase', async () => {

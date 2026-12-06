@@ -283,6 +283,13 @@ input,textarea,select{font-family:inherit;font-size:16px}
         <button type="button" class="ref-copy-btn" onclick="copyRefLink()" data-i18n="btn_copy">Copier</button>
       </div>
       <button type="button" class="ref-share-btn" onclick="shareRefLink()" data-i18n="btn_invite">Inviter un ami sur WhatsApp</button>
+      <div id="ref-claim-wrap" style="margin-bottom:16px;text-align:left">
+        <label class="form-label" for="ref-claim-input" data-i18n="lbl_ref_claim">Vous avez un code parrain ?</label>
+        <div class="ref-link-box" style="margin-bottom:0">
+          <input type="text" id="ref-claim-input" placeholder="Ex : EMIL-..." autocomplete="off">
+          <button type="button" class="ref-copy-btn" id="btn-claim-ref" onclick="claimManualReferral()" data-i18n="btn_ref_claim">Valider</button>
+        </div>
+      </div>
       <div class="ref-info" id="ref-info-box"></div>
     </div>
     <div class="ref-history" id="ref-history"></div>
@@ -368,7 +375,8 @@ const I18N = {
     order_now: 'Commander maintenant', no_reviews: 'Aucun avis pour l\'instant',
     see_products: 'Voir les produits', view_detail: 'Détails', add_cart: 'Panier', choose_opt: 'Choisir', out_stock: 'Épuisé',
     view_prod: 'Voir', pending_review: 'En attente', published_review: 'Publié', rejected_review: 'Rejeté',
-    pts_avail: 'Points disponibles', no_ref_hist: 'Vous n\'avez pas encore invité d\'ami.'
+    pts_avail: 'Points disponibles', no_ref_hist: 'Vous n\'avez pas encore invité d\'ami.',
+    lbl_ref_claim: 'Vous avez un code parrain ?', btn_ref_claim: 'Valider'
   },
   en: {
     nav_shop: 'Shop', nav_concours: 'Contest', nav_account: 'Account',
@@ -392,7 +400,8 @@ const I18N = {
     order_now: 'Shop now', no_reviews: 'No reviews submitted yet',
     see_products: 'Browse products', view_detail: 'Details', add_cart: 'Add to Bag', choose_opt: 'Select', out_stock: 'Sold out',
     view_prod: 'View', pending_review: 'Pending', published_review: 'Published', rejected_review: 'Rejected',
-    pts_avail: 'Available points', no_ref_hist: 'You have not invited any friends yet.'
+    pts_avail: 'Available points', no_ref_hist: 'You have not invited any friends yet.',
+    lbl_ref_claim: 'Have a referral code?', btn_ref_claim: 'Apply'
   }
 };
 
@@ -447,12 +456,19 @@ function applyPublicConfig() {
   }
   const toggleTab = (name, show) => {
     const btn = document.querySelector(`.tab-btn[data-tab="${name}"]`);
+    const panel = document.getElementById('panel-' + name);
     if (btn) btn.classList.toggle('hidden', show === false);
+    if (panel) panel.classList.toggle('hidden', show === false);
   };
   toggleTab('favorites', cfg.showFavorites !== false);
   toggleTab('orders', cfg.showOrders !== false);
   toggleTab('parrainage', cfg.showReferrals !== false);
   toggleTab('reviews', cfg.showReviews !== false);
+  const currentBtn = document.querySelector('.tab-btn.active');
+  if (!currentBtn || currentBtn.classList.contains('hidden')) {
+    const firstVisible = Array.from(document.querySelectorAll('.tab-btn')).find(b => !b.classList.contains('hidden'));
+    if (firstVisible?.dataset?.tab) switchTab(firstVisible.dataset.tab);
+  }
 }
 
 async function apiJson(path, method = 'GET', body = null) {
@@ -525,6 +541,7 @@ async function initSession() {
         lang = sess.profile.preferredLang === 'en' ? 'en' : 'fr';
       }
       showAuthenticatedView();
+      claimPendingReferralIfAny();
       return;
     }
   } catch (_) {}
@@ -594,6 +611,7 @@ async function verifyOtpLogin() {
       phone: res.profile.phone
     }));
     showAuthenticatedView();
+    claimPendingReferralIfAny();
     toast(lang === 'en' ? 'Welcome back!' : 'Connexion réussie', '✓');
   } catch (err) {
     toast(err.message || (lang === 'en' ? 'Invalid verification code' : 'Code invalide'), '✕');
@@ -900,7 +918,8 @@ function getActiveTab() {
 }
 
 function switchTab(tab) {
-  const safeTab = ['favorites', 'orders', 'parrainage', 'reviews', 'referral', 'profile'].includes(tab) ? tab : 'favorites';
+  const normalized = tab === 'referral' ? 'parrainage' : tab;
+  const safeTab = ['favorites', 'orders', 'parrainage', 'reviews', 'profile'].includes(normalized) ? normalized : 'favorites';
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === safeTab));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + safeTab));
   if (!accountReconcilingHistory) {
@@ -911,6 +930,71 @@ function switchTab(tab) {
       const qs = params.toString();
       window.history.replaceState({ __emilAcc: 1, tab: safeTab, overlay: null }, document.title, window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
     } catch (_) {}
+  }
+}
+
+async function submitReferralCode(refCodeRaw, silent = false) {
+  const code = String(refCodeRaw || '').trim();
+  if (!code) {
+    if (!silent) toast(lang === 'en' ? 'Please enter a referral code' : 'Entrez un code de parrainage', '!');
+    return false;
+  }
+  try {
+    const res = await apiJson('/api/account/referral-claim', 'POST', { refCode: code });
+    try {
+      localStorage.setItem('emil_ref_processed_' + code, '1');
+      if (localStorage.getItem('lemil_pending_ref') === code) localStorage.removeItem('lemil_pending_ref');
+    } catch (_) {}
+    const refreshed = await apiJson('/api/account/session').catch(() => null);
+    if (refreshed && refreshed.authenticated) {
+      dashboardData = refreshed;
+      renderDashboard();
+    }
+    if (res.claimed) {
+      toast(
+        lang === 'en'
+          ? `Referral applied! +${Number(res.pointsAwarded || 200)} welcome points.`
+          : `Parrainage validé ! +${Number(res.pointsAwarded || 200)} points offerts.`,
+        '✦'
+      );
+    } else if (res.alreadyClaimed && !silent) {
+      toast(res.message || (lang === 'en' ? 'Referral already recorded on your account.' : 'Parrainage déjà enregistré sur ce compte.'), '✦');
+    }
+    return true;
+  } catch (err) {
+    if (String(err?.message || '').toLowerCase().includes('propre code') || String(err?.message || '').toLowerCase().includes('invalide')) {
+      try {
+        if (localStorage.getItem('lemil_pending_ref') === code) localStorage.removeItem('lemil_pending_ref');
+      } catch (_) {}
+    }
+    if (!silent) toast(err.message || (lang === 'en' ? 'Unable to apply code' : 'Validation impossible'), '✕');
+    return false;
+  }
+}
+
+function claimPendingReferralIfAny() {
+  try {
+    const urlRef = String(new URLSearchParams(window.location.search || '').get('ref') || '').trim();
+    const pendingRef = urlRef || String(localStorage.getItem('lemil_pending_ref') || '').trim();
+    if (!pendingRef || localStorage.getItem('emil_ref_processed_' + pendingRef)) return;
+    if (dashboardData?.profile?.id && pendingRef.toUpperCase() === ('EMIL-' + dashboardData.profile.id).toUpperCase()) {
+      localStorage.removeItem('lemil_pending_ref');
+      return;
+    }
+    submitReferralCode(pendingRef, true);
+  } catch (_) {}
+}
+
+async function claimManualReferral() {
+  const input = document.getElementById('ref-claim-input');
+  const btn = document.getElementById('btn-claim-ref');
+  const code = String(input?.value || '').trim();
+  if (btn) btn.disabled = true;
+  try {
+    const ok = await submitReferralCode(code, false);
+    if (ok && input) input.value = '';
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1023,6 +1107,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
+  try {
+    const refParam = String(new URLSearchParams(window.location.search || '').get('ref') || '').trim();
+    if (refParam) localStorage.setItem('lemil_pending_ref', refParam);
+  } catch (_) {}
   const initialTab = new URLSearchParams(window.location.search || '').get('tab') || getActiveTab();
   if (initialTab) switchTab(initialTab);
   setLanguage(lang);

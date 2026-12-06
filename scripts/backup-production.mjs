@@ -80,7 +80,8 @@ export function parseArgs(argv) {
   const args = {
     format: 'zip',
     pageSize: 1000,
-    noArchive: false
+    noArchive: false,
+    allowOfficialTarget: false
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -94,6 +95,8 @@ export function parseArgs(argv) {
       args.expectedSupabaseUrl = argv[++i];
     } else if (a === '--no-tar' || a === '--no-archive') {
       args.noArchive = true;
+    } else if (a === '--allow-official-target') {
+      args.allowOfficialTarget = true;
     }
   }
   return args;
@@ -1135,6 +1138,7 @@ export async function runProductionBackup({
   pageSize = 1000,
   expectedSupabaseUrl = null,
   noArchive = false,
+  allowOfficialTarget = false,
   deps = {}
 } = {}) {
   const fsImpl = deps.fs || fs;
@@ -1149,12 +1153,12 @@ export async function runProductionBackup({
     }
   });
 
-  // 1. Validate Supabase & Firebase environment strictly (refuse new project & missing creds)
+  // 1. Validate Supabase & Firebase environment strictly (refuse new project unless explicitly opted in)
   const supaEnv = validateBackupSourceEnv({
     env,
     expectedSupabaseUrl,
     requireServiceRole: true,
-    forbidNewProject: true
+    forbidNewProject: !allowOfficialTarget
   });
   const fbEnv = validateFirebaseBackupEnv({ env, fsImpl });
 
@@ -1243,13 +1247,13 @@ export async function runProductionBackup({
       bytes: 0,
       reason: 'SUPABASE_DB_URL non fournie (export SQL DDL/triggers complet non exécuté ; JSON + OpenAPI exportés via API).'
     };
-  } else if (dbUri.toLowerCase().includes(OFFICIAL_NEW_SUPABASE_PROJECT_ID)) {
+  } else if (!allowOfficialTarget && dbUri.toLowerCase().includes(OFFICIAL_NEW_SUPABASE_PROJECT_ID)) {
     postgresSection.pgDump = {
       status: STATUS.ECHEC,
       file: null,
       sha256: null,
       bytes: 0,
-      reason: `REFUSÉ : SUPABASE_DB_URL pointe vers le nouveau projet ${OFFICIAL_NEW_SUPABASE_PROJECT_ID}.`
+      reason: `REFUSÉ : SUPABASE_DB_URL pointe vers le nouveau projet ${OFFICIAL_NEW_SUPABASE_PROJECT_ID} (utilisez --allow-official-target pour une sauvegarde pré-migration explicite).`
     };
   } else if (!hasPgDumpBinary()) {
     postgresSection.pgDump = {
@@ -1492,7 +1496,8 @@ if (isDirectExecution) {
     format: args.format,
     pageSize: args.pageSize,
     expectedSupabaseUrl: args.expectedSupabaseUrl || null,
-    noArchive: args.noArchive
+    noArchive: args.noArchive,
+    allowOfficialTarget: args.allowOfficialTarget
   })
     .then(({ summary }) => {
       console.log(JSON.stringify(summary, null, 2));

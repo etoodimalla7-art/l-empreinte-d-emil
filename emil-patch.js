@@ -133,18 +133,37 @@
   // ═══════════════════════════════════════════════════════════
   // LOGIQUE DE PARRAINAGE (AUTOMATIQUE À L'ARRIVÉE)
   // ═══════════════════════════════════════════════════════════
+  function getPendingRefCode() {
+    try { return String(localStorage.getItem('lemil_pending_ref') || '').trim(); } catch (_) { return ''; }
+  }
+  function setPendingRefCode(code) {
+    try {
+      if (code) localStorage.setItem('lemil_pending_ref', String(code).trim());
+      else localStorage.removeItem('lemil_pending_ref');
+    } catch (_) {}
+  }
+
   async function checkReferral() {
     const urlParams = new URLSearchParams(window.location.search);
-    const refCode = urlParams.get('ref');
+    const urlRef = String(urlParams.get('ref') || '').trim();
+    if (urlRef) setPendingRefCode(urlRef);
+
+    const refCode = urlRef || getPendingRefCode();
     if (!refCode) return;
 
-    // Si on a déjà traité ce parrainage sur cet appareil, on ne fait rien
-    if (localStorage.getItem('emil_ref_processed_' + refCode)) return;
+    // Si on a déjà traité ce parrainage sur cet appareil, on nettoie l'attente
+    if (localStorage.getItem('emil_ref_processed_' + refCode)) {
+      if (getPendingRefCode() === refCode) setPendingRefCode('');
+      return;
+    }
 
     const user = getUser();
-    // L'utilisateur doit être connecté sur le site pour valider le parrainage
+    // L'utilisateur doit être connecté : on conserve lemil_pending_ref jusqu'à sa connexion
     if (!user || (!user.id && !user.phone)) return;
-    if (user.id && refCode === 'EMIL-' + user.id) return; // On ne peut pas se parrainer soi-même
+    if (user.id && refCode.toUpperCase() === ('EMIL-' + user.id).toUpperCase()) {
+      setPendingRefCode('');
+      return; // On ne peut pas se parrainer soi-même
+    }
 
     try {
       let res = await fetch(emilApiUrl('/api/account/referral-claim'), {
@@ -167,13 +186,15 @@
       const data = await res.json().catch(() => null);
       if (res.ok && data && data.ok) {
         localStorage.setItem('emil_ref_processed_' + refCode, '1');
+        setPendingRefCode('');
         if (data.claimed && typeof window.showToast === 'function') {
           window.showToast(`Bienvenue ! Vous avez reçu ${Number(data.pointsAwarded || 200)} points de bienvenue.`, '✦');
         }
         return;
       }
-      if (res.status >= 400 && res.status < 500) {
+      if (res.status >= 400 && res.status < 500 && res.status !== 401) {
         // Rejet métier explicite (code invalide ou auto-parrainage)
+        setPendingRefCode('');
         return;
       }
       console.warn('[Referral] Backend claim unsuccessful:', res.status, data?.error || '');

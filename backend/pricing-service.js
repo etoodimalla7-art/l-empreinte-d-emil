@@ -545,10 +545,12 @@ export function createPricingService({
   resolvePricingConfig,
   getPricingOverrides,
   isRecordDeleted,
-  databaseUrl = 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app',
+  databaseUrl = String(process.env.FIREBASE_DATABASE_URL || process.env.FIREBASE_DB_URL || '').trim() || 'https://lempreinte-d-emil-default-rtdb.europe-west1.firebasedatabase.app',
   disableExternalNetwork = false,
   isIsolatedTestEnv = false,
   promoReservationTtlMs = DEFAULT_PROMO_CODE_TTL_MS,
+  persistProductStock = null,
+  onStockAdjusted = null,
   getNow = () => Date.now()
 } = {}) {
   const resolveFbDbFn = typeof getFbDb === 'function' ? getFbDb : getFirebaseAdminDb;
@@ -563,7 +565,17 @@ export function createPricingService({
     return run;
   }
 
+  let stockMutex = Promise.resolve();
+  function withStockLock(fn) {
+    const run = stockMutex.then(() => fn());
+    stockMutex = run.catch(() => {});
+    return run;
+  }
+
   let catalogCache = { items: [], expiresAt: 0 };
+  function invalidateCatalogCache() {
+    catalogCache = { items: [], expiresAt: 0 };
+  }
 
   async function loadOfficialProductsCatalog() {
     const byId = new Map();
@@ -1179,13 +1191,321 @@ export function createPricingService({
     };
   }
 
+  async function loadRawProductRecordById(productId) {
+    const targetId = cleanText(productId, '');
+    if (!targetId || isDeletedProduct(targetId)) return null;
+
+    const fbDb = typeof resolveFbDbFn === 'function' ? resolveFbDbFn() : null;
+    if (fbDb) {
+      try {
+        const snap = await fbDb.ref('storedData/products').once('value');
+        const rawFb = snap.val();
+        const fbList = Array.isArray(rawFb)
+          ? rawFb
+          : (rawFb && typeof rawFb === 'object' ? Object.values(rawFb) : []);
+        const match = fbList.find(item => item && String(item.id ?? item.product_id ?? '') === targetId);
+        if (match) return { ...match, id: targetId };
+      } catch {
+        // Fallback below
+      }
+    }
+
+    try {
+      const storeVal = await readStoreValue('products');
+      const list = Array.isArray(storeVal)
+        ? storeVal
+        : (storeVal && typeof storeVal === 'object' ? Object.values(storeVal) : []);
+      const match = list.find(item => item && String(item.id ?? item.product_id ?? '') === targetId);
+      if (match) return { ...match, id: targetId };
+    } catch {
+      // Fallback below
+    }
+
+    const supa = typeof resolveSupaFn === 'function' ? resolveSupaFn() : null;
+    if (supa) {
+      try {
+        const { data, error } = await supa.from('products').select('*').eq('id', targetId).maybeSingle();
+        if (!error && data) {
+          const legacy = data.legacy_data && typeof data.legacy_data === 'object' ? data.legacy_data : {};
+          return {
+            ...legacy,
+            ...data,
+            id: targetId,
+            imgs: Array.isArray(legacy.imgs) ? legacy.imgs : (Array.isArray(data.images) ? data.images : [])
+          };
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    return null;
+  }
+
+  async function saveRawProductStockUpdate(updatedProduct, meta = {}) {
+    if (!updatedProduct || !updatedProduct.id) return false;
+    if (typeof persistProductStock === 'function') {
+      return persistProductStock(updatedProduct, meta);
+    }
+
+    const fbDb = typeof resolveFbDbFn === 'function' ? resolveFbDbFn() : null;
+    const supa = typeof resolveSupaFn === 'function' ? resolveSupaFn() : null;
+    let savedAny = false;
+
+    if (fbDb) {
+      try {
+        const snap = await fbDb.ref('storedData/products').once('value');
+        const raw = snap.val() || {};
+        const matchKey = Object.keys(raw).find(k => raw[k] && String(raw[k].id) === String(updatedProduct.id));
+        if (matchKey !== undefined) {
+          await fbDb.ref(`storedData/products/${matchKey}`).set(updatedProduct);
+          savedAny = true;
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    if (supa) {
+      try {
+        const { error } = await supa
+          .from('products')
+          .update({
+            stock: Math.max(0, Math.round(Number(updatedProduct.stock || 0))),
+            volumes: Array.isArray(updatedProduct.volumes) ? updatedProduct.volumes : [],
+            variants: Array.isArray(updatedProduct.variants) ? updatedProduct.variants : [],
+            options: Array.isArray(updatedProduct.options) ? updatedProduct.options : [],
+            legacy_data: updatedProduct,
+            updated_at: updatedProduct.updatedAt || new Date().toISOString()
+          })
+          .eq('id', String(updatedProduct.id));
+        if (!error) savedAny = true;
+      } catch {
+        // Continue
+      }
+    }
+
+    if (!fbDb && !supa) {
+      try {
+        const storeVal = await readStoreValue('products');
+        const list = Array.isArray(storeVal)
+          ? storeVal
+          : (storeVal && typeof storeVal === 'object' ? Object.values(storeVal) : []);
+        if (list.length) {
+          const nextList = list.map(item =>
+            item && String(item.id) === String(updatedProduct.id) ? updatedProduct : item
+          );
+          await writeStoreValue('products', nextList, 'set');
+          savedAny = true;
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    return savedAny;
+  }
+
+  function adjustVariantOptionArray(listRaw, requestedVolume, deltaQty) {
+    if (!Array.isArray(listRaw) || !requestedVolume) {
+      return { changed: false, list: listRaw, deltaVariantStock: 0 };
+    }
+    const reqKey = normalizeMatchKey(requestedVolume);
+    let changed = false;
+    let deltaVariantStock = 0;
+    const nextList = listRaw.map(entry => {
+      if (!entry || typeof entry !== 'object') return entry;
+      const entryName = cleanText(entry.name ?? entry.label ?? entry.value ?? entry.volume ?? '', '');
+      if (!entryName || normalizeMatchKey(entryName) !== reqKey) return entry;
+      if (entry.stock === undefined || entry.stock === null || entry.stock === '' || !Number.isFinite(Number(entry.stock))) {
+        return entry;
+      }
+      const curVStock = Math.max(0, Math.floor(Number(entry.stock)));
+      const nextVStock = Math.max(0, curVStock + deltaQty);
+      deltaVariantStock = nextVStock - curVStock;
+      changed = true;
+      return { ...entry, stock: nextVStock };
+    });
+    return { changed, list: nextList, deltaVariantStock };
+  }
+
+  async function applyOrderStockAdjustment({ order, direction = 'deduct', actor = 'order-stock' } = {}) {
+    const orderId = cleanText(order?.id || order?.reference || order?.orderId, '');
+    if (!orderId) {
+      return { ok: false, skipped: true, reason: 'missing_order_id', changes: [] };
+    }
+    const dir = direction === 'restore' ? 'restore' : 'deduct';
+
+    return withStockLock(async () => {
+      const ledgerRaw = await readStoreValue('_stockAdjustments').catch(() => ({}));
+      const ledger = ledgerRaw && typeof ledgerRaw === 'object' && !Array.isArray(ledgerRaw) ? { ...ledgerRaw } : {};
+      const existingEntry = ledger[orderId] && typeof ledger[orderId] === 'object' ? ledger[orderId] : null;
+      const isCurrentlyDeducted = Boolean(existingEntry ? existingEntry.deducted : order?.stockDeducted);
+
+      if (dir === 'deduct' && isCurrentlyDeducted) {
+        return {
+          ok: true,
+          idempotent: true,
+          stockDeducted: true,
+          orderId,
+          changes: []
+        };
+      }
+      if (dir === 'restore' && !isCurrentlyDeducted) {
+        return {
+          ok: true,
+          idempotent: true,
+          stockDeducted: false,
+          orderId,
+          changes: []
+        };
+      }
+
+      const rawItems = dir === 'restore' && Array.isArray(existingEntry?.deductedItems) && existingEntry.deductedItems.length
+        ? existingEntry.deductedItems
+        : (Array.isArray(order?.items) ? order.items : []);
+
+      const nowIso = new Date(getNow()).toISOString();
+      const changes = [];
+      const deductedItems = [];
+
+      // Group raw items if deducting; restore uses the recorded per-line exact deltas when available.
+      for (const item of rawItems) {
+        if (!item || typeof item !== 'object') continue;
+        const pid = cleanText(item.productId ?? item.id, '');
+        const qty = Math.max(0, Math.floor(Number(item.qty ?? item.quantity ?? 1) || 0));
+        if (!pid || qty <= 0) continue;
+
+        const product = await loadRawProductRecordById(pid);
+        if (!product) continue;
+
+        const requestedVolume = cleanText(item.volume ?? item.variant ?? '', '');
+        const signedQty = dir === 'deduct' ? -qty : qty;
+
+        let deltaStock = 0;
+        let nextProductStock = product.stock;
+        const hasNumericStock =
+          product.stock !== undefined &&
+          product.stock !== null &&
+          product.stock !== '' &&
+          Number.isFinite(Number(product.stock));
+
+        if (hasNumericStock) {
+          const curStock = Math.max(0, Math.floor(Number(product.stock)));
+          const restoreAmount = dir === 'restore' && Number.isFinite(Number(item.deltaStock))
+            ? Math.max(0, Math.floor(Number(item.deltaStock)))
+            : qty;
+          nextProductStock = dir === 'deduct'
+            ? Math.max(0, curStock - qty)
+            : Math.max(0, curStock + restoreAmount);
+          deltaStock = Math.abs(nextProductStock - curStock);
+        }
+
+        let nextVolumes = product.volumes;
+        let nextVariants = product.variants;
+        let nextOptions = product.options;
+        let deltaVariantStock = 0;
+
+        if (requestedVolume) {
+          const restoreVarAmt = dir === 'restore' && Number.isFinite(Number(item.deltaVariantStock))
+            ? Math.max(0, Math.floor(Number(item.deltaVariantStock)))
+            : qty;
+          const varDelta = dir === 'deduct' ? signedQty : restoreVarAmt;
+          const vRes = adjustVariantOptionArray(product.volumes, requestedVolume, varDelta);
+          if (vRes.changed) {
+            nextVolumes = vRes.list;
+            deltaVariantStock = Math.abs(vRes.deltaVariantStock);
+          }
+          if (Array.isArray(product.variants)) {
+            const vrRes = adjustVariantOptionArray(product.variants, requestedVolume, varDelta);
+            if (vrRes.changed) {
+              nextVariants = vrRes.list;
+              if (!deltaVariantStock) deltaVariantStock = Math.abs(vrRes.deltaVariantStock);
+            }
+          }
+          if (Array.isArray(product.options)) {
+            const opRes = adjustVariantOptionArray(product.options, requestedVolume, varDelta);
+            if (opRes.changed) {
+              nextOptions = opRes.list;
+              if (!deltaVariantStock) deltaVariantStock = Math.abs(opRes.deltaVariantStock);
+            }
+          }
+        }
+
+        const updatedProduct = {
+          ...product,
+          id: pid,
+          ...(hasNumericStock ? { stock: nextProductStock } : {}),
+          ...(nextVolumes !== undefined ? { volumes: nextVolumes } : {}),
+          ...(nextVariants !== undefined ? { variants: nextVariants } : {}),
+          ...(nextOptions !== undefined ? { options: nextOptions } : {}),
+          updatedAt: nowIso
+        };
+
+        await saveRawProductStockUpdate(updatedProduct, { actor, orderId, direction: dir });
+
+        const changeRec = {
+          productId: pid,
+          volume: requestedVolume || null,
+          qty,
+          deltaStock,
+          deltaVariantStock,
+          newStock: hasNumericStock ? nextProductStock : null
+        };
+        changes.push(changeRec);
+        if (dir === 'deduct') {
+          deductedItems.push(changeRec);
+        }
+      }
+
+      ledger[orderId] = {
+        orderId,
+        deducted: dir === 'deduct',
+        direction: dir,
+        deductedItems: dir === 'deduct' ? deductedItems : [],
+        updatedAt: nowIso
+      };
+
+      // Bound ledger size to latest 1000 entries to prevent unbounded growth
+      const ledgerKeys = Object.keys(ledger);
+      if (ledgerKeys.length > 1000) {
+        ledgerKeys
+          .sort((a, b) => Date.parse(ledger[a]?.updatedAt || 0) - Date.parse(ledger[b]?.updatedAt || 0))
+          .slice(0, ledgerKeys.length - 1000)
+          .forEach(oldKey => delete ledger[oldKey]);
+      }
+
+      await writeStoreValue('_stockAdjustments', ledger, 'set', { actor }).catch(() => {});
+      invalidateCatalogCache();
+
+      if (changes.length > 0 && typeof onStockAdjusted === 'function') {
+        try {
+          onStockAdjusted({ orderId, direction: dir, changes });
+        } catch {
+          // Ignore callback error
+        }
+      }
+
+      return {
+        ok: true,
+        idempotent: false,
+        stockDeducted: dir === 'deduct',
+        orderId,
+        changes,
+        deductedItems
+      };
+    });
+  }
+
   return {
     loadOfficialProductsCatalog,
+    invalidateCatalogCache,
     evaluatePromoCodeReadOnly,
     reservePromoCodeForOrder,
     finalizePromoCodeConsumption,
     releasePromoCodeReservation,
     consumePromoCodeLegacy,
-    calculateOrderQuote
+    calculateOrderQuote,
+    applyOrderStockAdjustment
   };
 }
