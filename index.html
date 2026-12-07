@@ -549,9 +549,11 @@ body.emil-xmas-active.xmas-el-heroBanner #hero .hero-editorial-bg{display:none}
 	.variant-selector{margin-bottom:15px}
 	.variant-label{font-size:11px;font-weight:600;color:var(--gold);text-transform:uppercase;margin-bottom:8px;display:block}
 	.variant-options{display:flex;gap:8px;flex-wrap:wrap}
-	.variant-opt{background:var(--dark-3);border:1px solid rgba(201,168,76,.2);color:var(--light);padding:6px 12px;font-size:12px;cursor:pointer;border-radius:4px;transition:var(--transition)}
+	.variant-opt{background:var(--dark-3);border:1px solid rgba(201,168,76,.2);color:var(--light);padding:6px 12px;font-family:inherit;font-size:12px;line-height:1.3;cursor:pointer;border-radius:4px;transition:var(--transition);touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none}
 	.variant-opt:hover{border-color:var(--gold)}
 	.variant-opt.active{background:var(--gold);color:var(--noir);border-color:var(--gold);font-weight:600}
+	.variant-opt.is-disabled,.variant-opt:disabled{opacity:.45;cursor:not-allowed;text-decoration:line-through;border-color:rgba(255,255,255,.08)}
+	.variant-opt.is-disabled:hover,.variant-opt:disabled:hover{border-color:rgba(255,255,255,.08)}
 	.promo-badge{background:var(--danger);color:white;font-size:9px;font-weight:700;padding:2px 6px;border-radius:2px;margin-left:6px;vertical-align:middle;text-transform:uppercase}
 	
 .product-card{background:var(--dark-2);border:1px solid rgba(201,168,76,.08);border-radius:8px;overflow:hidden;cursor:pointer;transition:var(--transition);position:relative}
@@ -8766,13 +8768,16 @@ function getProductVariantConfig(p) {
   const sizes = parseVariantListClient(p.sizes);
   const pointures = parseVariantListClient(p.pointures ?? p.shoeSizes);
   const colors = parseVariantListClient(p.colors);
-  const rawVolumes = parseVariantListClient(p.variants ?? p.volumes ?? p.options);
+  const candVariants = parseVariantListClient(p.variants);
+  const candVolumes = parseVariantListClient(p.volumes);
+  const candOptions = parseVariantListClient(p.options);
+  const rawVolumes = candVariants.length ? candVariants : (candVolumes.length ? candVolumes : candOptions);
   const volumes = rawVolumes.map((variant, index) => {
     if (variant && typeof variant === 'object') {
       const val = variant.name ?? variant.label ?? variant.value ?? variant.volume ?? variant.size ?? `Variante ${index + 1}`;
       const price = Number(variant.price ?? variant.amount ?? p.price);
-      const stock = variant.stock !== undefined && variant.stock !== null ? Number(variant.stock) : null;
-      return { value: String(val).trim(), price: Number.isFinite(price) && price >= 0 ? price : Number(p.price || 0), stock };
+      const stock = variant.stock !== undefined && variant.stock !== null && variant.stock !== '' ? Number(variant.stock) : null;
+      return { value: String(val).trim(), price: Number.isFinite(price) && price >= 0 ? price : Number(p.price || 0), stock: Number.isFinite(stock) ? stock : null };
     }
     const text = String(variant ?? '').trim();
     const sep = text.lastIndexOf(':');
@@ -8796,6 +8801,8 @@ function isProductAvailableForCart(p) {
   if (!p || typeof p !== 'object') return false;
   if (p.active === false) return false;
   if (p.stock !== undefined && p.stock !== null && Number(p.stock) <= 0) return false;
+  const vc = getProductVariantConfig(p);
+  if (vc.volumes.length > 0 && vc.volumes.every(v => v.stock !== null && Number(v.stock) <= 0)) return false;
   return true;
 }
 
@@ -9267,8 +9274,8 @@ function openProduct(id) {
     variantsHTML += `
       <div class="variant-selector">
         <label class="variant-label">${lang==='fr'?'Choisir une taille':'Select Size'} *</label>
-        <div class="variant-options">
-          ${vc.sizes.map(s => `<div class="variant-opt" onclick="selectVariant(this, 'size', ${JSON.stringify(String(s))})">${esc(s)}</div>`).join('')}
+        <div class="variant-options" data-variant-group="size">
+          ${vc.sizes.map(s => `<button type="button" class="variant-opt" data-variant-type="size" data-variant-value="${esc(String(s))}" aria-pressed="false" onclick="selectVariant(this)">${esc(s)}</button>`).join('')}
         </div>
       </div>`;
   }
@@ -9276,8 +9283,8 @@ function openProduct(id) {
     variantsHTML += `
       <div class="variant-selector">
         <label class="variant-label">${lang==='fr'?'Choisir une pointure':'Select Shoe Size'} *</label>
-        <div class="variant-options">
-          ${vc.pointures.map(pt => `<div class="variant-opt" onclick="selectVariant(this, 'pointure', ${JSON.stringify(String(pt))})">${esc(pt)}</div>`).join('')}
+        <div class="variant-options" data-variant-group="pointure">
+          ${vc.pointures.map(pt => `<button type="button" class="variant-opt" data-variant-type="pointure" data-variant-value="${esc(String(pt))}" aria-pressed="false" onclick="selectVariant(this)">${esc(pt)}</button>`).join('')}
         </div>
       </div>`;
   }
@@ -9285,8 +9292,8 @@ function openProduct(id) {
     variantsHTML += `
       <div class="variant-selector">
         <label class="variant-label">${lang==='fr'?'Choisir une couleur':'Select Color'} *</label>
-        <div class="variant-options">
-          ${vc.colors.map(c => `<div class="variant-opt" onclick="selectVariant(this, 'color', ${JSON.stringify(String(c))})">${esc(c)}</div>`).join('')}
+        <div class="variant-options" data-variant-group="color">
+          ${vc.colors.map(c => `<button type="button" class="variant-opt" data-variant-type="color" data-variant-value="${esc(String(c))}" aria-pressed="false" onclick="selectVariant(this)">${esc(c)}</button>`).join('')}
         </div>
       </div>`;
   }
@@ -9294,10 +9301,10 @@ function openProduct(id) {
     variantsHTML += `
       <div class="variant-selector">
         <label class="variant-label">${lang==='fr'?'Choisir une contenance / variante':'Select Size / Variant'} *</label>
-        <div class="variant-options">
+        <div class="variant-options" data-variant-group="volume">
           ${vc.volumes.map(variant => {
             const oos = variant.stock !== null && variant.stock <= 0;
-            return `<div class="variant-opt ${oos ? 'is-disabled' : ''}" data-price="${variant.price}" data-stock="${variant.stock ?? ''}" onclick="${oos ? '' : `selectVariant(this, 'volume', ${JSON.stringify(variant.value)})`}">${esc(variant.value)}${variant.price ? ` — ${fmt(variant.price)}` : ''}${oos ? ` (${lang==='fr'?'Épuisé':'Out'})` : ''}</div>`;
+            return `<button type="button" class="variant-opt ${oos ? 'is-disabled' : ''}" data-variant-type="volume" data-variant-value="${esc(variant.value)}" data-price="${variant.price}" data-stock="${variant.stock ?? ''}" aria-pressed="false" ${oos ? 'disabled aria-disabled="true"' : 'onclick="selectVariant(this)"'}>${esc(variant.value)}${variant.price ? ` — ${fmt(variant.price)}` : ''}${oos ? ` (${lang==='fr'?'Épuisé':'Out'})` : ''}</button>`;
           }).join('')}
         </div>
       </div>`;
@@ -9326,7 +9333,7 @@ function openProduct(id) {
         <div class="product-detail-name">${prodName(p)} ${p.isEssential ? '<span class="promo-badge">3 pour 1000</span>' : ''}</div>
         ${statsBadgeLine}
         <div class="product-detail-price" id="pm-price">${fmt(p.price || 0)}</div>
-        <div style="font-size:11px;margin-bottom:8px;color:${available ? 'var(--muted)' : '#F1948A'}">
+        <div id="pm-stock-status" style="font-size:11px;margin-bottom:8px;color:${available ? 'var(--muted)' : '#F1948A'}">
           ${available
             ? (p.stock !== undefined && p.stock !== null ? `${lang==='en'?'Stock available':'Stock disponible'} : ${maxStock}` : '')
             : (lang==='en'?'Currently out of stock':'Article actuellement indisponible / épuisé')}
@@ -9337,11 +9344,11 @@ function openProduct(id) {
         ${engHtml}
         <div class="qty-control">
           <label>${t('qty_label')}</label>
-          <button class="qty-btn" onclick="changePMQty(-1)">−</button>
+          <button type="button" class="qty-btn" onclick="changePMQty(-1)">−</button>
           <span class="qty-num" id="pm-qty">1</span>
-          <button class="qty-btn" onclick="changePMQty(1)">+</button>
+          <button type="button" class="qty-btn" onclick="changePMQty(1)">+</button>
         </div>
-        <button class="btn-add-cart ${!available ? 'is-disabled' : ''}" id="pm-add-btn" style="width:100%;padding:13px" ${!available ? 'disabled' : ''} onclick="addFromModal('${esc(p.id)}')">
+        <button type="button" class="btn-add-cart ${!available ? 'is-disabled' : ''}" id="pm-add-btn" style="width:100%;padding:13px" ${!available ? 'disabled' : ''} onclick="addFromModal('${esc(p.id)}')">
           ${available ? t('add_cart') : (lang==='en'?'Out of stock':'Rupture de stock')}
         </button>
       </div>
@@ -9357,6 +9364,31 @@ function switchImg(src, el) {
   if (main && main.tagName === 'IMG') main.src = src;
   document.querySelectorAll('.product-thumb-item').forEach(t=>t.classList.remove('active'));
   if (el) el.classList.add('active');
+}
+
+function getEffectiveModalMaxStock(p) {
+  let maxStock = (p && p.stock !== undefined && p.stock !== null) ? Math.max(0, Number(p.stock)) : 999;
+  if (p && selectedVolume) {
+    const vc = getProductVariantConfig(p);
+    const vol = vc.volumes.find(v => v.value === selectedVolume);
+    if (vol && vol.stock !== null && Number.isFinite(vol.stock)) {
+      maxStock = Math.min(maxStock, Math.max(0, Number(vol.stock)));
+    }
+  }
+  return maxStock;
+}
+
+function applyModalVariantDomSelection(type, value) {
+  const pmBody = document.getElementById('pm-body');
+  if (!pmBody || !type || value === null || value === undefined) return false;
+  const opts = pmBody.querySelectorAll(`.variant-opt[data-variant-type="${type}"]`);
+  for (const opt of opts) {
+    if (opt.dataset.variantValue === String(value) && !opt.disabled && !opt.classList.contains('is-disabled')) {
+      selectVariant(opt, type, value);
+      return true;
+    }
+  }
+  return false;
 }
 
 window.emilSyncOpenProductModal = function() {
@@ -9379,42 +9411,89 @@ window.emilSyncOpenProductModal = function() {
   const prevColor = typeof selectedColor !== 'undefined' ? selectedColor : null;
   const prevVolume = typeof selectedVolume !== 'undefined' ? selectedVolume : null;
   openProduct(prod.id);
-  const maxStock = (prod.stock !== undefined && prod.stock !== null) ? Math.max(1, Number(prod.stock)) : 999;
+  const vc = typeof getProductVariantConfig === 'function' ? getProductVariantConfig(prod) : {};
+  if (typeof applyModalVariantDomSelection === 'function') {
+    if (prevSize && Array.isArray(vc.sizes) && vc.sizes.includes(prevSize)) applyModalVariantDomSelection('size', prevSize);
+    if (prevPointure && Array.isArray(vc.pointures) && vc.pointures.includes(prevPointure)) applyModalVariantDomSelection('pointure', prevPointure);
+    if (prevColor && Array.isArray(vc.colors) && vc.colors.includes(prevColor)) applyModalVariantDomSelection('color', prevColor);
+    if (prevVolume && Array.isArray(vc.volumes) && vc.volumes.some(v => v.value === prevVolume && (v.stock === null || v.stock > 0))) {
+      applyModalVariantDomSelection('volume', prevVolume);
+    }
+  } else {
+    if (prevSize && Array.isArray(vc.sizes) && vc.sizes.includes(prevSize)) selectedSize = prevSize;
+    if (prevPointure && Array.isArray(vc.pointures) && vc.pointures.includes(prevPointure)) selectedPointure = prevPointure;
+    if (prevColor && Array.isArray(vc.colors) && vc.colors.includes(prevColor)) selectedColor = prevColor;
+    if (prevVolume && Array.isArray(vc.volumes) && vc.volumes.some(v => v.value === prevVolume)) selectedVolume = prevVolume;
+  }
+  const rawMaxStock = typeof getEffectiveModalMaxStock === 'function'
+    ? getEffectiveModalMaxStock(prod)
+    : ((prod.stock !== undefined && prod.stock !== null) ? Math.max(1, Number(prod.stock)) : 999);
+  const maxStock = Math.max(1, rawMaxStock);
   pmQty = Math.min(maxStock, Math.max(1, prevQty));
   const qtyEl = document.getElementById('pm-qty');
   if (qtyEl) qtyEl.textContent = pmQty;
-  const vc = typeof getProductVariantConfig === 'function' ? getProductVariantConfig(prod) : {};
-  if (prevSize && Array.isArray(vc.sizes) && vc.sizes.includes(prevSize)) selectedSize = prevSize;
-  if (prevPointure && Array.isArray(vc.pointures) && vc.pointures.includes(prevPointure)) selectedPointure = prevPointure;
-  if (prevColor && Array.isArray(vc.colors) && vc.colors.includes(prevColor)) selectedColor = prevColor;
-  if (prevVolume && Array.isArray(vc.volumes) && vc.volumes.some(v => v.value === prevVolume && (v.stock === null || v.stock > 0))) {
-    selectedVolume = prevVolume;
-  }
   return true;
 };
 
 function changePMQty(d) {
   const p = getProd(window.__emilModalProductId);
-  const maxStock = p && p.stock !== undefined && p.stock !== null ? Math.max(1, Number(p.stock)) : 999;
+  const maxStock = Math.max(1, getEffectiveModalMaxStock(p));
   pmQty = Math.min(maxStock, Math.max(1, pmQty + d));
   const el = document.getElementById('pm-qty');
   if (el) el.textContent = pmQty;
 }
 
 function selectVariant(el, type, value) {
+  if (!el || el.disabled || el.classList.contains('is-disabled')) return;
+  const resolvedType = type || el.dataset?.variantType;
+  const resolvedValue = value !== undefined ? value : el.dataset?.variantValue;
+  if (!resolvedType || resolvedValue === undefined) return;
   const container = el.parentElement;
-  container.querySelectorAll('.variant-opt').forEach(opt => opt.classList.remove('active'));
+  if (container) {
+    container.querySelectorAll('.variant-opt').forEach(opt => {
+      opt.classList.remove('active');
+      opt.setAttribute('aria-pressed', 'false');
+    });
+  }
   el.classList.add('active');
-  if (type === 'size') selectedSize = value;
-  if (type === 'pointure') selectedPointure = value;
-  if (type === 'color') selectedColor = value;
-  if (type === 'volume') {
-    selectedVolume = value;
-    const price = Number(el.dataset.price);
+  el.setAttribute('aria-pressed', 'true');
+  if (resolvedType === 'size') selectedSize = resolvedValue;
+  if (resolvedType === 'pointure') selectedPointure = resolvedValue;
+  if (resolvedType === 'color') selectedColor = resolvedValue;
+  if (resolvedType === 'volume') {
+    selectedVolume = resolvedValue;
+    const p = getProd(window.__emilModalProductId);
+    const price = Number(el.dataset?.price);
     const priceEl = document.getElementById('pm-price');
-    if (priceEl && Number.isFinite(price) && price > 0) priceEl.textContent = fmt(price);
+    if (priceEl) {
+      if (Number.isFinite(price) && price > 0) priceEl.textContent = fmt(price);
+      else if (p) priceEl.textContent = fmt(p.price || 0);
+    }
+    const rawStock = el.dataset?.stock;
+    const stockEl = document.getElementById('pm-stock-status');
+    const effStock = getEffectiveModalMaxStock(p);
+    if (stockEl && p) {
+      if (rawStock !== undefined && rawStock !== '' && Number.isFinite(Number(rawStock))) {
+        stockEl.textContent = effStock > 0
+          ? `${lang==='en'?'Stock available':'Stock disponible'} : ${effStock}`
+          : (lang==='en'?'Currently out of stock':'Article actuellement indisponible / épuisé');
+        stockEl.style.color = effStock > 0 ? 'var(--muted)' : '#F1948A';
+      } else if (p.stock !== undefined && p.stock !== null) {
+        const baseAvail = isProductAvailableForCart(p);
+        stockEl.textContent = baseAvail
+          ? `${lang==='en'?'Stock available':'Stock disponible'} : ${Math.max(0, Number(p.stock))}`
+          : (lang==='en'?'Currently out of stock':'Article actuellement indisponible / épuisé');
+        stockEl.style.color = baseAvail ? 'var(--muted)' : '#F1948A';
+      }
+    }
+    if (effStock > 0 && pmQty > effStock) {
+      pmQty = effStock;
+      const qtyEl = document.getElementById('pm-qty');
+      if (qtyEl) qtyEl.textContent = pmQty;
+    }
   }
 }
+window.selectVariant = selectVariant;
 
 function addFromModal(id) {
   const p = getProd(id);
@@ -9515,18 +9594,33 @@ function addToCart(id, qtyOrOpts=1, size=null, color=null, volume=null, price=nu
   let resolvedPrice = (vPrice !== null && vPrice !== undefined && Number.isFinite(Number(vPrice)))
     ? Number(vPrice)
     : Number(p.price || 0);
-  if (vVolume && vc.volumes.length && (vPrice === null || vPrice === undefined)) {
-    const matchedVol = vc.volumes.find(v => v.value === String(vVolume));
-    if (matchedVol && Number.isFinite(matchedVol.price)) resolvedPrice = matchedVol.price;
+  const matchedVol = (vVolume && vc.volumes.length)
+    ? vc.volumes.find(v => v.value === String(vVolume))
+    : null;
+  if (matchedVol) {
+    if (matchedVol.stock !== null && Number(matchedVol.stock) <= 0) {
+      showToast(lang==='fr'?'Cette variante est épuisée':'Selected variant is out of stock', '⚠️');
+      return false;
+    }
+    if ((vPrice === null || vPrice === undefined) && Number.isFinite(matchedVol.price)) {
+      resolvedPrice = matchedVol.price;
+    }
   }
 
   const lineKey = getCartLineKey(id, { size: vSize, color: vColor, volume: vVolume, pointure: vPointure });
   const maxStock = (p.stock !== undefined && p.stock !== null) ? Math.max(0, Number(p.stock)) : Infinity;
+  const variantMaxStock = (matchedVol && matchedVol.stock !== null && Number.isFinite(Number(matchedVol.stock)))
+    ? Math.max(0, Number(matchedVol.stock))
+    : Infinity;
   const ex = cart.find(i => getCartLineKey(i.id, i) === lineKey);
   const currentTotalForProd = cart.filter(i => String(i.id) === String(id)).reduce((s, i) => s + Number(i.qty || 0), 0);
 
   if (currentTotalForProd + qty > maxStock) {
     showToast(lang==='fr' ? `Stock maximum atteint (${maxStock} disponible(s))` : `Maximum stock reached (${maxStock} available)`, '⚠️');
+    return false;
+  }
+  if (Number(ex?.qty || 0) + qty > variantMaxStock) {
+    showToast(lang==='fr' ? `Stock variante maximum atteint (${variantMaxStock} disponible(s))` : `Maximum variant stock reached (${variantMaxStock} available)`, '⚠️');
     return false;
   }
 
@@ -9576,10 +9670,16 @@ function addToCart(id, qtyOrOpts=1, size=null, color=null, volume=null, price=nu
 
 function removeFromCart(id, size, color, volume, pointure) {
   const targetKey = getCartLineKey(id, { size, color, volume, pointure });
-  cart = cart.filter(item => getCartLineKey(item.id, item) !== targetKey);
+  removeFromCartByLineKey(targetKey);
+}
+
+function removeFromCartByLineKey(targetKey) {
+  const targetItem = cart.find(item => getCartLineKey(item.id, item) === String(targetKey));
+  const id = targetItem?.id;
+  cart = cart.filter(item => getCartLineKey(item.id, item) !== String(targetKey));
   if (window._engravings) {
     delete window._engravings[targetKey];
-    if (!cart.some(i => String(i.id) === String(id))) delete window._engravings[id];
+    if (id !== undefined && !cart.some(i => String(i.id) === String(id))) delete window._engravings[id];
   }
   saveCart();
   renderCart();
@@ -9588,14 +9688,31 @@ function removeFromCart(id, size, color, volume, pointure) {
 
 function changeQty(id, d, size, color, volume, pointure) {
   const targetKey = getCartLineKey(id, { size, color, volume, pointure });
-  const item = cart.find(i => getCartLineKey(i.id, i) === targetKey);
+  changeQtyByLineKey(targetKey, d);
+}
+
+function changeQtyByLineKey(targetKey, d) {
+  const item = cart.find(i => getCartLineKey(i.id, i) === String(targetKey));
   if (!item) return;
+  const id = item.id;
   const p = getProd(id);
   const maxStock = (p && p.stock !== undefined && p.stock !== null) ? Math.max(1, Number(p.stock)) : Infinity;
-  const otherQty = cart.filter(i => String(i.id) === String(id) && getCartLineKey(i.id, i) !== targetKey).reduce((s, i) => s + Number(i.qty || 0), 0);
+  let variantMaxStock = Infinity;
+  if (p && item.volume) {
+    const vc = getProductVariantConfig(p);
+    const matchedVol = vc.volumes.find(v => v.value === String(item.volume));
+    if (matchedVol && matchedVol.stock !== null && Number.isFinite(Number(matchedVol.stock))) {
+      variantMaxStock = Math.max(1, Number(matchedVol.stock));
+    }
+  }
+  const otherQty = cart.filter(i => String(i.id) === String(id) && getCartLineKey(i.id, i) !== String(targetKey)).reduce((s, i) => s + Number(i.qty || 0), 0);
   const nextQty = Math.max(1, Number(item.qty || 1) + d);
   if (d > 0 && otherQty + nextQty > maxStock) {
     showToast(lang==='fr' ? `Stock maximum : ${maxStock}` : `Max stock: ${maxStock}`, '⚠️');
+    return;
+  }
+  if (d > 0 && nextQty > variantMaxStock) {
+    showToast(lang==='fr' ? `Stock variante maximum : ${variantMaxStock}` : `Max variant stock: ${variantMaxStock}`, '⚠️');
     return;
   }
   item.qty = nextQty;
@@ -9846,10 +9963,10 @@ function renderCart() {
           </div>
           ${eng ? `<div class="cart-engraving">💍 ${lang==='fr'?'Gravure':'Engraving'}: « ${esc(eng.text)} »${eng.price > 0 ? ` (+${fmt(eng.price)})` : ''}</div>` : ''}
           <div class="cart-item-controls">
-            <button class="qty-btn" onclick="changeQty('${esc(p.id)}',-1,'${esc(item.size||'')}','${esc(item.color||'')}','${esc(item.volume||'')}','${esc(item.pointure||'')}')">−</button>
+            <button type="button" class="qty-btn" data-line-key="${esc(getCartLineKey(p.id, item))}" onclick="changeQtyByLineKey(this.dataset.lineKey,-1)">−</button>
             <span class="qty-num">${item.qty}</span>
-            <button class="qty-btn" onclick="changeQty('${esc(p.id)}',1,'${esc(item.size||'')}','${esc(item.color||'')}','${esc(item.volume||'')}','${esc(item.pointure||'')}')">+</button>
-            <button class="cart-item-remove" aria-label="Retirer" onclick="removeFromCart('${esc(p.id)}','${esc(item.size||'')}','${esc(item.color||'')}','${esc(item.volume||'')}','${esc(item.pointure||'')}')">✕</button>
+            <button type="button" class="qty-btn" data-line-key="${esc(getCartLineKey(p.id, item))}" onclick="changeQtyByLineKey(this.dataset.lineKey,1)">+</button>
+            <button type="button" class="cart-item-remove" aria-label="Retirer" data-line-key="${esc(getCartLineKey(p.id, item))}" onclick="removeFromCartByLineKey(this.dataset.lineKey)">✕</button>
           </div>
         </div>
         <div class="cart-item-price">${fmt(sub)}</div>
